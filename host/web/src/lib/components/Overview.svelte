@@ -72,7 +72,7 @@
             {#if phase === "lost"}The page lost its connection to the goggles (the cable, the USB port,
             or another program took them over). The mods keep running on them, and this page picks
             them up again by itself once they are back.
-            {:else if phase === "running"}Find them in the goggles' menu{s?.ram ? " until the goggles restart (this is a try)" : app.bootState === "on" ? ", now and after every power-on" : " until you switch the goggles off"}.
+            {:else if phase === "running"}Open More → TWGlass on the goggles{s?.ram ? " until the goggles restart (this is a try)" : app.bootState === "on" ? ", now and after every power-on" : " until you switch the goggles off"}.
             {:else if phase === "starting"}The goggles' menu is restarting with the mods.
             {:else if phase === "paused"}Start at power-on is set to never (<code>tg boot never</code>): no mods start, here or at power-on.
             {:else}The goggles show their normal menu. Start the mods to use them.{/if}
@@ -95,7 +95,7 @@
     {#if app.finalCheck && app.progress}<Working slim />{/if}
     <div class="chips">
       <span class="chip" class:warn={!fwOk}><Icon name={fwOk ? "check" : "alert"} size={15} /> Firmware {app.fw?.version ?? "unknown"}{fwOk ? "" : " · untested"}</span>
-      <span class="chip"><Icon name="chip" size={15} /> tinkerglass {s?.version ?? ""}{s?.ram ? " · try" : ""}</span>
+      <span class="chip"><Icon name="chip" size={15} /> TWGlass {s?.version ?? ""}{s?.ram ? " · try" : ""}</span>
       {#if s?.battery}
         {@const b = s.battery}
         {@const temp = (b.temp_c10 / 10).toFixed(1)}
@@ -113,7 +113,7 @@
         <button class="link" onclick={app.disconnect} disabled={!!app.busy}
           title="Lets go of USB/ADB so other programs can use the goggles. Nothing on them changes.">Disconnect</button></span>
       {#if app.usbStock}
-        <span class="chip warn" title="PC apps (eyepiece-pc, the PC Display panel) need the tinkerglass USB mode. A power-on start enters it by itself; this does it now, until the goggles restart."><Icon name="alert" size={15} /> DJI USB mode
+        <span class="chip warn" title="PC apps (eyepiece-pc, the PC Display panel) need the TWGlass USB mode. A power-on start enters it by itself; this does it now, until the goggles restart."><Icon name="alert" size={15} /> DJI USB mode
           <button class="link" onclick={app.switchUsb} disabled={!!app.busy}>Switch for PC apps</button></span>
       {/if}
     </div>
@@ -144,7 +144,7 @@
       {#if upd.changed.length || upd.core}
         <ul class="small">
           {#each upd.changed as c (c.id)}<li>{c.name} {c.from} → {c.to}</li>{/each}
-          {#if upd.core}<li>tinkerglass' core</li>{/if}
+          {#if upd.core}<li>TWGlass' core</li>{/if}
         </ul>
       {/if}
       {#if upd.gone.length}<span>Not in this version any more{IS_DEV ? "" : ", so the update removes it"}: <strong>{upd.gone.join(", ")}</strong>.</span>{/if}
@@ -168,7 +168,7 @@
       {#if down.changed.length || down.core}
         <ul class="small">
           {#each down.changed as c (c.id)}<li>{c.name} {c.from} → {c.to}</li>{/each}
-          {#if down.core}<li>tinkerglass' core</li>{/if}
+          {#if down.core}<li>TWGlass' core</li>{/if}
         </ul>
       {/if}
       {#if down.gone.length}<span>Not in this version: <strong>{down.gone.join(", ")}</strong>. It is left out; its settings stay on the goggles.</span>{/if}
@@ -244,7 +244,7 @@
       <SystemStats {info} />
       <div class="card danger-zone">
         <h3>Uninstall</h3>
-        <p class="muted small">Removes tinkerglass from the goggles and brings back their normal menu. Settings and pictures stay unless you remove them too.</p>
+        <p class="muted small">Removes TWGlass from the goggles and brings back their normal menu. Settings and pictures stay unless you remove them too.</p>
         {#if !confirmRemove}
           <div><button class="danger" onclick={() => (confirmRemove = true)} disabled={!!app.busy}><Icon name="trash" size={18} /> Uninstall…</button></div>
         {:else}
@@ -263,7 +263,7 @@
   /* the phase's colour: a stripe on the left and a wash from the top left corner */
   .status { --tone: var(--line-strong); padding: 24px 24px 24px 29px; gap: 18px; position: relative; overflow: hidden; box-shadow: var(--shadow-lg);
     background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--tone) 13%, transparent), transparent 55%), var(--surface); }
-  .status::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 5px; background: var(--tone); }
+  .status::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--tone); }
   .status.running { --tone: var(--ok); border-color: color-mix(in srgb, var(--ok) 30%, var(--line)); }
   .status.starting { --tone: var(--accent); border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); }
   .status.starting::before { background: var(--grad); }
@@ -281,7 +281,7 @@
   .acts { gap: 8px; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; }
   .conn .link { font-size: inherit; margin-left: 2px; }
-  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--surface-2); color: var(--muted); }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 6px; font-size: 13px; font-weight: 600; background: var(--surface-2); color: var(--muted); }
   .chip.warn { background: var(--warn-soft); color: var(--warn); }
   .mods-layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 18px; align-items: start; }
   .mods-rail { display: grid; gap: 10px; }

@@ -47,7 +47,7 @@
     try {
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([await report()], { type: "application/json" }));
-      a.download = `tinkerglass-report-${Date.now()}.json`;
+      a.download = `twglass-report-${Date.now()}.json`;
       a.click();
       URL.revokeObjectURL(a.href);
     } catch (e) { app.error = `report: ${e instanceof Error ? e.message : e}`; }
@@ -57,7 +57,7 @@
 <div class="card">
   <div class="row">
     <select id="log-source" bind:value={source} aria-label="Log">
-      <option value="tinkerglass">tinkerglass log</option>
+      <option value="tinkerglass">TWGlass log</option>
       <option value="bridge">PC Display bridge</option>
       <option value="pc">this computer</option>
     </select>

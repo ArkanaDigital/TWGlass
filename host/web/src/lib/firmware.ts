@@ -1,6 +1,6 @@
 // The firmware warning: shown on every page while connected goggles run a firmware other than
 // the tested one (untested, or not known at all), however the connection came about, or one
-// whose kernel tinkerglass can't make permissive.
+// whose kernel TWGlass can't make permissive.
 import type { FirmwareInfo } from "#core/contract.ts";
 
 export interface FirmwareWarning {
@@ -13,7 +13,7 @@ export function firmwareWarning(fw: FirmwareInfo | null, connected: boolean, enf
   if (!connected || !fw || fw.status === "supported") return null;
   return {
     title: fw.version ? `Untested firmware ${fw.version}` : "Unknown firmware",
-    body: `tinkerglass is tested on firmware ${fw.latest} only. Mods may crash the goggles' menu (it comes back by itself) ` +
+    body: `TWGlass is tested on firmware ${fw.latest} only. Mods may crash the goggles' menu (it comes back by itself) ` +
       `or not work at all. Updating the goggles to ${fw.latest} with DJI Fly is the safe choice.`,
   };
 }

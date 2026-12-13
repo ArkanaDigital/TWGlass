@@ -7,8 +7,8 @@
 {#if (updates.waiting || updates.stale) && !updates.dismissed}
   <div class="update" role="status">
     <p>
-      <strong>{updates.stale ? "tinkerglass was updated in another tab." : "A new version of tinkerglass is ready."}</strong>
-      {#if app.busy}Reload when “{app.busy}” is done.{:else if updates.blocked}Another tinkerglass tab is busy; reload when it is done.{:else if app.dev}Reloading disconnects the goggles; connect again afterwards.{/if}
+      <strong>{updates.stale ? "TWGlass was updated in another tab." : "A new version of TWGlass is ready."}</strong>
+      {#if app.busy}Reload when “{app.busy}” is done.{:else if updates.blocked}Another TWGlass tab is busy; reload when it is done.{:else if app.dev}Reloading disconnects the goggles; connect again afterwards.{/if}
     </p>
     <div class="row">
       <button class="primary" onclick={() => updates.reload()} disabled={!!app.busy}>Reload</button>

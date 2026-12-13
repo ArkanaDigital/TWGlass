@@ -13,7 +13,7 @@ import { modProxy } from "../cli/src/proxy-dev.ts";
 const repo = fileURLToPath(new URL("../..", import.meta.url));
 // the mod bundle `tg web` / CI copied in: the app and the service worker accept only this one
 // (site.ts BUNDLE_SHA256), so a page never installs a bundle from another deploy
-const bundle = fileURLToPath(new URL("static/bundle/tinkerglass.zip", import.meta.url));
+const bundle = fileURLToPath(new URL("static/bundle/twglass.zip", import.meta.url));
 const bundleSha256 = existsSync(bundle) ? createHash("sha256").update(readFileSync(bundle)).digest("hex") : "";
 
 export default defineConfig({

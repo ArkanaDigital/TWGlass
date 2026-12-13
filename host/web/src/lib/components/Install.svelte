@@ -52,7 +52,7 @@
     <div class="note plain">
       <Icon name="info" />
       <strong>natartos{app.legacy.version ? ` ${app.legacy.version}` : ""} is on the goggles.</strong>
-      <span>Installing tinkerglass replaces it. Trying first leaves it alone.</span>
+      <span>Installing TWGlass replaces it. Trying first leaves it alone.</span>
     </div>
   {/if}
 
@@ -61,7 +61,7 @@
       <Icon name="alert" />
       <strong>Experimental software.</strong>
       <span>
-        tinkerglass is early and not made or supported by DJI. It has been tested with firmware 01.00.1600
+        TWGlass is early and not made or supported by DJI. It has been tested with firmware 01.00.1600
         only. Installing it can have unexpected effects on your goggles, and you use it at your own risk. Any failure
         falls back to the stock menu, and stock system files are never changed.
       </span>
@@ -72,7 +72,7 @@
     <div class="row between head">
       <div class="stack tight">
         <span class="eyebrow">{reinstall ? "Your mods" : "Ready to install"}</span>
-        <h2>{reinstall ? "Choose your mods" : "Install tinkerglass"} <span class="ver">{app.bundle?.meta.version ?? ""}</span></h2>
+        <h2>{reinstall ? "Choose your mods" : "Install TWGlass"} <span class="ver">{app.bundle?.meta.version ?? ""}</span></h2>
       </div>
       {#if reinstall}<button class="ghost" onclick={() => (app.screen = "overview")} disabled={!!app.busy}>Cancel</button>{/if}
     </div>

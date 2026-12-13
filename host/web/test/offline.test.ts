@@ -14,12 +14,12 @@ const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 function site(version: string, bundle = zip(`bundle ${version}`)) {
   const files: Record<string, BodyInit> = {
     "": `<html>start ${version}</html>`, "app/": `<html>app ${version}</html>`, "mods/": "<html>mods</html>",
-    "_app/version.json": JSON.stringify({ version }), "favicon.svg": "<svg/>", "bundle/tinkerglass.zip": bundle,
+    "_app/version.json": JSON.stringify({ version }), "favicon.svg": "<svg/>", "bundle/twglass.zip": bundle,
     "manifest.webmanifest": "{}", [`_app/immutable/entry/start.${version}.js`]: "start()",
   };
   const build: Build = {
-    version, prerendered: ["", "app/", "mods/", "manifest.webmanifest"], assets: ["favicon.svg", "bundle/tinkerglass.zip"],
-    immutable: [`_app/immutable/entry/start.${version}.js`], bundle: { path: "bundle/tinkerglass.zip", sha256: sha(bundle) },
+    version, prerendered: ["", "app/", "mods/", "manifest.webmanifest"], assets: ["favicon.svg", "bundle/twglass.zip"],
+    immutable: [`_app/immutable/entry/start.${version}.js`], bundle: { path: "bundle/twglass.zip", sha256: sha(bundle) },
   };
   return { files, build };
 }
@@ -42,7 +42,7 @@ test("install caches every page, asset and the bundle, past the HTTP cache", asy
 
 test("a bundle that isn't this build's fails the install and leaves no cache", async () => {
   const { files, build } = site("2");
-  const w = worker(build, { ...files, "bundle/tinkerglass.zip": zip("bundle of another deploy") });
+  const w = worker(build, { ...files, "bundle/twglass.zip": zip("bundle of another deploy") });
   await assert.rejects(w.install(), /not the bundle this version was built with/);
   assert.deepEqual(await w.caches.keys(), []);
 });
@@ -64,7 +64,7 @@ test("pages, code and bundle come from the cache only, offline too", async () =>
   w.state.online = false;
   assert.equal(await (await w.fetch(`${BASE}app/`, "navigate"))!.text(), "<html>app 4</html>");
   assert.equal(await (await w.fetch(`${BASE}?utm=x`, "navigate"))!.text(), "<html>start 4</html>");
-  assert.equal(await (await w.fetch(`${BASE}bundle/tinkerglass.zip`))!.text(), "bundle 4");
+  assert.equal(await (await w.fetch(`${BASE}bundle/twglass.zip`))!.text(), "bundle 4");
   const r = (await w.fetch(`${BASE}app?x=1`, "navigate"))!;   // as the static host: /app → /app/
   assert.equal(r.status, 301);
   assert.equal(r.headers.get("location"), `${BASE}app/?x=1`);

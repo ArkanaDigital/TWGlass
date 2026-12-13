@@ -12,7 +12,7 @@
     <h2 id="fw-title">{q.fw.version ? `Firmware ${q.fw.version} is not tested` : "This firmware could not be identified"}</h2>
     <div id="fw-body" class="stack tight">
       <p>
-        tinkerglass is tested on firmware <strong>{q.fw.latest}</strong> only. On other versions the mods can crash the
+        TWGlass is tested on firmware <strong>{q.fw.latest}</strong> only. On other versions the mods can crash the
         goggles' menu (it comes back by itself), and parts may not work.
       </p>
       <p><strong>The safe choice:</strong> update the goggles to {q.fw.latest} with DJI Fly, then come back.</p>

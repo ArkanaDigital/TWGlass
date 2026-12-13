@@ -1,10 +1,10 @@
 // App state: one connection, one flow. Screens read from `app`, actions are
 // methods. Everything device-related goes through the host core.
 //
-// Two ways to the goggles: the control link (control 0 of the tinkerglass USB mode, served by
+// Two ways to the goggles: the control link (control 0 of the TWGlass USB mode, served by
 // core.link while the mods run) for everything a user sees and changes, and ADB for installs,
 // start and stop, start at power-on, the kill switch and the developer tools. Connect uses the
-// link when the goggles are in the tinkerglass mode and the mods run; ADB is then connected
+// link when the goggles are in the TWGlass mode and the mods run; ADB is then connected
 // only for such an operation and released right after (an adb server on the PC only matters
 // during those). Without the link (stock USB mode, a RAM try, mods stopped) ADB does it all.
 import { asset } from "$app/paths";
@@ -55,7 +55,7 @@ class App {
   /** ADB, while connected (always without the control link; with it only during an operation
    *  that needs ADB, or in developer mode) */
   dev = $state<WebAdbDevice | null>(null);
-  /** the control link on control 0, while the mods run in the tinkerglass USB mode */
+  /** the control link on control 0, while the mods run in the TWGlass USB mode */
   link = $state<ControlLink | null>(null);
   /** the goggles' USBDevice (the link, ADB and PC Display's video interface share it) */
   usb = $state<USBDevice | null>(null);
@@ -129,7 +129,7 @@ class App {
     return this.devMode && this.status?.installed && this.bundle ? downgradeFor(this.status, this.bundle) : null;
   }
   /** Reachable, but in DJI's own USB mode: the control interfaces (PC apps, the PC Display panel)
-   *  need the tinkerglass mode, which only a power-on start enters by itself. */
+   *  need the TWGlass mode, which only a power-on start enters by itself. */
   get usbStock(): boolean {
     const u = this.status?.usb;
     return !!u && u.enabled && !u.active && !this.link && !this.status?.ram && !!this.status?.installed;
@@ -215,7 +215,7 @@ class App {
 
   // ---- the control link ------------------------------------------------------------------
 
-  /** A granted device in the tinkerglass USB mode (it has control 0). */
+  /** A granted device in the TWGlass USB mode (it has control 0). */
   private async tinkerglassDevice(): Promise<USBDevice | undefined> {
     const ds = typeof navigator !== "undefined" && navigator.usb ? await navigator.usb.getDevices() : [];
     return ds.find((d) => d.configurations.some((c) => c.interfaces.some((i) => i.alternates.some((a) =>
@@ -225,7 +225,7 @@ class App {
   /** Hello on control 0, then the status and settings events. Throws when nothing answers
    *  (the mods are not running). */
   private async openLink(d: USBDevice) {
-    const link = await connectControl(d, 0, Role.WEB_APP, `tinkerglass web app ${SOURCE}`);
+    const link = await connectControl(d, 0, Role.WEB_APP, `TWGlass web app ${SOURCE}`);
     this.discardOtherAdb(d);
     this.usb = d;
     this.link = link;
@@ -233,7 +233,7 @@ class App {
     connection.enforcing = null;   // the mods run: permissive
     link.onEvent((e) => this.onLinkEvent(link, e));
     if (link.can(Capability.EVENTS)) await link.subscribe([Topic.STATUS, Topic.CONFIG]);
-    this.log(`control link: tinkerglass ${link.welcome?.version ?? "?"} on control 0`);
+    this.log(`control link: TWGlass ${link.welcome?.version ?? "?"} on control 0`);
   }
 
   private onLinkEvent(link: ControlLink, e: LinkEvent) {
@@ -301,12 +301,12 @@ class App {
     try {
       return await fn(this.dev!);
     } finally {
-      // also when ADB was the only way in (the mods were stopped): in the tinkerglass mode the
+      // also when ADB was the only way in (the mods were stopped): in the TWGlass mode the
       // link takes over once the mods answer
       if (this.usb && !this.devMode && (own || !this.link)) {
         if (await this.tinkerglassDevice()) await this.releaseAdb();
         else if (!this.link && this.status?.usb?.active)
-          this.log("control link: the tinkerglass USB mode is active but no control interface is granted; staying on ADB");
+          this.log("control link: the TWGlass USB mode is active but no control interface is granted; staying on ADB");
       }
     }
   }
@@ -328,7 +328,7 @@ class App {
     }
   }
 
-  /** Connect: the control link when the goggles are in the tinkerglass mode and the mods run;
+  /** Connect: the control link when the goggles are in the TWGlass mode and the mods run;
    *  else a granted ADB device, else enable ADB over DUML first. */
   connect = () => this.guard("Connecting", async () => {
     this.disconnected = false;
@@ -347,7 +347,7 @@ class App {
           confirmFirmware: (fw) => fw.status === "supported" ? Promise.resolve(true) : this.askFirmware(fw, "connect"),
         });
         this.setFw(r.alreadyEnabled ? null : r.firmware);
-        // the goggles picked just now may be in the tinkerglass mode
+        // the goggles picked just now may be in the TWGlass mode
         if (r.alreadyEnabled && await this.tryLink()) return;
         this.stage = "waiting";
         this.log("waiting for the goggles to come back in ADB mode…");
@@ -374,7 +374,7 @@ class App {
     try { await this.afterConnect(); } catch (e) { this.screen = "start"; throw e; }
   });
 
-  /** The link, if a granted device is in the tinkerglass mode and the mods answer. */
+  /** The link, if a granted device is in the TWGlass mode and the mods answer. */
   private async tryLink(): Promise<boolean> {
     const d = await this.tinkerglassDevice();
     if (!d) return false;
@@ -578,7 +578,7 @@ class App {
       const bundle = await this.loadBundle();
       this.op = {
         kind: opts.ram ? "try" : opts.downgrade ? "downgrade" : update ? "update" : "install",
-        title: opts.ram ? "Trying the mods" : opts.downgrade ? `Downgrading to ${bundle.meta.version}` : update ? `Updating to ${bundle.meta.version}` : "Installing tinkerglass",
+        title: opts.ram ? "Trying the mods" : opts.downgrade ? `Downgrading to ${bundle.meta.version}` : update ? `Updating to ${bundle.meta.version}` : "Installing TWGlass",
       };
       this.progress = timeline(["check", "prepare", "upload", "commit", "start", "health"], Date.now(), {
         totalHint: this.uploadBytes(bundle, mods), priorRate: storedNumber("tg.rate"),
@@ -688,7 +688,7 @@ class App {
     await this.g!.removeFile(dataPath(mod, file));
   });
 
-  /** Enter the tinkerglass USB mode now (no power-on start needed; it lasts until the goggles
+  /** Enter the TWGlass USB mode now (no power-on start needed; it lasts until the goggles
    *  restart). ADB ends with the switch; the goggles come back as the same USB device, which the
    *  browser already has access to, and the page reconnects over the control link by itself. */
   /** The ADB connection after the USB switch: a new one in the new mode (same device, so the

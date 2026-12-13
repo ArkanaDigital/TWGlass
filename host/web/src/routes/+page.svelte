@@ -1,186 +1,107 @@
 <script lang="ts">
-  import { resolve } from "$app/paths";
-  import Icon, { type IconName } from "#web/components/Icon.svelte";
-  import { DISCORD_URL, REPO_URL } from "#web/site.ts";
+  import { asset, resolve } from "$app/paths";
+  import Icon from "#web/components/Icon.svelte";
   import firmware from "../../../../contract/firmware.json";
 
-  const features: { icon: IconName; title: string; text: string }[] = [
-    { icon: "monitor", title: "PC Display", text: "Use the goggles as a monitor for your computer, with head tracking." },
-    { icon: "image", title: "Your own home screen", text: "Put a picture of your choice, or one of the built-in looks, behind the menu." },
-    { icon: "sparkle", title: "More to come", text: "Each mod adds an entry to the goggles' own menus. Settings live on the goggles." },
-  ];
-  const safety: { icon: IconName; title: string; text: string }[] = [
-    { icon: "shield", title: "Never touches the system", text: "tinkerglass adds its own files next to DJI's software and changes none of DJI's." },
-    { icon: "refresh", title: "Falls back by itself", text: "If a mod crashes, the goggles return to their normal menu and the app tells you which mod it was." },
-    { icon: "power", title: "You decide what stays", text: "Mods run until you power off. Starting them automatically is a separate switch, and it turns itself off when something looks wrong." },
-    { icon: "trash", title: "Removable in one click", text: "Uninstall puts the goggles back as they were. Your settings can be kept for later." },
-  ];
+  const features = [
+    { icon: "goggles", name: "Analog FPV", text: "Scan the band, pick a channel and tune the picture from the goggles." },
+    { icon: "monitor", name: "PC Display", text: "Use your goggles as a private monitor with optional head tracking." },
+    { icon: "image", name: "Backgrounds", text: "Wake up to Bromo at dawn, or bring your own home screen." },
+  ] as const;
 </script>
 
 <svelte:head>
-  <title>tinkerglass — mods for DJI Goggles 3</title>
-  <meta name="description" content="Install and manage mods on DJI Goggles 3 from the browser: PC Display, custom backgrounds and more." />
+  <title>TWGlass — Throttle Warriors Glass</title>
+  <meta name="description" content="Manage DJI Goggles 3 mods over USB with TWGlass. Explore analog FPV, PC Display and custom backgrounds." />
 </svelte:head>
 
 <section class="hero">
-  <div class="wrap hero-in">
+  <img class="landscape" src={asset("bromo.webp")} fetchpriority="high" alt="" width="1862" height="845" />
+  <div class="wrap inside">
     <div class="copy">
-      <span class="eyebrow">For DJI Goggles 3 · firmware {firmware.latest}</span>
-      <h1>Mods for your goggles, <span class="grad-text">installed from the browser.</span></h1>
-      <p class="lede">
-        Plug the goggles in, click Install, and find new entries in their menu. Nothing to download,
-        no account, and everything can be removed again.
-      </p>
-      <div class="row cta">
-        <a class="btn primary big" href={resolve("/app")}><Icon name="plug" /> Open the app</a>
-        <a class="btn big" href={resolve("/mods")}>See the mods</a>
+      <span class="eyebrow">Throttle Warriors Glass</span>
+      <h1>TW<span>Glass</span></h1>
+      <p>Make DJI Goggles 3 your own. Set up analog FPV, stream from your PC and manage mods over USB.</p>
+      <div class="actions">
+        <a class="btn primary big" href={resolve("/app")}>Open app <span aria-hidden="true">→</span></a>
+        <a class="explore" href={resolve("/mods")}>Explore mods <Icon name="chevron" size={16}/></a>
       </div>
-      <p class="small muted">Works in Chrome or Edge on a computer, and Chrome on Android. Free and
-        <a href={REPO_URL}>open source</a>.</p>
     </div>
-    <div class="art" aria-hidden="true">
-      <svg viewBox="0 0 360 260" width="100%">
-        <defs>
-          <linearGradient id="lens" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stop-color="var(--accent)" />
-            <stop offset="1" stop-color="var(--accent-2)" stop-opacity="0.85" />
-          </linearGradient>
-        </defs>
-        <rect x="18" y="58" width="324" height="140" rx="58" fill="var(--surface)" stroke="var(--line-strong)" stroke-width="2" />
-        <path d="M150 198c8-16 18-24 30-24s22 8 30 24" fill="var(--bg)" stroke="var(--line-strong)" stroke-width="2" />
-        <rect class="lens" x="44" y="82" width="120" height="92" rx="40" fill="url(#lens)" />
-        <rect class="lens" x="196" y="82" width="120" height="92" rx="40" fill="url(#lens)" />
-        <g fill="var(--accent-ink)" opacity="0.95">
-          <rect x="70" y="106" width="68" height="8" rx="4" />
-          <rect x="70" y="122" width="48" height="8" rx="4" opacity="0.7" />
-          <rect x="70" y="138" width="58" height="8" rx="4" opacity="0.5" />
-        </g>
-        <circle class="ring" cx="256" cy="128" r="22" fill="none" stroke="var(--accent-ink)" stroke-width="6" />
-        <circle cx="256" cy="128" r="8" fill="var(--accent-ink)" />
-        <rect x="170" y="20" width="20" height="40" rx="6" fill="var(--surface-2)" stroke="var(--line-strong)" stroke-width="2" />
-        <path d="M180 20V6" stroke="var(--line-strong)" stroke-width="4" stroke-linecap="round" />
-      </svg>
+    <div class="legend">
+      <span><Icon name="chip" size={16}/> Firmware {firmware.latest}</span>
+      <span class="location"><i></i>Bromo &nbsp; / &nbsp; East Java</span>
     </div>
   </div>
 </section>
 
-<section class="wrap block">
-  <h2>What you get</h2>
-  <div class="grid three">
-    {#each features as f (f.title)}
-      <div class="card feature">
-        <span class="ico"><Icon name={f.icon} size={22} /></span>
-        <h3>{f.title}</h3>
-        <p class="muted">{f.text}</p>
-      </div>
-    {/each}
-  </div>
+<section class="wrap collection" aria-label="Featured mods">
+  {#each features as f (f.name)}
+    <article>
+      <div class="title"><Icon name={f.icon} size={25}/><h2>{f.name}</h2></div>
+      <p>{f.text}</p>
+    </article>
+  {/each}
 </section>
 
-<section class="wrap block">
-  <h2>Three steps</h2>
-  <ol class="steps">
-    <li><span class="n">1</span><div><h3>Connect</h3><p class="muted">Switch the goggles on and plug them in with a USB-C cable.</p></div></li>
-    <li><span class="n">2</span><div><h3>Install</h3><p class="muted">Pick your mods (the good ones are already ticked) and click Install. It takes about a minute.</p></div></li>
-    <li><span class="n">3</span><div><h3>Use</h3><p class="muted">The mods are in the goggles' menu. Want them after every power-on too? One switch.</p></div></li>
-  </ol>
-</section>
-
-<section class="wrap block">
-  <h2>Built to be safe</h2>
-  <div class="grid two">
-    {#each safety as f (f.title)}
-      <div class="safe">
-        <span class="ico"><Icon name={f.icon} size={20} /></span>
-        <div><h3>{f.title}</h3><p class="muted">{f.text}</p></div>
-      </div>
-    {/each}
-  </div>
-</section>
-
-<section class="wrap block">
-  <div class="card community">
-    <div>
-      <h2>Join the community</h2>
-      <p class="muted">Questions, ideas for the next mod, or something you built: talk to the people who make
-        tinkerglass and use it. Found a bug? Open an issue on GitHub.</p>
-    </div>
-    <div class="row cta">
-      <a class="btn primary big" href={DISCORD_URL}><Icon name="discord" /> Join the Discord</a>
-      <a class="btn big" href={REPO_URL}><Icon name="github" /> GitHub</a>
+<section class="wrap">
+  <div class="guide">
+    <div><span class="eyebrow">Before you connect</span><h2>Start on the bench.</h2></div>
+    <div class="stack">
+      <p>Use Chrome or Edge and a USB-C data cable. Keep the aircraft disarmed during setup. Video can cut out when the goggles restart.</p>
+      <p>Choose <strong>Try</strong> for one session, or <strong>Install</strong> to keep the mods. You decide whether they start at power-on.</p>
     </div>
   </div>
-</section>
-
-<section class="wrap block">
-  <div class="card need">
-    <h3>What you need</h3>
-    <ul>
-      <li>DJI Goggles 3 with firmware {firmware.latest} (update with DJI Fly first)</li>
-      <li>Chrome or Edge on a computer, or Chrome on Android, and a USB-C cable. iPhone and iPad can't connect (iOS has no WebUSB).</li>
-      <li>On Windows: the WinUSB driver for the goggles' <b>BULK Interface (Interface 4)</b>, once (<a href="https://zadig.akeo.ie">Zadig</a>)</li>
-    </ul>
-  </div>
-  <p class="small muted fine">
-    Enabling ADB is an unauthorized modification of your own device. It may void your warranty, and
-    DJI's terms may allow them to act on your account. Use it only on goggles you own. The software
-    comes without warranty.
-  </p>
 </section>
 
 <style>
-  /* a faint HUD grid that fades out towards the edges, behind the glow */
-  .hero::before { content: ""; position: absolute; inset: 0; pointer-events: none;
-    background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
-    background-size: 44px 44px; -webkit-mask-image: radial-gradient(70% 90% at 70% 40%, #000, transparent 75%); mask-image: radial-gradient(70% 90% at 70% 40%, #000, transparent 75%); }
-  .hero-in { position: relative; }
-  .hero { position: relative; overflow: hidden; border-bottom: 1px solid var(--line);
-    background: radial-gradient(55% 75% at 80% 30%, var(--hero-glow), transparent 70%), radial-gradient(45% 60% at 100% 100%, var(--hero-glow-2), transparent 70%),
-      radial-gradient(40% 60% at 0% 100%, var(--hero-glow-2), transparent 70%), radial-gradient(50% 50% at 10% 0%, var(--hero-glow), transparent 70%); }
-  .hero-in { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 40px; align-items: center; padding-block: 64px 56px; }
-  .copy { display: grid; gap: 20px; }
-  .lede { font-size: 18.5px; color: var(--muted); line-height: 1.55; }
-  .cta { gap: 12px; }
-  .art svg { display: block; max-width: 420px; margin-inline: auto; filter: drop-shadow(0 24px 40px var(--hero-glow)); animation: float 6s ease-in-out infinite; }
-  .art :global(.lens) { filter: drop-shadow(0 0 10px var(--hero-glow)); }
-  .art :global(.ring) { transform-box: fill-box; transform-origin: center; animation: pulse 3s ease-in-out infinite; }
-  @keyframes float { 50% { transform: translateY(-8px); } }
-  @keyframes pulse { 50% { transform: scale(1.12); opacity: 0.75; } }
-  .block { padding-top: 56px; display: grid; gap: 20px; }
-  /* section headings: a short gradient bar above */
-  .block > h2::before { content: ""; display: block; width: 36px; height: 4px; border-radius: 4px; background: var(--grad); margin-bottom: 12px; }
-  .grid { display: grid; gap: 16px; }
-  .three { grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); }
-  .two { grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 24px 32px; }
-  .ico { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; background: var(--accent-soft); color: var(--accent); flex: none; }
-  .feature .ico { background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: var(--glow); }
-  .feature { gap: 10px; transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s; }
-  .feature { position: relative; overflow: hidden; }
-  .feature::after { content: ""; position: absolute; inset: -40% -20% auto auto; width: 160px; height: 160px; border-radius: 50%; pointer-events: none;
-    background: radial-gradient(circle, var(--hero-glow), transparent 70%); opacity: 0; transition: opacity 0.3s; }
-  .feature:hover { transform: translateY(-3px); box-shadow: var(--shadow-lg); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
-  .feature:hover::after { opacity: 1; }
-  .safe { padding: 14px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface); transition: border-color 0.2s; }
-  .safe:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
-  .steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 16px; }
-  .steps li { display: flex; gap: 14px; align-items: flex-start; }
-  .n { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--accent) var(--grad); color: var(--accent-ink); font-weight: 750; flex: none; box-shadow: var(--glow); }
-  .steps h3 { margin-bottom: 4px; }
-  .safe { display: flex; gap: 14px; align-items: flex-start; }
-  .safe h3 { margin-bottom: 2px; }
-  /* the community band: the hero's glow and grid in small, so the page ends where it began */
-  .community { position: relative; overflow: hidden; display: flex; flex-wrap: wrap; gap: 20px 32px; align-items: center; justify-content: space-between;
-    padding: 28px 32px; border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
-    background: radial-gradient(60% 120% at 100% 0%, var(--hero-glow), transparent 70%), radial-gradient(50% 120% at 0% 100%, var(--hero-glow-2), transparent 70%), var(--surface); }
-  .community > div:first-child { flex: 1 1 380px; display: grid; gap: 8px; }
-  .community p { max-width: 60ch; }
-  ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
-  .fine { padding-top: 8px; }
-  @media (max-width: 800px) {
-    .hero-in { grid-template-columns: 1fr; padding-block: 36px 28px; gap: 24px; }
-    .art { order: -1; }
-    .art svg { max-width: 210px; }
-    .block { padding-top: 40px; }
-    .community { padding: 22px 20px; }
+  .hero { position: relative; isolation: isolate; background: #080f18; }
+  .landscape, .hero::after { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -2; object-fit: cover; object-position: 64% 44%; }
+  .hero::after { content: ""; z-index: -1; background: linear-gradient(90deg,#050b14eb 0%, #060d179c 32%, transparent 66%), linear-gradient(0deg,#080e17e8, transparent 34%); }
+  .inside { min-height: clamp(570px, 70svh, 850px); display: grid; grid-template-rows: 1fr auto; }
+  .copy { align-self: center; padding: 78px 0 50px; }
+  .eyebrow { font-size: 12px; letter-spacing: .24em; }
+  .eyebrow::before { width: 38px; height: 1px; }
+  h1 { font-size: clamp(88px, 9.3vw, 152px); font-weight: 800; line-height: 1; letter-spacing: -.076em; margin: 18px 0 26px -.045em; }
+  h1 span { font-weight: 530; letter-spacing: -.07em; }
+  .copy p { max-width: 455px; font-size: clamp(17px,1.38vw,21px); color: #e0e5eb; line-height: 1.65; font-weight: 480; text-wrap: pretty; }
+  .actions, .explore, .legend, .legend span, .title { display: flex; align-items: center; }
+  .actions { margin-top: 36px; gap: 30px; flex-wrap: wrap; }
+  .primary { min-width: 166px; gap: 22px; font-weight: 770; }
+  .primary span { font: 24px/20px system-ui; }
+  .explore { text-decoration: none; font-weight: 680; min-height: 46px; gap: 6px; color: var(--ink); }
+  .explore:hover { color: var(--accent); }
+  .legend { padding: 24px 0 30px; justify-content: space-between; color: #d0d6dc; font: 12px/1.4 var(--f-mono); }
+  .legend span { gap: 10px; }
+  .location { font-size: 11px; text-transform: uppercase; letter-spacing: .16em; }
+  .location i { border: 1px solid var(--accent); width: 9px; height: 9px; transform: rotate(45deg); }
+  .collection { display: grid; grid-template-columns: repeat(3,1fr); padding-block: clamp(40px,4vw,72px); }
+  article { padding-inline: clamp(24px,3.8vw,64px); }
+  article:first-child { padding-left: 0; }
+  article:last-child { padding-right: 0; }
+  article + article { border-left: 1px solid var(--line); }
+  .title { gap: 14px; color: var(--accent); margin-bottom: 12px; }
+  .title h2 { color: var(--ink); font-size: 21px; }
+  article p, .guide p { color: var(--muted); max-width: 40ch; }
+  .guide { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; border-top: 1px solid var(--line); padding-block: 64px; }
+  .guide h2 { font-size: clamp(32px, 4vw, 56px); letter-spacing: -.055em; margin-top: 14px; }
+  .guide p { max-width: 60ch; }
+  strong { color: var(--ink); }
+  @media (max-width: 760px) {
+    .landscape { object-position: 76% 50%; height: 68%; }
+    .hero::after { background: linear-gradient(0deg,#080f18 33%,#080f18cb 51%, transparent 83%); }
+    .inside { min-height: 0; padding-inline: 23px; }
+    .copy { padding: clamp(205px, 30svh, 315px) 0 12px; }
+    .eyebrow { font-size: 10px; letter-spacing: .18em; }
+    h1 { font-size: clamp(62px,18vw,100px); margin: 11px 0 18px -.045em; }
+    .copy p { font-size: 16px; }
+    .actions { margin-top: 24px; gap: 16px; font-size: 14px; }
+    .primary { font-size: 14px; min-width: 0; padding: 12px 17px; min-height: 48px; gap: 12px; }
+    .legend { font-size: 11px; padding-block: 16px 24px; }
+    .legend .location { display: none; }
+    .collection, .guide { grid-template-columns: 1fr; padding-block: 18px 32px; }
+    .collection { padding-inline: 23px; }
+    article { padding: 25px 0; }
+    article + article { border-left: none; border-top: 1px solid var(--line); }
+    .guide { padding-block: 36px; }
   }
 </style>

@@ -53,7 +53,7 @@ export async function demo(name: string) {
     connection.fw = fw;
     connection.connected = true;
   };
-  app.lines = ["connected (USB demo)", "tinkerglass 0.1.0 found"];
+  app.lines = ["connected (USB demo)", "TWGlass 0.1.0 found"];
   const now = Date.now();
   const base = name.replace(/-untested$/, "");
   switch (base) {
@@ -63,7 +63,7 @@ export async function demo(name: string) {
     case "natartos": connect(); app.status = null; app.legacy = { present: true, running: false, version: "1.4", leftovers: true }; app.screen = "install"; break;
     case "fwdialog": connect(); app.status = null; app.screen = "install"; app.fwQuestion = { fw: firmwareInfo("01.00.1500"), when: "install", answer: () => {} }; break;
     case "upload": {
-      connect(); app.screen = "working"; app.busy = "Installing"; app.op = { kind: "install", title: "Installing tinkerglass" };
+      connect(); app.screen = "working"; app.busy = "Installing"; app.op = { kind: "install", title: "Installing TWGlass" };
       const t = timeline(["check", "prepare", "upload", "commit", "start", "health"], now - 7000, { totalHint: 420_000 });
       t.step = "upload"; t.stepAt = now - 2500; t.upload = { done: 260_000, total: 420_000, firstAt: now - 2400, firstDone: 20_000 };
       app.progress = t;
@@ -86,7 +86,7 @@ export async function demo(name: string) {
       break;
     }
     case "final": {
-      connect(); app.screen = "overview"; app.busy = "Installing"; app.finalCheck = true; app.op = { kind: "install", title: "Installing tinkerglass" };
+      connect(); app.screen = "overview"; app.busy = "Installing"; app.finalCheck = true; app.op = { kind: "install", title: "Installing TWGlass" };
       app.status = status({}, true, false);
       const t = timeline(["check", "prepare", "upload", "commit", "start", "health"], now - 24000);
       t.step = "health"; t.stepAt = now - 12000; t.upload = { done: 420_000, total: 420_000, firstAt: now - 20000, firstDone: 0 };
@@ -106,7 +106,7 @@ export async function demo(name: string) {
       "- an adb server: run adb kill-server (Android Studio and scrcpy start one)\n- another tab or window with this app"; break;
     case "disconnected": app.disconnected = true; break;
     case "mod-update": {
-      // the same tinkerglass version, an older mod on the goggles
+      // the same TWGlass version, an older mod on the goggles
       connect();
       const s = status();
       s.mods = s.mods?.map((m, i) => (m.kind === "mod" && i === s.mods!.findIndex((x) => x.kind === "mod") ? { ...m, version: "0.0.1" } : m));

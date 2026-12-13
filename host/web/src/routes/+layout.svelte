@@ -9,7 +9,7 @@
   import { connection } from "#web/connection.svelte.ts";
   import { firmwareWarning } from "#web/firmware.ts";
   import { COLORS, DARK } from "#web/pwa.ts";
-  import { DISCORD_URL, IS_DEV, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SOURCE, VERSION } from "#web/site.ts";
+  import { IS_DEV, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SOURCE, VERSION } from "#web/site.ts";
   import { updates } from "#web/update.svelte.ts";
   let { children } = $props();
 
@@ -26,7 +26,7 @@
 </script>
 
 <svelte:head>
-  <title>tinkerglass</title>
+  <title>TWGlass</title>
   <!-- browser and installed-app title bar: the page background (app.css --bg; previews: --warn-soft) -->
   <meta name="theme-color" media="(prefers-color-scheme: light)" content={SOURCE === "preview" ? COLORS.warnSoft : COLORS.bg} />
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content={SOURCE === "preview" ? DARK.warnSoft : DARK.bg} />
@@ -60,22 +60,19 @@
 </div>
 
 <header class="top">
-  <div class="wrap top-in">
-    <a class="brand" href={resolve("/")}>
-      <!-- the two-lens mark of docs/images/mark.svg, in the theme's colours -->
-      <svg viewBox="66 132 380 248" width="46" height="30" aria-hidden="true"><defs><linearGradient id="brand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--accent)"/><stop offset="1" stop-color="var(--accent-2)"/></linearGradient></defs><circle cx="190" cy="256" r="104" fill="none" stroke="url(#brand)" stroke-width="40"/><circle cx="190" cy="256" r="38" fill="var(--accent)"/><circle cx="322" cy="256" r="104" fill="none" stroke="url(#brand)" stroke-width="40" opacity="0.45"/></svg>
-      tinkerglass
+  <div class="wrap bar">
+    <a class="brand" href={resolve("/")} aria-label="TWGlass home">
+      <svg viewBox="0 0 100 49" width="49" height="25" aria-hidden="true"><path fill="var(--accent)" d="M0 0H100L92 10H56V25L50 33 44 25V10H8ZM12 15H26L36 31 41 24 47 33 36 49ZM88 15H74L64 31 59 24 53 33 64 49Z"/></svg>
+      <span>TWGlass</span>
     </a>
-    <!-- the app is the centrepiece: always in the middle, the same on every page; it is lit
-         while you are in it, and a green dot on its corner says the mods run (the dot is out of
-         the layout flow, so the header never changes size or moves) -->
-    <a class="app" href={resolve("/app")} aria-current={here("/app/")}>
-      <Icon name={connection.connected ? "monitor" : "plug"} size={18} /> App
-      {#if running}<span class="dot live" title="The mods are running"></span><span class="sr">(the mods are running)</span>{/if}
-    </a>
-    <nav class="row">
+    <nav aria-label="Main">
       <a href={resolve("/mods")} aria-current={here("/mods/")}>Mods</a>
-      <a class="hide-xs" href={resolve("/about")} aria-current={here("/about/")}>About</a>
+      <a href={resolve("/about")} aria-current={here("/about/")}>About</a>
+      <a class="source" href={REPO_URL} aria-label="GitHub repository"><Icon name="github" size={19}/></a>
+      <a class="app" href={resolve("/app")} aria-current={here("/app/")}>
+        <Icon name={connection.connected ? "monitor" : "plug"} size={16} /> App
+        {#if running}<span class="dot live" role="img" aria-label="Mods running"></span>{/if}
+      </a>
     </nav>
   </div>
 </header>
@@ -84,38 +81,15 @@
 
 <footer>
   <div class="wrap foot">
-    <div class="cols">
-      <div class="col">
-        <h3>tinkerglass</h3>
-        <ul>
-          <li><a href={resolve("/app")}>App</a></li>
-          <li><a href={resolve("/mods")}>Mods</a></li>
-          <li><a href={resolve("/about")}>About, credits and licenses</a></li>
-        </ul>
-      </div>
-      <div class="col">
-        <h3>Source</h3>
-        <ul>
-          <li><a href={REPO_URL}>tinkerglass <span class="muted">· Mods, App, CLI</span></a></li>
-          <li><a href="https://github.com/tinkerglass-org/eyepiece-pc">eyepiece-pc <span class="muted">· The PC side of PC Display</span></a></li>
-        </ul>
-      </div>
-      <div class="col">
-        <h3>Community</h3>
-        <ul>
-          <li><a class="ext" href={DISCORD_URL}><Icon name="discord" size={16} /> Discord <span class="muted">· Chat and help</span></a></li>
-          <li><a class="ext" href="{REPO_URL}/issues"><Icon name="github" size={16} /> Issues <span class="muted">· Report a problem</span></a></li>
-        </ul>
-      </div>
+    <div class="foot-nav">
+      <strong>TWGlass <span class="mono">{VERSION}</span></strong>
+      <a href={resolve("/about")}>Credits &amp; licenses</a>
+      <a href={REPO_URL}>Source</a>
+      <a href="{REPO_URL}/issues">Report an issue</a>
     </div>
-    <!-- toolya's attribution must stay in the footer (its AGPL section 7(b) term, see NOTICE) -->
-    <p class="fine muted">
-      <span>
-        tinkerglass {VERSION} is <a class="plain" href="{REPO_URL}/blob/main/LICENSE">free software</a>, based on
-        toolya - <a class="plain" href="https://toolya.dev">https://toolya.dev</a> and <a class="plain" href="https://github.com/grom-labs/natartos">natartos</a>,
-        not affiliated with, authorized, or endorsed by DJI.
-      </span>
-    </p>
+    <p>Based on <a href="https://github.com/tinkerglass-org/tinkerglass">tinkerglass</a>,
+      toolya — <a href="https://toolya.dev">https://toolya.dev</a> and <a href="https://github.com/grom-labs/natartos">natartos</a>.
+      Independent software, unaffiliated with DJI.</p>
   </div>
 </footer>
 
@@ -142,51 +116,32 @@
   .fw details[open] .why { display: none; }
   .fw strong { font-size: 16.5px; }
   .fw span { display: block; font-size: 14px; max-width: 90ch; padding: 4px 0 2px 36px; }
-  .top { border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 82%, transparent); backdrop-filter: blur(10px) saturate(1.4); }
-  /* brand left, the app in the middle, the rest right: three columns, so nothing moves between pages */
-  .top-in { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding-block: 12px; }
-  .brand { display: inline-flex; gap: 10px; align-items: center; font-weight: 760; font-size: 19px; color: var(--ink); text-decoration: none; letter-spacing: -0.02em; justify-self: start; }
-  nav { gap: 4px; justify-self: end; flex-wrap: nowrap; }
-  nav a { color: var(--muted); text-decoration: none; font-weight: 600; padding: 8px 12px; border-radius: 8px; transition: background-color 0.15s, color 0.15s; }
-  nav a:hover { color: var(--ink); background: var(--accent-soft); }
-  nav a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); }
-  .app { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 10px 26px; border-radius: 999px; font-weight: 720; font-size: 16px; text-decoration: none;
-    background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), var(--glow);
-    transition: box-shadow 0.2s, transform 0.15s, filter 0.15s; }
-  .app:hover { filter: brightness(1.08) saturate(1.1); transform: translateY(-1px); }
-  .app:active { transform: translateY(0); }
-  /* on its page: a ring in the header's colour, then the accent */
-  .app[aria-current="page"] { box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--accent), var(--glow); }
-  /* running: a bright green dot with a white rim on the pill's corner */
-  .app .dot { position: absolute; top: 3px; right: 3px; color: #3ee08a; width: 10px; height: 10px; outline: 2px solid rgb(255 255 255 / 0.9); }
-  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  main { min-height: 62vh; }
-  footer { border-top: 1px solid var(--line); margin-top: 56px; background: linear-gradient(180deg, var(--surface-2), var(--bg) 70%); position: relative; }
-  footer::before { content: ""; position: absolute; inset: -1px 0 auto; height: 2px; background: var(--grad); opacity: 0.7; }
-  .foot { padding-block: 32px 36px; display: grid; gap: 24px; }
-  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 24px; }
-  .col h3 { font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 650; margin-bottom: 10px; }
-  .col ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-  .col a { text-decoration: none; font-weight: 580; }
-  .col a:hover { text-decoration: underline; }
-  .col .muted { font-weight: 400; }
-  .col .ext { display: inline-flex; align-items: center; gap: 7px; }
-  .fine a.plain { color: inherit; text-decoration: none; }
-  .fine a.plain:hover { text-decoration: underline; }
-  .fine { width: 100%; max-width: none; font-size: 12.5px; padding-top: 16px; border-top: 1px solid var(--line); }
-  .fine > span { display: block; max-width: 90ch; margin-inline: auto; text-align: center; }
-  @media (max-width: 600px) {
-    .preview { font-size: 14px; padding-block: 4px; }
-    .fw { padding-block: 10px; }
-    .fw strong { font-size: 15px; }
-    .fw span { font-size: 13.5px; }
-    .fw summary { min-height: 44px; }
-    .top-in { padding-block: 8px; gap: 8px; }
-    /* touch targets: the brand and the nav links get the full 44 px row; the brand shrinks to its mark */
-    .brand, nav a, .app { min-height: 44px; display: inline-flex; align-items: center; }
-    .brand { font-size: 0; gap: 0; }
-    nav a { padding-inline: 10px; }
-    .app { padding-inline: 18px; }
+  .top { border-bottom: 1px solid var(--line); background: var(--bg); }
+  .bar, .brand, nav, nav a, .foot-nav { display: flex; align-items: center; }
+  .bar { min-height: 78px; justify-content: space-between; }
+  .brand { gap: 11px; color: var(--ink); font-size: 23px; letter-spacing: -.055em; font-weight: 800; }
+  a { text-decoration: none; }
+  nav { gap: clamp(16px, 3vw, 40px); font-weight: 650; font-size: 14px; }
+  nav a { min-height: 44px; color: #d2d8e1; }
+  nav a:hover, nav a[aria-current], footer a:hover { color: var(--accent); }
+  nav .app { padding: 0 20px; min-height: 40px; gap: 8px; color: var(--accent); border: 1px solid #efc38180; border-radius: 7px; }
+  nav .app:hover, nav .app[aria-current] { background: var(--accent-soft); border-color: var(--accent); }
+  .dot { color: var(--ok); }
+  main { min-height: 64vh; }
+  footer { border-top: 1px solid var(--line); color: var(--muted); }
+  .foot { padding-block: 32px; display: grid; gap: 14px; font-size: 13px; }
+  .foot-nav { flex-wrap: wrap; gap: 10px 24px; }
+  .foot-nav strong { margin-right: auto; color: var(--ink); }
+  .foot-nav span { color: var(--muted); font-weight: 400; }
+  footer a { color: var(--ink); }
+  @media (max-width: 640px) {
+    .bar { min-height: 66px; }
+    .brand { font-size: 19px; gap: 6px; }
+    .brand svg { width: 35px; }
+    nav { font-size: 13px; gap: 16px; }
+    .source { display: none; }
+    nav .app { padding: 0 11px; gap: 5px; min-height: 44px; }
+    .foot-nav strong { width: 100%; }
   }
-  @media (max-width: 400px) { .hide-xs { display: none !important; } }
+  @media (max-width: 365px) { .brand span { display: none; } }
 </style>

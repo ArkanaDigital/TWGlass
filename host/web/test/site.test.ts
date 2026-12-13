@@ -47,15 +47,15 @@ test("built site: the service worker precaches the whole build", { skip }, async
   const expected = files().filter((f) => f !== "service-worker.js").map((f) => f.replace(/(^|\/)index\.html$/, "$1")).sort();
   assert.deepEqual(cached, expected);
   for (const page of ["", "app/", "mods/", "about/"]) assert.ok(cached.includes(page), `page ${page || "/"}`);
-  for (const f of ["bundle/tinkerglass.zip", "manifest.webmanifest", "_app/version.json"]) assert.ok(cached.includes(f), f);
+  for (const f of ["bundle/twglass.zip", "manifest.webmanifest", "_app/version.json"]) assert.ok(cached.includes(f), f);
   assert.ok(cached.filter((f) => f.startsWith("_app/immutable/")).length >= 10, "the hashed assets");
 });
 
 test("built site: app, worker and bundle are one pair", { skip }, async () => {
-  const sha = createHash("sha256").update(read("bundle/tinkerglass.zip")).digest("hex");
+  const sha = createHash("sha256").update(read("bundle/twglass.zip")).digest("hex");
   assert.ok(readFileSync(SW, "utf8").includes(sha), "the worker knows this bundle's hash");
   assert.ok(files().some((f) => f.startsWith("_app/immutable/") && f.endsWith(".js") && read(f).includes(sha)), "the app knows it too");
-  const w = await installBuilt({ "bundle/tinkerglass.zip": new TextEncoder().encode("another deploy's bundle") });
+  const w = await installBuilt({ "bundle/twglass.zip": new TextEncoder().encode("another deploy's bundle") });
   await assert.rejects(w.install(), /not the bundle this version was built with/);
 });
 
@@ -75,6 +75,6 @@ test("built site: installable manifest with existing icons, linked from every pa
     assert.ok(["official", "preview", "dev"].includes(kind), `unknown site kind: ${kind}`);
     if (kind === "dev") assert.match(manifest.name, /development/);
     else if (kind === "preview") assert.match(manifest.name, /preview/);
-    else assert.equal(manifest.name, "tinkerglass");
+    else assert.equal(manifest.name, "TWGlass");
   }
 });

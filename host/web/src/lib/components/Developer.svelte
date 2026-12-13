@@ -127,7 +127,7 @@
           <li><strong>Never write to <code>/system</code></strong> (no remount, no new files): its integrity check
             reboots the goggles on any change, again and again.</li>
           <li>Don't <code>dd</code> to partitions in <code>/dev/block</code>, don't remount <code>/vendor</code>
-            (only tinkerglass' installer changes it), don't format or delete things in <code>/data</code> or <code>/cache</code>.</li>
+            (only TWGlass' installer changes it), don't format or delete things in <code>/data</code> or <code>/cache</code>.</li>
           <li>Don't run DJI's test scripts (<code>test_fan*.sh</code>, <code>*production_check*</code>,
             <code>*temperature*.sh</code>): they drive the fan and sensors outside their limits.</li>
           <li>Be careful with <code>setprop</code>, <code>kill</code> and anything in <code>/sys</code> or <code>/proc</code>:

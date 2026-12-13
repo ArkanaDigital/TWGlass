@@ -16,11 +16,41 @@
   const connecting = $derived(app.screen === "connecting");
 </script>
 
-<div class="connect card">
+<div class="setup">
+  <div class="art" aria-hidden="true">
+    <svg viewBox="0 0 480 370" fill="none" stroke-linejoin="round" stroke-linecap="round">
+      <defs>
+        <linearGradient id="metal" x2=".9" y2=".9">
+          <stop stop-color="#ffe4b6" /><stop offset=".6" stop-color="#dfac67"/><stop offset="1" stop-color="#87603f"/>
+        </linearGradient>
+        <linearGradient id="visor" x2=".36" y2="1">
+          <stop stop-color="#2e3b4f"/><stop offset="1" stop-color="#0a0f17"/>
+        </linearGradient>
+      </defs>
+      <g stroke="#efc381" opacity=".25">
+        <circle cx="240" cy="190" r="170" stroke-dasharray="1 8"/>
+        <circle cx="240" cy="190" r="149" stroke-dasharray="75 24 8 10"/>
+        <path d="M240 10v20m0 320v20M18 190h45m354 0h45"/>
+      </g>
+      <g stroke="url(#metal)" stroke-width="2" fill="#0e1520">
+        <path d="M117 153 95 64q-2-10 8-14t15 8l32 81m213 14 22-89q2-10-8-14t-15 8l-32 81"/>
+        <path d="M106 141q-30 2-30 24v54l27 15m271-93q30 2 30 24v54l-27 15"/>
+        <path d="M104 133Q240 88 376 133q17 6 17 27l-10 78q-2 21-27 25l-64 12q-16 3-25-9l-16-21q-11-14-22 0l-16 21q-9 12-25 9l-64-12q-25-4-27-25l-10-78q0-21 17-27Z" fill="url(#visor)"/>
+        <path d="M119 146q121-38 242 0 18 5 16 23l-10 52q-2 13-15 16l-55 11q-12 2-24-10-33-35-66 0-12 12-24 10l-55-11q-13-3-15-16l-10-52q-2-18 16-23Z"/>
+        {#each [141,339] as x (x)}
+          <circle cx={x} cy="181" r="22"/><circle cx={x} cy="181" r="13" fill="url(#visor)"/>
+        {/each}
+        <path d="M167 126h146M168 225l26-5m118 5-26-5"/>
+      </g>
+      <path transform="translate(209 164) scale(.62)" fill="url(#metal)" d="M0 0H100L92 10H56V25L50 33 44 25V10H8ZM12 15H26L36 31 41 24 47 33 36 49ZM88 15H74L64 31 59 24 53 33 64 49Z"/>
+    </svg>
+    <span>DJI Goggles 3 &nbsp; / &nbsp; USB-C</span>
+  </div>
+  <div class="connect">
   <div class="head">
     <span class="badge"><Icon name="goggles" size={30} /></span>
     <div class="stack tight">
-      <span class="eyebrow">Get started</span>
+      <span class="eyebrow">Device setup</span>
       <h2>{app.needClick ? "One more click" : connecting ? "Connecting…" : "Connect your goggles"}</h2>
     </div>
   </div>
@@ -105,8 +135,8 @@ sudo udevadm control --reload</pre>
       {/if}
       <details>
         <summary>What does connecting do?</summary>
-        <p class="small">It turns on the goggles' developer access over USB (ADB), the way DJI's own tools do, and reads what is
-          installed. Nothing on the goggles changes until you {tap} Install. A restart of the goggles turns the access off again.</p>
+        <p class="small">TWGlass reads device status over USB. Connecting through ADB can enable developer access and relax
+          SELinux until reboot. Mods are installed only when you {tap} Install.</p>
       </details>
     </div>
   {/if}
@@ -114,14 +144,26 @@ sudo udevadm control --reload</pre>
   {#if app.lines.length && (app.needClick || app.error)}
     <details><summary>Details</summary><pre class="log">{app.lines.join("\n")}</pre></details>
   {/if}
+  </div>
 </div>
 
 <style>
-  .connect { max-width: 620px; margin-inline: auto; width: 100%; padding: 28px; gap: 18px; }
+  .setup { border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; background: var(--surface); display: grid; grid-template-columns: 45% 1fr; max-width: 1080px; width: 100%; margin: 24px auto; }
+  .art { display: grid; place-items: center; align-content: center; gap: 32px; background: radial-gradient(ellipse at 50% 42%, #263248, #0b131f 72%); border-right: 1px solid var(--line); }
+  .art svg { width: 92%; }
+  .art span { font: 11px var(--f-mono); letter-spacing: .18em; color: var(--accent); text-transform: uppercase; }
+  .connect { display: grid; min-width: 0; padding: clamp(26px,4vw,52px); gap: 22px; }
+  .connect h2 { font-size: clamp(23px, 2.4vw, 32px); letter-spacing: -.045em; }
+  @media (max-width: 850px) {
+    .setup { grid-template-columns: 1fr; margin: 0 auto; max-width: 600px; }
+    .art { padding-block: 12px; border: 0; border-bottom: 1px solid var(--line); }
+    .art svg { width: 190px; }
+    .art span { display: none; }
+  }
   .head { display: flex; gap: 16px; align-items: center; }
-  .badge { display: inline-grid; place-items: center; width: 58px; height: 58px; border-radius: 16px; background: var(--accent-soft); color: var(--accent); flex: none; }
+  .badge { display: inline-grid; place-items: center; width: 58px; height: 58px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); flex: none; }
   .tight { gap: 4px; }
-  .how { margin: 0; padding-left: 22px; display: grid; gap: 6px; color: var(--muted); }
+  .how { margin: 0; padding-left: 22px; display: grid; gap: 10px; color: var(--muted); }
   .how li::marker { color: var(--accent); font-weight: 700; }
   .stages { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; color: var(--muted); }
   .stages li { display: flex; gap: 12px; align-items: center; }
