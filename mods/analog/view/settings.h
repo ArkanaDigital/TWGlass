@@ -10,6 +10,7 @@ typedef struct {
     int wide;           /* bandwidth: 20 MHz instead of 10 */
     int shape_wide;     /* picture_shape: 16:9, the whole panel, instead of 4:3 */
     int combine;        /* antennas: 0 the best one, 1 the best two combined, 2 all four combined */
+    enum { PICTURE_CUSTOM, PICTURE_AUTO, PICTURE_SHARP, PICTURE_RESCUE } preset;
     int click_filter;   /* fm_cvbs_demod's CVBS_CLICK_*: off, single samples (despike), phase impulses */
     int channel_filter; /* four antennas: a low-pass on the combined I/Q before its phase (iqlp.h) */
     int steady_black;   /* each line takes the smoothed blanking level (fm_cvbs_demod's steady_black) */
@@ -22,5 +23,6 @@ typedef struct {
 
 /* Defaults for what the file does not say, or when there is no file */
 void settings_read(const char *path, analog_settings_t *s);
+void settings_picture(analog_settings_t *s, int clear);
 void settings_apply(const analog_settings_t *s, int *despike, int *steady, int *calm, int *lowpass, int *flywheel, int *hold);
 #endif

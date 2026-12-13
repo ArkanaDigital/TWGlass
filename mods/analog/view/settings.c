@@ -19,6 +19,7 @@ static int choice(const char *v, const char *const *labels, int dflt) {
     for (int i = 0; labels[i]; i++) if (!strcmp(v, labels[i])) return i;
     return dflt;
 }
+static const char *const PRESETS[] = { "Custom", "Auto", "Sharp", "Rescue", NULL };
 static const char *const HUD_SIDE[] = { "Off", "Left", "Right", NULL };
 static const char *const HUD_SIZE[] = { "Small", "Medium", "Large", "Extra large", NULL };
 
@@ -32,6 +33,7 @@ void settings_read(const char *path, analog_settings_t *s) {
     s->steady_black = 1;
     s->flywheel = 1;
     s->hold_lost = 1;
+    s->preset = PICTURE_CUSTOM;
     s->hud_side = 2;                    /* Right */
     s->hud_size = 1;                    /* Medium */
     FILE *f = fopen(path, "r");
@@ -52,10 +54,20 @@ void settings_read(const char *path, analog_settings_t *s) {
         if (!strcmp(line, "sync_flywheel")) s->flywheel = on(v, 1);
         if (!strcmp(line, "hold_lost_lines")) s->hold_lost = on(v, 1);
         if (!strcmp(line, "temporal_filter")) s->temporal = on(v, 1);
+        if (!strcmp(line, "picture_preset")) s->preset = choice(v, PRESETS, PICTURE_CUSTOM);
         if (!strcmp(line, "hud_side")) s->hud_side = choice(v, HUD_SIDE, 2);
         if (!strcmp(line, "hud_size")) s->hud_size = choice(v, HUD_SIZE, 1);
     }
     fclose(f);
+}
+
+/* Called only on a freshly read copy, never on the saved choices. */
+void settings_picture(analog_settings_t *s, int clear) {
+    if (s->preset == PICTURE_CUSTOM) return;
+    const int rescue = s->preset == PICTURE_RESCUE || (s->preset == PICTURE_AUTO && !clear);
+    s->click_filter = 2;
+    s->flywheel = s->steady_black = 1;
+    s->temporal = s->hold_lost = s->channel_filter = rescue;
 }
 
 void settings_apply(const analog_settings_t *s, int *despike, int *steady, int *calm, int *lowpass, int *flywheel, int *hold) {
