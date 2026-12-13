@@ -756,6 +756,8 @@ class App {
     await this.withAdb(async (dev) => {
       await setBootStart(dev, on);
       this.status = await new AdbGoggles(dev).status();
+      if (this.bootState !== (on ? "on" : "off"))
+        throw new Error("The goggles did not confirm the new power-on setting. Check the connection and try again.");
     });
   });
 

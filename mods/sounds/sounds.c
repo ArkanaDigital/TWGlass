@@ -108,7 +108,20 @@ int gs_buzzer_playback(void *buzzer, unsigned int hz, unsigned int duty, int ms)
         real = (gs_playback_fn)dlsym(RTLD_NEXT, "gs_buzzer_playback");
         __atomic_store_n(&g_real_note, real, __ATOMIC_RELAXED);
     }
-    return real ? real(buzzer, hz, duty, ms) : -1;
+    if (!real) return -1;
+    /* Distinguish a long note from a blocked player without shortening warnings.
+     * Only the first such call per UI process is useful in the startup log. */
+    static int reported;
+    struct timespec start, end;
+    if (!__atomic_load_n(&g_active, __ATOMIC_ACQUIRE) || __atomic_load_n(&reported, __ATOMIC_RELAXED) ||
+        clock_gettime(CLOCK_MONOTONIC, &start) != 0) return real(buzzer, hz, duty, ms);
+    int rc = real(buzzer, hz, duty, ms);
+    if (clock_gettime(CLOCK_MONOTONIC, &end) == 0) {
+        long elapsed = (end.tv_sec - start.tv_sec) * 1000L + (end.tv_nsec - start.tv_nsec) / 1000000L;
+        if ((ms >= 1000 || elapsed >= 1000) && !__atomic_exchange_n(&reported, 1, __ATOMIC_RELAXED))
+            TG_LOG(H, TG_INFO, "long buzzer call: requested %d ms, returned after %ld ms", ms, elapsed);
+    }
+    return rc;
 }
 
 static void play(const snd_pattern *p) {

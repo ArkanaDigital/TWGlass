@@ -51,7 +51,12 @@
       <label class="switch">
         <span class="sr">Start automatically at power-on</span>
         <input type="checkbox" role="switch" id="boot-start" checked={bs === "on"} disabled={!!app.busy && !(app.finalCheck && bs === "on")}
-          onchange={(e) => app.bootStart(e.currentTarget.checked)} />
+          onchange={(e) => {
+            // A failed USB operation leaves bs unchanged, so Svelte won't undo the browser's toggle.
+            const requested = e.currentTarget.checked;
+            e.currentTarget.checked = bs === "on";
+            void app.bootStart(requested);
+          }} />
       </label>
     {/if}
   </div>
