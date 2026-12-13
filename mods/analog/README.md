@@ -72,7 +72,7 @@ In More > tinkerglass > Mods > Analog FPV (or `tg config analog key=value`):
 
 Every picture also writes `radio.log` beside `analog.status`: every 10 s the fields, sync, noise, signal, gain and
 the samples lost to the ring and to pauses, and each observed break of the stream with how long it was silent.
-A separate `perf` line records CPU time, USB frame bytes, queue occupancy and internal line-to-panel timing.
+A separate `perf` line records CPU time, USB frame throughput, queue peaks, overruns, field counts and internal line-to-panel timing.
 See [PERFORMANCE.md](PERFORMANCE.md) for units, limitations and the bench comparison plan.
 
 ### Gain

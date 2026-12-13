@@ -1,23 +1,30 @@
 # Analog performance and thermal validation (experimental fork)
 
-This is a bench-first investigation, not a flight-ready release. The reported symptom is more heat after 20 minutes of analog than after 40 minutes of O4; no matched temperature or power measurements have been supplied. Target firmware remains 01.00.1600.
+The reported symptom is more heat after 20 minutes of analog than after 40 minutes of O4 on Goggles 3. The target firmware is 01.00.1600. Matched temperature, power and camera-to-eye measurements are still missing. Keep this draft on the bench.
 
 ## Changes in this draft
 
-- Noise metric: 16 phase differences per AArch64 NEON vector, same scalar threshold and block boundaries. Host and optional ARM64 equivalence tests.
-- DC correction: skip the sample lookup when the quantized 256-byte map is exactly the identity; forgetting a map no longer rebuilds the identity table. Nonidentity maps and the estimator are unchanged.
-- Radio-to-cleaner and cleaner-to-decoder queues: notify on empty-to-nonempty / full-to-not-full transitions; separate ready and space waits. One scaler waiter uses signal. A pthread stress test uses the same notification helpers for both blocked sides, in-order delivery and unsigned counter wrap. Buffer sizes, scheduling priorities, samples and screen pacing unchanged.
-- Horizontal scaling: read interior groups directly from the source row and pad only the boundary groups. Keep the same cubic weights and arithmetic. Scalar and optional ARM64 tests compare against the previous padded-row reference.
-- Sample radio report counters at most four times per second, not every decoded block. Track restart notifications separately from ten-second deltas. Record CPU clocks and queue/USB counters every ten seconds via the existing nonblocking bounded writer.
+- AArch64 NEON counts 16 phase differences at once with the original threshold and block boundaries.
+- DC correction skips the sample lookup whenever the quantized map leaves all 256 values unchanged. Forgetting an offset clears the flag without rebuilding the table.
+- Each queue signals its consumer when the first item arrives. The decoder signals the cleaner when a full queue has space. The scaler has one waiter. Buffer sizes, priorities and screen pacing stay the same.
+- The horizontal scaler computes edge indices once. All 16-byte loads stay within the source row, including the first and last groups. The cubic weights and arithmetic stay the same.
+- The cleaner publishes signal and antenna statistics under the queue lock. Service mode skips the per-block and per-row timings used by the interactive console. The decoder polls radio statistics at most four times a second during playback and checks once more on stream failure.
 
-## Interpreting radio.log
+## Reading `radio.log`
 
-The ordinary line keeps the existing signal and lost-sample metrics. Each perf line is a separate best-effort record; if the writer is busy it can be dropped. Match elapsed t/window to the adjacent flight report within the same picture process (t restarts with the viewer).
+Match the ordinary report and the `perf` line by wall time and elapsed seconds `t`. The viewer resets `t` on startup. Each line has a separate slot in the bounded writer and can be dropped if its slot is busy. Queue peaks and counters cover the current `window` in seconds even if a previous line was dropped. Startup samples discarded before decoding are excluded from the first interval.
 
-- process_cpu_pct: process CPU time / elapsed wall time, 100% is one busy core; decoder_cpu_pct is the main thread's contribution. These exclude the separate stock DJI processes and Sparrow2. A value of -1 means unavailable.
-- usb_frame_MiB_s: validated radio frame bytes including headers and discarded frames, not physical USB bus throughput or protocol overhead. Never assume all modes send I/Q: best one sends phase, two send phase pairs, four send 8-bit I/Q.
-- radio_queue and decoder_queue: pending frames/blocks at the sample; radio_peak is since radio_start, decoder_peak is since the previous performance report. Both include the frame being consumed. A growing queue can increase latency; do not shrink it before stress tests.
-- line_panel_mean_ms/max_ms and missed_groups/line_groups: existing internal paced-display estimate, not camera-to-eye latency; -1 and zero groups mean no valid paced-display measurement. No percentile or thermal measurement is inferred.
+- `process_cpu_pct` measures CPU time across viewer threads. One busy core is 100%. `decoder_cpu_pct` is the main thread's share in the same units. A value of -1 means unavailable. Stock services and Sparrow2 run separately.
+- `usb_frame_MiB_s` counts validated frame bytes, including headers and frames discarded when the queue is full. It excludes other USB traffic. Compare like antenna modes because their payload formats differ.
+- `radio_queue` and `decoder_queue` count pending frames and blocks, including an item being consumed. `radio_peak` and `decoder_peak` start each window at its initial depth. `radio_overruns` counts frames discarded by the viewer. The ordinary report counts lost samples as the decoder consumes the next block carrying the gap.
+- `shown_fields` counts fields submitted to the screen or completed while following the panel. `late_fields` counts fields started without a free scaler slot. `no_buffer` counts fields dropped when a screen buffer was unavailable.
+- `line_panel_mean_ms` and `line_panel_max_ms` estimate the internal delay for `line_groups` groups of rows while the panel follows the picture. `missed_groups` counts estimated misses. A delay of -1 with zero groups means no valid measurement. External camera-to-eye latency needs a separate test.
+
+## Software verification
+
+The Linux suite ran with the repository's Node 24 container, a non-overlay temporary directory and QEMU for the ARM and AArch64 checks. The NDK r27d experimental build and the static preview checks passed. On x86-64 and emulated AArch64, `picture_test.c` produced the same checksum (`689286b0`) on the base revision `27a2100` and this draft. The independent padded-row test checks 1,024 luma and chroma rows.
+
+`flight_test.c` feeds synthetic frames through the reader and checks overrun accounting, restart and failure events, and two consecutive reporting windows. A 22-second host replay with a simulated display produced two complete windows. The replay exercises logging and shutdown. It cannot measure live USB traffic, panel timing, power or heat.
 
 ## Bench matrix
 
