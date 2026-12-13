@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "radio.h"
+#include "queue_notify.h"
 #include "tg_contract.h"
 #include <dirent.h>
 #include <errno.h>
@@ -319,12 +320,7 @@ static int take_frame(unsigned bytes) {
     R.st.frames++;
     R.st.frame_bytes += bytes;
     if (full) R.st.overruns++;
-    else {
-        const int empty = R.wr == R.rd;
-        const unsigned depth = ++R.wr - R.rd;
-        if (depth > R.st.queue_peak) R.st.queue_peak = depth;
-        if (empty) pthread_cond_signal(&R.cv);
-    }
+    else queue_publish(&R.wr, R.rd, &R.st.queue_peak, &R.cv);
     pthread_mutex_unlock(&R.mu);
     return 0;
 }

@@ -34,6 +34,7 @@
 #include "iqlp.h"
 #include "gain.h"
 #include "noise.h"
+#include "queue_notify.h"
 #include "later.h"
 #include "pace.h"
 #include "picture.h"
@@ -438,10 +439,7 @@ static void block_done(block_t *b, uint64_t t_us) {
     b->t_us = t_us;
     pthread_mutex_lock(&C.mu);
     C.busy += now_us() - t0; C.sum += (double)(a * a); C.count++; C.ant[b->ant]++; C.changes += (unsigned)change;
-    const int empty = C.wr == C.rd;
-    const unsigned depth = ++C.wr - C.rd;
-    if (depth > C.peak) C.peak = depth;
-    if (empty) pthread_cond_signal(&C.ready);
+    queue_publish(&C.wr, C.rd, &C.peak, &C.ready);
     while (C.wr - C.rd >= BLOCKS && !C.end) pthread_cond_wait(&C.space, &C.mu);
     pthread_mutex_unlock(&C.mu);
 }
@@ -881,9 +879,7 @@ int main(int argc, char **argv) {
         if (have) {
             decode(&C.b[C.rd % BLOCKS]);
             pthread_mutex_lock(&C.mu);
-            const int full = C.wr - C.rd >= BLOCKS;
-            C.rd++;
-            if (full) pthread_cond_signal(&C.space);
+            queue_consume(C.wr, &C.rd, BLOCKS, &C.space);
             pthread_mutex_unlock(&C.mu);
         } else if (end) { fprintf(stderr, "the stream broke\n"); rc = 1; break; }
         const uint64_t t = now_us();

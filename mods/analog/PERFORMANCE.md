@@ -6,7 +6,7 @@ This is a bench-first investigation, not a flight-ready release. The reported sy
 
 - Noise metric: 16 phase differences per AArch64 NEON vector, same scalar threshold and block boundaries. Host and optional ARM64 equivalence tests.
 - DC correction: skip the sample lookup when the quantized 256-byte map is exactly the identity; forgetting a map no longer rebuilds the identity table. Nonidentity maps and the estimator are unchanged.
-- Radio-to-cleaner and cleaner-to-decoder queues: notify on empty-to-nonempty / full-to-not-full transitions; separate ready and space waits. One scaler waiter uses signal. Buffer sizes, scheduling priorities, samples and screen pacing unchanged.
+- Radio-to-cleaner and cleaner-to-decoder queues: notify on empty-to-nonempty / full-to-not-full transitions; separate ready and space waits. One scaler waiter uses signal. A pthread stress test uses the same notification helpers for both blocked sides, in-order delivery and unsigned counter wrap. Buffer sizes, scheduling priorities, samples and screen pacing unchanged.
 - Horizontal scaling: read interior groups directly from the source row and pad only the boundary groups. Keep the same cubic weights and arithmetic. Scalar and optional ARM64 tests compare against the previous padded-row reference.
 - Sample radio report counters at most four times per second, not every decoded block. Track restart notifications separately from ten-second deltas. Record CPU clocks and queue/USB counters every ten seconds via the existing nonblocking bounded writer.
 
