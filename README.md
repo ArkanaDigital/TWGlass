@@ -6,7 +6,7 @@
 
 **Throttle Warriors Glass** · An independent mod platform for DJI Goggles 3
 
-[Get started](#get-started) · [Screenshots](#screenshots) · [Development](docs/dev.md) · [Safety](docs/safety.md) · [Issues](https://github.com/ArkanaDigital/TWGlass/issues)
+[Website](https://twglass.arkana.app/) · [Open app](https://twglass.arkana.app/app/) · [Get started](#get-started) · [Screenshots](#screenshots) · [Development](docs/dev.md) · [Safety](docs/safety.md) · [Issues](https://github.com/ArkanaDigital/TWGlass/issues)
 
 </div>
 
@@ -24,7 +24,13 @@ or push the joystick left from the home screen.
 
 ## Get started
 
-Use Node.js 24 or newer, pnpm and Git. The web app runs from the checkout.
+Open [TWGlass](https://twglass.arkana.app/app/) in Chrome or Edge to use the latest passing build from
+`main`. Each build includes the matching device bundle. Updates to the website leave the goggles
+unchanged until you choose to install an update.
+
+### Run locally
+
+Use Node.js 24 or newer, pnpm and Git.
 Building the device bundle requires the Android NDK. With an authenticated GitHub CLI,
 the launcher can fetch a matching CI bundle when one is available.
 

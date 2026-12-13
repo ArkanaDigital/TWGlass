@@ -114,7 +114,11 @@ sources, runs the host and bridge tests, builds the Android bundle and checks th
 and service worker. The `bundle` and `site` artifacts are kept for 14 days. CI versions identify
 the revision with `dev-<commit>` or `pr-<number>-<commit>`.
 
-TWGlass has its own builds. This repository does not deploy to the upstream project's domains.
+[The public site](https://twglass.arkana.app/) follows successful pushes to `ArkanaDigital/TWGlass`
+on `main`. The server checks every two minutes. Both CI jobs must pass for the current commit.
+It verifies the artifact digests, the bundle provenance and the web app's copy of the ZIP,
+then switches the site and bundle together. A failed health check restores the previous build.
+Pull requests and manual workflow runs do not publish. Deploying a site does not update any goggles.
 
 ## The web app offline and as an installed app
 
@@ -148,7 +152,7 @@ Where the service worker runs:
 |---|---|
 | `./tg web` (vite dev) | none; it also removes one left on `localhost:5173` from a static build |
 | `./tg web --build`, the production site, releases | yes |
-| Main and PR sites from CI | yes, with a development or preview label in the app name and warning colors |
+| PR sites from CI | yes, with a preview label in the app name and warning colors |
 | `./tg web --pr=<n>` | yes, on a separate localhost port for each PR |
 
 The manifest and the icons are generated at build time

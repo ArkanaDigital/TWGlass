@@ -79,8 +79,8 @@ jobs:
       - name: Build the static site
         run: ./tg web --build --bundle="$(ls out/twglass-*.zip)"
         env:
-          VITE_TG_SOURCE: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 'preview' || 'official' }}
-          VITE_TG_DEV: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
+          # The production server pulls the site from a successful main push.
+          VITE_TG_SOURCE: ${{ github.event_name == 'pull_request' && 'preview' || 'official' }}
           VITE_TG_PR: ${{ github.event.pull_request.number }}
           VITE_TG_PR_TITLE: ${{ github.event.pull_request.title }}
           VITE_TG_REPO: ${{ github.server_url }}/${{ github.repository }}
@@ -88,7 +88,7 @@ jobs:
         run: ./node_modules/.bin/tsx --test host/web/test/site.test.ts
         env:
           TG_SITE_TEST: "1"
-          TG_SITE_KIND: ${{ github.event_name == 'pull_request' && 'preview' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'dev' || 'official') }}
+          TG_SITE_KIND: ${{ github.event_name == 'pull_request' && 'preview' || 'official' }}
       - name: Attest bundle provenance
         if: github.ref == 'refs/heads/main'
         uses: actions/attest@v4

@@ -5,7 +5,7 @@ import type { Source } from "#core/bundle.ts";
 /** package.json's version plus the build's suffix, as the mod bundle gets it (vite.config.ts) */
 export const VERSION: string = import.meta.env.VITE_TG_VERSION;
 
-/** "official" on the production site, "preview" on PR and main development builds. */
+/** "official" on the production site, "preview" on PR and explicit development previews. */
 export const SOURCE: Source = import.meta.env.VITE_TG_SOURCE === "preview" ? "preview" : "official";
 export const IS_DEV = SOURCE === "preview" && import.meta.env.VITE_TG_DEV === "1";
 export const PREVIEW_PR: string | undefined = import.meta.env.VITE_TG_PR || undefined;
