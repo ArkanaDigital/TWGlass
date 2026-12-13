@@ -1,11 +1,11 @@
 # Background (`background`)
 
-Chooses the home screen (idle) background of the goggles: More → tinkerglass → Mods → Background.  Fresh installs show the tinkerglass background.
+Chooses the home screen (idle) background of the goggles: More → TWGlass → Mods → Background.  Fresh installs show Bromo.
 DJI's screensaver is left as it is: it changes pictures while the goggles are worn but idle.
 
 | Background | What it is |
 |---|---|
-| tinkerglass (default) | the tinkerglass mark (two lenses, the left one with a dot, in the logo's teal-to-blue) sharp over the Contours map, its lenses backed by dark so no contour line crosses it |
+| Bromo (default) | a volcanic ridge in East Java at sunrise, dimmed behind the status bar and menu |
 | Aurora | two folding curtains at different heights: a bright green hem along a wandering lower edge, rays fading to violet above it, a faint pink fringe below; a night sky with faint stars |
 | Stars | a quiet starfield with a dim band of the Milky Way across it and a dark lane of dust in the band |
 | Contours | a topographic map: thin teal contour lines (every fifth one stronger) over gently shaded terrain |
@@ -22,12 +22,12 @@ readable on them and dark pixels cost the OLED screens little power. Settings fr
 ## The pictures
 
 Each preset is a 1920×1080 baseline JPEG in [assets/](assets) (4:4:4 with the standard Huffman
-tables, like DJI's own pictures; quality 80; 60–170 KB, about 380 KB together), installed with the
+tables, under 200 KB each), installed with the
 mod to `mods/background/assets/<name>.jpg`. The web app bundles the same files and shows them as
 tiles in the Background card, with a Custom tile (your picture, or an upload) and DJI's (read from
-the goggles), the chosen one marked; a click chooses it and the goggles show it at once. They were generated once from the code that used to draw them
-(version 4.1 drew them on the goggles on first use; that generator is gone, and the old cache
-files `data/background/gen-*.jpg` are removed when the mod starts). To change or add a picture:
+the goggles), the chosen one marked; a click chooses it and the goggles show it at once. Bromo shares the web artwork
+with a darker gradient for the goggles. The old default maps to Bromo. Saved custom pictures
+and the other named presets still work. To change or add a picture:
 put the JPEG (file name = the option's name in lower case) next to the others
 and add the option to [mod.json](mod.json) and the table in [choice.h](choice.h); the tests check
 that they agree, that each is a 1920×1080 baseline JPEG under 200 KB, dark behind the menu, the

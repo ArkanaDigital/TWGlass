@@ -36,11 +36,11 @@ function load(slug: string) {
 }
 const luma = (a: Uint8Array, i: number) => 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2];
 
-test("the presets are mod.json's choices, tinkerglass first and the default; mine and DJI's last", () => {
+test("the presets are mod.json's choices, Bromo first and the default; mine and DJI's last", () => {
   const f = manifest.config!.picture;
   assert.deepEqual(f.options, [...presets().map(([n]) => n), "My picture", "DJI picture"]);
-  assert.equal(f.default, "tinkerglass");
-  assert.equal(presets()[0][0], "tinkerglass");
+  assert.equal(f.default, "Bromo");
+  assert.equal(presets()[0][0], "Bromo");
   assert.ok(f.live, "the mod shows a new choice at once (the bitmap's Reload on the UI thread): no reload");
   assert.deepEqual(Object.keys(manifest.config!), ["picture"], "DJI's screensaver stays as it is");
 });
@@ -49,7 +49,7 @@ test("the settings app gets the picture choice", () => {
   assert.equal(settingsText([{ manifest, files: [] } as BundleMod]), [
     "tinkerglass-settings\t1",
     "mod\tbackground\tBackground",
-    "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture",
+    "enum\tbackground\tpicture\tBromo\tBackground\tBromo|Aurora|Stars|Contours|My picture|DJI picture",
     "live\tbackground\tpicture",
   ].join("\n") + "\n");
 });
@@ -95,9 +95,10 @@ test("dark and calm: white menu text stays readable on every preset", () => {
 test("choice: a preset, my picture or DJI's; unknown values fall back to the defaults", () => {
   const decide = (picture: string, enabled: string, mine: boolean) => run(["decide", picture, enabled, mine ? "1" : "0"])[0][0];
   for (const [name, slug] of presets()) assert.equal(decide(name, "-", false), slug);
-  assert.equal(decide("-", "-", false), "tinkerglass", "nothing set: the tinkerglass default");
-  assert.equal(decide("Nebula", "-", true), "tinkerglass", "unknown values");
-  assert.equal(decide("aurora", "-", false), "tinkerglass", "names match exactly");
+  assert.equal(decide("-", "-", false), "bromo", "nothing set: Bromo");
+  assert.equal(decide("tinkerglass", "-", true), "bromo", "the previous default follows the new artwork");
+  assert.equal(decide("Nebula", "-", true), "bromo", "unknown values");
+  assert.equal(decide("aurora", "-", false), "bromo", "names match exactly");
   assert.equal(decide("My picture", "-", true), "mine");
   assert.equal(decide("My picture", "-", false), "stock", "no picture uploaded: DJI's");
   assert.equal(decide("DJI picture", "-", true), "stock");
@@ -108,7 +109,7 @@ test("choice: settings from mod 2.x keep showing what they showed", () => {
   assert.equal(decide("1", true), "mine", "an uploaded picture");
   assert.equal(decide("-", true), "mine");
   assert.equal(decide("0", true), "stock", "background off");
-  assert.equal(decide("1", false), "tinkerglass", "never uploaded: the new default");
+  assert.equal(decide("1", false), "bromo", "never uploaded: the new default");
 });
 
 test("a preset's file is assets/<slug>.jpg below the mod's installed files", () => {

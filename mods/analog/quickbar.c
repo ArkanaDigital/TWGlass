@@ -111,14 +111,14 @@ static void band_step(int *b, int *c, int dir)
 #define BAR_X ((TG_UI_W - BAR_W) / 2)
 #define BAR_Y (TG_UI_H - BAR_H - 36)
 
-#define C_BAR      0xd8101214u
+#define C_BAR      0xe6090e16u
 #define C_BAR_EDGE 0x40ffffffu
-#define C_TILE     0xff1c1f23u
-#define C_TILE_ON  0xff2c3137u
-#define C_FOCUS    0xffffffffu
-#define C_CAPTION  0xff8e969du
-#define C_VALUE    0xffffffffu
-#define C_DIM      0xff5d656cu
+#define C_TILE     0xff162231u
+#define C_TILE_ON  0xff473724u
+#define C_FOCUS    0xffefc381u
+#define C_CAPTION  0xffb0bac9u
+#define C_VALUE    0xfff6f3ecu
+#define C_DIM      0xff8091a7u
 #define C_PENDING  0xffffb020u
 #define C_GOOD     0xff3ec46du
 

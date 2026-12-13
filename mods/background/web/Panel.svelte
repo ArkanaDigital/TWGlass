@@ -48,7 +48,7 @@
     void app.configTick;
     void app.status;
     if (!g) return;
-    g.getConfig("background").then((c) => { chosen = c.picture ?? String(manifest.config?.picture.default ?? ""); }, () => {});
+    g.getConfig("background").then((c) => { chosen = c.picture === "tinkerglass" ? "Bromo" : c.picture ?? String(manifest.config?.picture.default ?? ""); }, () => {});
   });
 
   // the uploaded picture and DJI's, read from the goggles once per connection
@@ -134,7 +134,7 @@
       <button type="button" class="tile" class:on={chosen === name} role="radio" aria-checked={chosen === name}
         onclick={() => choose(name)} disabled={locked}>
         <img src={pictureOf(name)} alt="" loading="lazy" width="1920" height="1080" />
-        <span class="small">{name === "tinkerglass" ? "Bromo" : name}</span>
+        <span class="small">{name}</span>
       </button>
     {/each}
     <button type="button" class="tile" class:on={chosen === MINE && !!mine} role="radio" aria-checked={chosen === MINE && !!mine}
