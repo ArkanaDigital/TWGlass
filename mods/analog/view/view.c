@@ -33,6 +33,7 @@
 #include "mrc4.h"
 #include "iqlp.h"
 #include "gain.h"
+#include "noise.h"
 #include "later.h"
 #include "pace.h"
 #include "picture.h"
@@ -358,9 +359,7 @@ static unsigned g_fields, g_synced;     /* since the start */
 #define NOISE_CLEAR 8           /* %, at most, with the line syncs */
 #define NOISE_ONLY  17
 static void noise(const uint8_t *ph, int n) {
-    unsigned k = 0;
-    for (int i = 1; i < n; i++) k += (uint8_t)(ph[i] - ph[i - 1] + 64) > 128;
-    V.jumps += k; V.steps += (unsigned)n;
+    V.jumps += noise_jumps(ph, n); V.steps += (unsigned)n;
 }
 static uint64_t g_jumps, g_steps;       /* since the start, as g_fields */
 static unsigned g_lines;
