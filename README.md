@@ -13,11 +13,11 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/tinkerglass-org/tinkerglass/ci.yml?branch=main&label=CI)](https://github.com/tinkerglass-org/tinkerglass/actions/workflows/ci.yml)
 [![Firmware](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftinkerglass-org%2Ftinkerglass%2Fmain%2Fcontract%2Ffirmware.json&query=%24.latest&color=0b64a0&label=Goggles%203%20firmware)](contract/firmware.json)
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-informational)](LICENSE)
-[![Discord](https://img.shields.io/badge/Discord-join%20us-5865F2?logo=discord&logoColor=white)](https://discord.gg/AVrSBjYd9y)
+[![Discord](https://img.shields.io/badge/Discord-join%20us-5865F2?logo=discord&logoColor=white)](https://discord.gg/VDQUHDF6An)
 
 **[Website](https://tinkerglass.org)** &nbsp;·&nbsp;
 **[Open the app](https://tinkerglass.org/app/)** &nbsp;·&nbsp;
-**[Discord](https://discord.gg/AVrSBjYd9y)** &nbsp;·&nbsp;
+**[Discord](https://discord.gg/VDQUHDF6An)** &nbsp;·&nbsp;
 **[Write a mod](docs/mods.md)**
 
 </div>
@@ -68,7 +68,7 @@ iPhone and iPad can't connect: iOS has no WebUSB.
 
 ## Community and support
 
-- **[Discord](https://discord.gg/AVrSBjYd9y):** questions, ideas for mods, and showing what you built.
+- **[Discord](https://discord.gg/VDQUHDF6An):** questions, ideas for mods, and showing what you built.
 - **[Issues](https://github.com/tinkerglass-org/tinkerglass/issues):** bugs and feature requests. `./tg logs` output and your firmware version help a lot.
 - **[Discussions](https://github.com/tinkerglass-org/tinkerglass/discussions):** longer-form questions and proposals.
 

@@ -23,4 +23,4 @@ export const BUNDLE_SHA256: string | null = import.meta.env.VITE_TG_BUNDLE_SHA25
 
 /** the project's home on GitHub and its community chat (linked, never embedded: no third-party requests) */
 export const REPO_URL = "https://github.com/tinkerglass-org/tinkerglass";
-export const DISCORD_URL = "https://discord.gg/AVrSBjYd9y";
+export const DISCORD_URL = "https://discord.gg/VDQUHDF6An";

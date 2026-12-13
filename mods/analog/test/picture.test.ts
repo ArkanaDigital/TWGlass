@@ -56,3 +56,11 @@ test("the scaler recovers a complete field if a screen buffer returns before sub
   ], { stdio: "inherit" });
   execFileSync(bin, { timeout: 5000 });
 });
+
+// The goggles build the scaler with NEON: the same checks and checksums there, in qemu-aarch64
+test("field to picture with NEON", { skip: haveA64 ? false : "needs aarch64-linux-gnu-gcc and qemu-aarch64" }, () => {
+  const bin = join(BIN, "picture_test_a64");
+  execFileSync("aarch64-linux-gnu-gcc", ["-O3", "-std=gnu11", "-static", "-o", bin, join(DIR, "picture_test.c"), "-lm"], { stdio: "inherit" });
+  const r = spawnSync("qemu-aarch64", [bin], { encoding: "utf8", timeout: 600000 });
+  assert.equal(r.status, 0, `the C test failed under qemu:\n${r.stdout ?? ""}${r.stderr ?? ""}`);
+});

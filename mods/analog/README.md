@@ -62,6 +62,7 @@ In More > tinkerglass > Mods > Analog FPV (or `tg config analog key=value`):
 |---|---|---|
 | `bandwidth` | 20 MHz | 20 MHz has less grain and stronger colour on a weak link; 10 MHz leaves the radio more spare time. The picture starts again within a second when it changes. |
 | `antennas` | All four | All four antennas combined on the goggles, the best two, or the best one alone. The picture starts again within a second when it changes. |
+| `picture_shape` | 4:3 | `16:9` fills the whole panel (1920x1080), for a camera that sends 16:9: in an analog signal it looks squeezed in 4:3 (1440x1080). The signal does not say which it is. The picture starts again a second or two after it changes. |
 | `click_filter` | Phase impulses | White and black dots of a weak signal. `Single samples`: a sample of frequency far outside both neighbours is replaced by their mean. `Phase impulses`: a sample of phase thrown off and back goes midway (about 2.5 dB better on recordings, see [FM-CLICKS.md](FM-CLICKS.md)). `Off`. A `1` or `0` saved before these choices counts as the default. Applies at once. |
 | `channel_filter` | on | All four antennas: a 6 MHz low-pass on the combined signal before its phase is taken. Applies at once. |
 | `steady_black` | on | Each line takes the smoothed black level instead of its own back porch's: fewer bright and dark stripes on a weak link. Applies at once. |
@@ -216,6 +217,12 @@ ANALOG row stays after DJI's rows, with a copy of the first aircraft tile that i
 
 - **The mod only receives.** The hook has no command to transmit and refuses writes to the transmitter's registers.
   Whether DJI's firmware sends anything by itself while it searches for an aircraft was not measured.
+- **The 2.4 GHz link to DJI's remotes is off while analog is on** ([view/gfsk.c](view/gfsk.c)). It is a module of its own that
+  hops over its channels without a remote too. Its DJI service is stopped and the chip held in reset; leaving analog starts
+  the service, which sets the module up again. After a killed service the next one does; if the modded UI is gone as well,
+  a power cycle does. In the first minute after the goggles' start it stays on, as DJI's updater asks it for its version
+  then. During analog a remote has no link over it and cannot be paired. Goggles in ham mode have the country's 2.4 GHz channels
+  after analog until an O4 aircraft links.
 - **O4 gets its own radio back.** The channel table is changed only while analog is on: every way out of analog restarts
   the radio with DJI's firmware and tables. If the service and the modded UI are both killed at once, a power cycle does.
 - **DJI's radio firmware stays as it is.** The hook is only ever in the radio's RAM and is loaded anew each time analog
@@ -239,6 +246,27 @@ npx tsx --test mods/analog/test/*.test.ts      # rows, list, entry, service, pic
 On the goggles `bin/analog_view -f 5843` shows a channel and prints its statistics every 2 s (leave analog first);
 `analog_view load <hook>` and `analog_view stock` restart the radio with the hook or without.
 
+## Reception HUD
+
+Beside the picture: the antennas with their bars, the channel and the level (`view/hud.c`, drawn by
+`view/g3_analog_hud.h`). core.display shows it as its overlay card, so it takes no button and hides under DJI's menus,
+dialogs and the quick bar; DJI's recorder records the UI, so it is in recordings. A thread of the viewer at normal
+priority looks five times a second, redraws only when something shown changed and publishes only the changed pixels. It
+takes no lock of the picture's threads. Settings > Analog FPV: Reception HUD (Right, Left, Off) and HUD size; a change
+shows within a second.
+
+- Place: in the black bar beside a 4:3 picture, clear of the flight controller's OSD and, on the right, of DJI's
+  recording time, messages and battery. A picture as wide as the screen has no such bar: there it is a strip over the picture.
+- Antennas: those in use are lit. With all four combined each has the bars of its own power; with two, both have the
+  stronger one's, the only level known. 4/3/2/1 bars from -55/-65/-75/-85 dB.
+- Colour: the fields in sync, at the quick bar's steps: green (cyan with one antenna) from 70 %, amber from 45 %, red
+  below; amber too when the strongest antenna is down to one bar, before the picture fails. NO SIG comes with the "No
+  video signal" message (`video` in analog.status), not before, and the bars go: a noisy picture that can still be seen
+  keeps its bars and level.
+- Level: `signal_db`, the frames' peak less the gain: dB, not an RSSI.
+- The dump engine's mask bits 0..3 are R0 R1 A2 A3 (AnalG3N's names): R0 and R1 are the crossed pair in the middle of
+  the headset, A2 the left and A3 the right of the antennas that fold out (covered by hand, 2026-12-13).
+
 ## Credits
 
 The receive hook, the sample format and the video decoder (`hook/`, `view/iq_pack.h`, `view/fm_cvbs_demod.*`) and the
@@ -246,5 +274,8 @@ way to load the hook into the radio (`view/load.c`) come from [OpenDJI](https://
 contributors, under the MIT licence ([view/LICENSE.OpenDJI](view/LICENSE.OpenDJI)). Thank you!
 
 The click filter's threshold comes from [OpenDJI PR 15](https://github.com/LAP87/OpenDJI/pull/15) by 0x796935.
+
+The reception HUD's renderer (`view/g3_analog_hud.h`) is from [AnalG3N](https://codeberg.org/yi5/AnalG3N) by yi5, here
+under this repository's AGPL-3.0-or-later with the author's permission; its changes are listed in its header.
 
 The display code (`view/screen.c`) is a reduced version of [PC Display](../pcdisplay)'s.

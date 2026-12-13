@@ -19,7 +19,7 @@ static void reference(const uint8_t *src, int in, uint8_t *dst, int width) {
 
 int main(void) {
     uint32_t seed = 1;
-    picture_init();
+    picture_init(PIC_W);
     for (int chroma = 0; chroma < 2; chroma++) {
         const int in = FIELD_W >> chroma, width = PIC_W >> chroma;
         const group_t *g = chroma ? &g_chroma : &g_luma;
