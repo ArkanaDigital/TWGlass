@@ -325,7 +325,7 @@ static void field_begin(void) {
         V.f->lower = lower;
         P.lines[V.slot] = 0; P.state[V.slot] = GROWING;
         P.begun++;
-        pthread_cond_broadcast(&P.cv);
+        pthread_cond_signal(&P.cv);
     } else g_out.late++;
     pthread_mutex_unlock(&P.mu);
 }
@@ -340,7 +340,7 @@ static void field_grow(int lines) {
     V.lines = lines;
     pthread_mutex_lock(&P.mu);
     P.lines[V.slot] = lines; P.sent[V.slot] = V.sent;
-    pthread_cond_broadcast(&P.cv);
+    pthread_cond_signal(&P.cv);
     pthread_mutex_unlock(&P.mu);
 }
 
@@ -390,7 +390,7 @@ static void field_end(uint64_t t_us) {
     }
     pthread_mutex_lock(&P.mu);
     if (V.f) { P.state[V.slot] = SHOW; P.clear[V.slot] = clear; }
-    pthread_cond_broadcast(&P.cv);
+    pthread_cond_signal(&P.cv);
     pthread_mutex_unlock(&P.mu);
     V.f = NULL;
 }
@@ -402,13 +402,13 @@ static double g_antp[4];                /* all four combined: each antenna's pow
 #define BLOCKS 128u
 typedef struct { uint64_t t_us; double ideal; uint32_t lost, epoch; int n, ant, gain, led; uint8_t ph[OFFSET_BLOCK]; } block_t;
 static struct {
-    pthread_mutex_t mu; pthread_cond_t cv;
+    pthread_mutex_t mu; pthread_cond_t ready, space;
     block_t b[BLOCKS];
-    unsigned wr, rd;
+    unsigned wr, rd, peak;
     int end;                    /* 1: no more input, 2: it broke */
     uint64_t busy; double sum; unsigned count;          /* of offset_remove */
     unsigned ant[4], changes;                           /* blocks from each antenna; changes between them */
-} C = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
+} C = { .mu = PTHREAD_MUTEX_INITIALIZER, .ready = PTHREAD_COND_INITIALIZER, .space = PTHREAD_COND_INITIALIZER };
 
 static int g_peak[4], g_ant;            /* by antenna; the one in use */
 
@@ -438,9 +438,11 @@ static void block_done(block_t *b, uint64_t t_us) {
     b->t_us = t_us;
     pthread_mutex_lock(&C.mu);
     C.busy += now_us() - t0; C.sum += (double)(a * a); C.count++; C.ant[b->ant]++; C.changes += (unsigned)change;
-    C.wr++;
-    pthread_cond_broadcast(&C.cv);
-    while (C.wr - C.rd >= BLOCKS && !C.end) pthread_cond_wait(&C.cv, &C.mu);
+    const int empty = C.wr == C.rd;
+    const unsigned depth = ++C.wr - C.rd;
+    if (depth > C.peak) C.peak = depth;
+    if (empty) pthread_cond_signal(&C.ready);
+    while (C.wr - C.rd >= BLOCKS && !C.end) pthread_cond_wait(&C.space, &C.mu);
     pthread_mutex_unlock(&C.mu);
 }
 
@@ -625,8 +627,8 @@ static void *cleaner(void *arg) {
         if (!g_file) radio_done();
     }
     pthread_mutex_lock(&C.mu);
-    if (!C.end) C.end = end;
-    pthread_cond_broadcast(&C.cv);
+    if (!C.end) __atomic_store_n(&C.end, end, __ATOMIC_RELAXED);
+    pthread_cond_signal(&C.ready);
     pthread_mutex_unlock(&C.mu);
     return NULL;
 }
@@ -701,17 +703,57 @@ static void settings_fetch(void) {
     __atomic_store_n(&g_set_read, 1, __ATOMIC_RELEASE);
 }
 
+/* Sample clocks only at report time; these are CPU times, not wall time in the DSP stages. */
+static int64_t cpu_us(clockid_t clock) {
+    struct timespec ts;
+    if (clock_gettime(clock, &ts) != 0) return -1;
+    return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+}
+
+static void profile_report(uint64_t t, uint64_t start, double s, const radio_stats_t *r, const radio_stats_t *old) {
+    static int64_t process0 = -1, decode0 = -1;
+    const int64_t process = cpu_us(CLOCK_PROCESS_CPUTIME_ID), decode = cpu_us(CLOCK_THREAD_CPUTIME_ID);
+    const double process_pct = process >= process0 && process0 >= 0 && s > 0 ? (process - process0) / (10000.0 * s) : -1;
+    const double decode_pct = decode >= decode0 && decode0 >= 0 && s > 0 ? (decode - decode0) / (10000.0 * s) : -1;
+    process0 = process; decode0 = decode;
+    if (s <= 0) return;
+    pthread_mutex_lock(&C.mu);
+    const unsigned depth = C.wr - C.rd, peak = C.peak;
+    C.peak = depth;
+    pthread_mutex_unlock(&C.mu);
+    pthread_mutex_lock(&G.mu);
+    const unsigned rows = G.n, misses = G.tears;
+    const double mean = rows ? G.sum / rows / 1000.0 : -1, max = rows ? G.max / 1000.0 : -1;
+    G.n = G.tears = 0; G.sum = G.max = 0;
+    pthread_mutex_unlock(&G.mu);
+    char path[300], line[512];
+    beside_status(path, sizeof path, "radio.log");
+    snprintf(line, sizeof line, "perf t=%.0f window=%.3f process_cpu_pct=%.1f decoder_cpu_pct=%.1f "
+             "usb_frame_MiB_s=%.2f radio_queue=%u radio_peak=%u decoder_queue=%u decoder_peak=%u "
+             "line_panel_mean_ms=%.3f line_panel_max_ms=%.3f line_groups=%u missed_groups=%u\n",
+             (t - start) / 1e6, s, process_pct, decode_pct, (r->frame_bytes - old->frame_bytes) / (s * 1048576.0),
+             r->queue_depth, r->queue_peak, depth, peak, mean, max, rows, misses);
+    later_to(LATER_PROFILE, path, line, 1);
+}
+
 static void flight_report(int mhz, uint64_t t, uint64_t start) {
     static uint64_t last, lost0, jumps0, steps0;
     static unsigned single0, pair0;
     static unsigned fields0, synced0;
     static radio_stats_t r0;
+    static uint32_t seen_restarts;
+    static int seen_failed;
     radio_stats_t r;
     radio_stats(&r);
-    if (r.restarts != r0.restarts || r.failed != r0.failed)
+    if (!last) {
+        last = t; r0 = r; seen_restarts = r.restarts; seen_failed = r.failed;
+        profile_report(t, start, 0, &r, &r0);
+        return;
+    }
+    if (r.restarts != seen_restarts || r.failed != seen_failed)
         flight_log("stream broke after %u ms without the radio's reports%s", r.silent_ms, r.failed ? ", given up" : ", starting it again");
-    if (!last) last = t;
-    if (t - last < 10000000u) { r0.restarts = r.restarts; r0.failed = r.failed; return; }
+    seen_restarts = r.restarts; seen_failed = r.failed;
+    if (t - last < 10000000u) return;
     const double s = (t - last) / 1e6;
     const unsigned f = V.fields - fields0;
     pthread_mutex_lock(&C.mu);
@@ -733,6 +775,7 @@ static void flight_report(int mhz, uint64_t t, uint64_t start) {
                (g_lost - lost0) * 100.0 / rate, (r.ring_lost - r0.ring_lost) * 100.0 / rate, r.pauses - r0.pauses, (r.paused - r0.paused) * 1000.0 / RADIO_RATE,
                r.gains - r0.gains, r.restarts - r0.restarts, r.packed - r0.packed ? (double)(r.pack_cycles - r0.pack_cycles) / (r.packed - r0.packed) : 0,
                r.packed - r0.packed ? (double)(r.usb_cycles - r0.usb_cycles) / (r.packed - r0.packed) : 0, one + two ? two * 100u / (one + two) : 0u, share);
+    profile_report(t, start, s, &r, &r0);
     last = t; lost0 = g_lost; jumps0 = g_jumps; steps0 = g_steps; fields0 = V.fields; synced0 = V.synced; r0 = r;
 }
 
@@ -818,25 +861,29 @@ int main(int argc, char **argv) {
     }
 
     const uint64_t start = now_us();
-    uint64_t last = start;
+    uint64_t last = start, next_flight = start + 250000;
+    if (g_status) flight_report(mhz, start, start);
     field_begin();
     first_in_line(5);
     if (pthread_create(&cl, NULL, cleaner, NULL) != 0) goto out;
     cleaning = 1;
     rc = 0;
     while (!g_exit && (!secs || now_us() - start < (uint64_t)secs * 1000000u)) {
-        struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
-        ts.tv_sec++;
         pthread_mutex_lock(&C.mu);
-        while (C.wr == C.rd && !C.end) if (pthread_cond_timedwait(&C.cv, &C.mu, &ts) != 0) break;
+        if (C.wr == C.rd && !C.end) {
+            struct timespec ts;
+            clock_gettime(CLOCK_REALTIME, &ts);
+            ts.tv_sec++;
+            while (C.wr == C.rd && !C.end) if (pthread_cond_timedwait(&C.ready, &C.mu, &ts) != 0) break;
+        }
         const int have = C.wr != C.rd, end = C.end;
         pthread_mutex_unlock(&C.mu);
         if (have) {
             decode(&C.b[C.rd % BLOCKS]);
             pthread_mutex_lock(&C.mu);
+            const int full = C.wr - C.rd >= BLOCKS;
             C.rd++;
-            pthread_cond_broadcast(&C.cv);
+            if (full) pthread_cond_signal(&C.space);
             pthread_mutex_unlock(&C.mu);
         } else if (end) { fprintf(stderr, "the stream broke\n"); rc = 1; break; }
         const uint64_t t = now_us();
@@ -854,15 +901,16 @@ int main(int argc, char **argv) {
             if (!file && !fixed_flags && set.wide != wide) { flight_log("bandwidth set to %s MHz: the picture starts again", set.wide ? "20" : "10"); rc = VIEW_RESTART; break; }
             if (!file && !fixed_flags && set.combine != combine) { flight_log("antennas: %s, the picture starts again", set.combine == 2 ? "all four combined" : set.combine ? "two combined" : "the best one"); rc = VIEW_RESTART; break; }
         }
-        if (g_status) flight_report(mhz, t, start);
+        /* Radio statistics need a mutex; do not take it for each of the thousands of blocks per second. */
+        if (g_status && t >= next_flight) { flight_report(mhz, t, start); next_flight = t + 250000; }
     }
 out:
     if (cleaning) {
-        pthread_mutex_lock(&C.mu); C.end = 1; pthread_cond_broadcast(&C.cv); pthread_mutex_unlock(&C.mu);
+        pthread_mutex_lock(&C.mu); __atomic_store_n(&C.end, 1, __ATOMIC_RELAXED); pthread_cond_signal(&C.ready); pthread_cond_signal(&C.space); pthread_mutex_unlock(&C.mu);
         pthread_join(cl, NULL);
     }
     if (scaling) {
-        pthread_mutex_lock(&P.mu); P.quit = 1; pthread_cond_broadcast(&P.cv); pthread_mutex_unlock(&P.mu);
+        pthread_mutex_lock(&P.mu); P.quit = 1; pthread_cond_signal(&P.cv); pthread_mutex_unlock(&P.mu);
         pthread_join(th, NULL);
     }
     if (pacing) {

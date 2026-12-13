@@ -31,6 +31,8 @@ typedef struct {
      * cycles, and how long the stream had been silent when it last broke */
     uint64_t ring_lost, paused, pack_cycles, packed, usb_cycles;
     uint32_t pauses, gains, silent_ms;
+    uint64_t frame_bytes;               /* validated frame bytes, including headers and discarded frames */
+    unsigned queue_depth, queue_peak;   /* frames; peak since radio_start */
 } radio_stats_t;
 
 int  radio_open(void);                  /* 0, or -1: no radio, or no hook in it */

@@ -62,25 +62,28 @@ static int solve(const float S5[5], float *re, float *im) {
 #define EVERY 8                         /* blocks: the offset is measured in one of them, once it is known */
 #define AWAY  470                       /* blocks after which an antenna's offset may be another one */
 
-static void make_map(uint8_t map[256], float re, float im) {
+static int make_map(uint8_t map[256], float re, float im) {
+    int changed = 0;
     for (int i = 0; i < 256; i++) {
         const float x = im * g_cos[i] - re * g_sin[i], x2 = x * x;
         const float as = x * (1.0f + x2 * (0.16667f + x2 * (0.075f + x2 * 0.0446f)));       /* asin */
         map[i] = (uint8_t)(int)((float)i + 256.5f - as * (float)(256 / (2 * M_PI)));
+        changed |= map[i] != (uint8_t)i;
     }
+    return changed;
 }
 
 /* An offset is measured over at least MEASURE samples: one block, or blocks in a row of one antenna (four antennas
  * combined come in frames of 3966) */
 #define MEASURE 8000
-static struct { uint8_t map[256]; float re, im, s[5]; unsigned seen, block, last; int got, take; } A[4];
+static struct { uint8_t map[256]; float re, im, s[5]; unsigned seen, block, last; int got, take, mapped; } A[4];
 
 void offset_forget(int ant) {
     if (g_cos[0] == 0.0f) tables();
     A[ant].re = A[ant].im = 0;
     A[ant].seen = 0;
     A[ant].got = 0;
-    make_map(A[ant].map, 0, 0);
+    A[ant].mapped = 0;                 /* zero offset is exactly the identity; no table needed */
 }
 
 void offset_regain(void) {
@@ -107,11 +110,11 @@ void offset_remove(uint8_t *ph, int n, int ant, int measure, float d[2]) {
                 const float k = A[ant].seen < 16 ? 1.0f / (float)++A[ant].seen : 0.0625f;   /* settles in 8 ms */
                 A[ant].re += k * (r - A[ant].re);
                 A[ant].im += k * (i - A[ant].im);
-                make_map(A[ant].map, A[ant].re, A[ant].im);
+                A[ant].mapped = make_map(A[ant].map, A[ant].re, A[ant].im);
             }
         }
     }
-    for (int k = 0; k < n; k++) ph[k] = map[ph[k]];
+    if (A[ant].mapped) for (int k = 0; k < n; k++) ph[k] = map[ph[k]];
     d[0] = A[ant].re;
     d[1] = A[ant].im;
 }

@@ -43,6 +43,21 @@ static double after_jump(int regain, int blocks) {
 }
 
 int main(void) {
+    /* An identity table must leave every phase byte untouched, even after a prior nonzero map. */
+    uint8_t phases[256], original[256];
+    float d[2];
+    for (int i = 0; i < 256; i++) phases[i] = original[i] = (uint8_t)i;
+    offset_forget(0);
+    CHECK(!make_map(A[0].map, 0, 0), "zero offset is not identity");
+    CHECK(make_map(A[0].map, 0.15f, -0.05f), "nonzero offset was treated as identity");
+    A[0].mapped = 1;
+    offset_remove(phases, 256, 0, 0, d);
+    CHECK(memcmp(phases, original, sizeof phases) != 0, "correction was skipped");
+    offset_forget(0);
+    memcpy(phases, original, sizeof phases);
+    offset_remove(phases, 256, 0, 0, d);
+    CHECK(!memcmp(phases, original, sizeof phases), "stale map was applied after forget");
+    CHECK(d[0] == 0 && d[1] == 0, "offset was not cleared");
     const double with = after_jump(1, 16), without = after_jump(0, 16);
     CHECK(with < 0.03, "16 blocks after offset_regain still %.3f off", with);
     CHECK(without > 0.15, "without offset_regain only %.3f off: the test no longer shows anything", without);
