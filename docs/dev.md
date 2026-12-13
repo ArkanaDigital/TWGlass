@@ -56,13 +56,13 @@ program at a time open an interface: the browser cannot use ADB while an `adb` s
 
 ## Commands
 
-`./tg help` lists them all. Every command takes `--json`. The ones for developing tinkerglass
+`./tg help` lists them all. Every command takes `--json`. The ones for developing TWGlass
 itself (build this tree, try it in RAM, drive the goggles, test) are grouped under `tg dev`; their
 old top-level names (`tg build`, `tg push`, …) still work but are no longer listed.
 
 | Command | Does |
 |---|---|
-| `./tg dev build [--only=a,b] [--experimental] [--no-cache]` | compile everything, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` and each mod's `gen/tg_<id>_contract.h` from its `contract.json` first). Sources compile in parallel; each object is kept in `out/cache/obj` and reused while the toolchain and every file the compiler read for it are unchanged (a new header that shadows one already used is not noticed). `--experimental` includes alpha mods; beta mods are included by default. `--no-cache` compiles everything without it (release and attested builds) |
+| `./tg dev build [--only=a,b] [--experimental] [--no-cache]` | compile everything, write `out/twglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` and each mod's `gen/tg_<id>_contract.h` from its `contract.json` first). Sources compile in parallel; each object is kept in `out/cache/obj` and reused while the toolchain and every file the compiler read for it are unchanged (a new header that shadows one already used is not noticed). `--experimental` includes alpha mods; beta mods are included by default. `--no-cache` compiles everything without it (release and attested builds) |
 | `./tg web [--bundle=zip] [--build] [--base=/x] [--experimental]` | start the app with the working tree's bundle (or build the static site); beta mods are included and shown by default; `--experimental` includes alpha mods, which still require Developer mode in the app to see them |
 | `./tg web --local-proxy [--proxy-port=8787] [--proxy-dir=<dir>] [--proxy-config=<file>]` | the dev server also runs a local [mod proxy](mod-proxy.md) and points the app at it (`VITE_TG_MOD_PROXY`, which nothing in the app reads yet); without it the app gets the public proxy from `contract/mod-proxy.json`, or `VITE_TG_MOD_PROXY` from the environment. Running vite directly: `TG_MOD_PROXY_LOCAL=1` with `TG_MOD_PROXY_PORT`, `TG_MOD_PROXY_DIR`, `TG_MOD_PROXY_CONFIG` |
 | `./tg dev proto-mod --dir=<checkout>` | regenerate nanopb code declared by a standalone mod's `build.protos` |
@@ -77,7 +77,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg reboot` | reboot the goggles: the running session stops its hub, link and apps and sets `sys.powerctl reboot` (refused to the ADB shell). The mods come back as they were, without a RAM try. The web app asks the same session over the control link (`power`) |
 | `./tg shutdown` | switch the goggles off as the power button does: the running session stops its hub, link and apps and asks DJI's SysMode for level 6, which tells the power MCU. Never a kernel power-off (`sys.powerctl shutdown`): the MCU then ignores the button until a 30 s press |
 | `./tg boot on\|off\|never` | start at power-on: `on` plants the `/cache` trigger (also re-arms after boot start paused itself, see safety.md), `off` removes it (sessions only when started), `never` is the kill switch: no session at all, at power-on or by hand (a running one stops), until `on` or `off` |
-| `./tg dev usb [on\|off\|switch]` | the tinkerglass USB mode: `on`/`off` is the setting for boot start; `switch` enters the mode now without a boot start (until the goggles restart; ADB drops for a few seconds and comes back; a session started from the shell is started again). `tg install`, `tg start` and `tg boot on` do it too (`tg dev usb off` turns the mode off) |
+| `./tg dev usb [on\|off\|switch]` | the TWGlass USB mode: `on`/`off` is the setting for boot start; `switch` enters the mode now without a boot start (until the goggles restart; ADB drops for a few seconds and comes back; a session started from the shell is started again). `tg install`, `tg start` and `tg boot on` do it too (`tg dev usb off` turns the mode off) |
 | `./tg rollback` | swap back to the previous version |
 | `./tg logs [-f] [--mod=<id>] [--since=90s\|5m\|session\|<date>] [--grep=<regex>] [--all] [--bridge] [--report=file.json]` | the goggles' log; `--all`: one timeline in wall time with the PC Display bridge (`B`) and kernel (`K`, periodic chatter left out) logs; `--since=session`: from the running session's start; `--report`: every log, whole, as JSON (what the app's "Download report" saves) |
 | `./tg config <mod> [k=v...]` | show or change settings |
@@ -109,37 +109,12 @@ The two executable/mmap lease tests need an executable, non-overlay filesystem a
 (normally `/tmp`) or `/dev/shm`. Native tests skip just those two with a reason when neither
 qualifies; `./tg dev test --container` provides an executable tmpfs.
 
-- [ci.yml](../.github/workflows/ci.yml): checks, tests, device build, static site; artifacts
-  `bundle` and `site`. It runs once per push to a pull request and on main; a branch without a PR
-  runs by hand (`gh workflow run ci.yml --ref <branch>`). PR builds are versioned
-  `<version>-pr-<n>-<commit>` (`TG_VERSION_SUFFIX`), main and local builds (`./tg dev build`,
-  `./tg web`) `<version>-dev-<commit>`, so they differ from releases and other builds: the app
-  offers the release over them, never them over the release. Only release.yml and site.yml set
-  `TG_VERSION_SUFFIX=none` for the plain version, and both fail unless the built bundle's version
-  is the release's.
-- Release: bump `version` in `package.json`, tag `v<version>`, push the tag →
-  [release.yml](../.github/workflows/release.yml). Every release file gets a build-provenance attestation: `gh attestation verify tinkerglass-<v>.zip -R
-  tinkerglass-org/tinkerglass` shows the commit and workflow run that built it (no signing keys involved).
-  The one zip is the device bundle (`tg install --bundle=<zip>`) plus the built web app, a dependency-free local
-  server and a README (`node serve.mjs`, then open `http://localhost:5199/app/`): [host/release](../host/release).
-- Production site: [site.yml](../.github/workflows/site.yml) deploys on every release tag to
-  Cloudflare Workers (static assets only, [host/web/wrangler.jsonc](../host/web/wrangler.jsonc)): worker
-  `tinkerglass` at `https://tinkerglass.org/`. It needs the secrets `CLOUDFLARE_API_TOKEN` and
-  `CLOUDFLARE_ACCOUNT_ID` and skips with a notice without them.
-- Development site: [dev-site.yml](../.github/workflows/dev-site.yml) deploys the latest successful
-  main push's CI site to `https://dev.tinkerglass.org/`, with a warning and "Try" first.
-  The separate worker `tinkerglass-dev` and custom domain are configured in Cloudflare;
-  [wrangler.dev.jsonc](../host/web/wrangler.dev.jsonc) records the domain. The workflow reuses
-  `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from production, skips stale builds when
-  main has moved on, and leaves the previous deployment in place if CI fails.
-- PR previews: `./tg web --pr=<n>` always works (local, CI's `site` artifact). Hosted previews
-  on Cloudflare Workers: [preview.yml](../.github/workflows/preview.yml) deploys every
-  successful PR build with `wrangler preview` to the worker `tinkerglass-previews`, at
-  `https://pr-<n>.pr-previews.tinkerglass.org/app/` (one origin per PR), and keeps one comment
-  on the PR up to date. It needs the same two secrets (setup steps in the workflow header), and
-  nothing else depends on it. It only uploads the static site CI built, also for forks, and
-  never runs PR code with the secrets. CI
-  artifacts are kept 14 days.
+[CI](../.github/workflows/ci.yml) runs on main and on pull requests. It checks the generated
+sources, runs the host and bridge tests, builds the Android bundle and checks the static site
+and service worker. The `bundle` and `site` artifacts are kept for 14 days. CI versions identify
+the revision with `dev-<commit>` or `pr-<number>-<commit>`.
+
+TWGlass has its own builds. This repository does not deploy to the upstream project's domains.
 
 ## The web app offline and as an installed app
 
@@ -159,7 +134,7 @@ when it was built).
 Updates: after a deploy, the next visit still runs the cached version and fetches the new one
 in the background (open pages check every 30 minutes too). If it is complete within 10 seconds of
 the page opening and nothing is connected or running, the page switches and reloads by itself.
-Otherwise a notice says "A new version of tinkerglass is ready" with **Reload**. Then nothing
+Otherwise a notice says "A new version of TWGlass is ready" with **Reload**. Then nothing
 switches by itself: Reload is
 disabled while an operation runs (install, start, upload, …) and waits while another tab of
 the site is busy; "Later" hides the notice. Closing every tab of the site also switches, at the
@@ -173,12 +148,12 @@ Where the service worker runs:
 |---|---|
 | `./tg web` (vite dev) | none; it also removes one left on `localhost:5173` from a static build |
 | `./tg web --build`, the production site, releases | yes |
-| Development site (`dev.tinkerglass.org`) | yes, isolated from production and PR previews. Its installed app is named "tinkerglass development (unstable)" and uses the warning colour |
-| PR previews (Cloudflare) and `./tg web --pr=<n>` | yes, as in production. Each has an origin of its own (`pr-<n>.pr-previews.tinkerglass.org`, `localhost:2xxxx`), so its caches, its installed app, the USB permission and the ADB key never mix with production's. An installed preview is named "tinkerglass preview #n (unchecked code)", with an icon in the warning colour. Running `tg web --pr=<n>` again after a new push shows the update notice like production |
+| Main and PR sites from CI | yes, with a development or preview label in the app name and warning colors |
+| `./tg web --pr=<n>` | yes, on a separate localhost port for each PR |
 
 The manifest and the icons are generated at build time
 ([pwa.ts](../host/web/src/lib/pwa.ts), prerendered endpoints): its URLs are relative, so they
-follow `--base`; the PNGs are drawn from the tinkerglass mark with the PNG encoder in host core
+follow `--base`; the PNGs are drawn from the TWGlass mark with the PNG encoder in host core
 (no image files to keep in sync, no image tool).
 
 Trying it locally (Chrome):
@@ -189,13 +164,13 @@ python3 -m http.server -d host/web/build 4173     # any static server on localho
 ```
 
 1. Open `http://localhost:4173/app/`. DevTools → Application: "Service workers" shows it
-   activated, "Cache storage" one cache `tinkerglass / <version>`, "Manifest" no errors.
+   activated, "Cache storage" one cache `TWGlass / <version>`, "Manifest" no errors.
 2. Offline: stop the server (or DevTools → Network → Offline), reload; `/`, `/mods/`, `/about/`
    and `/app/` still load.
 3. Update: start the server again, run `./tg web --build` again, reload the page: the notice
    appears; Reload switches, and Cache storage holds only the new cache.
-4. Base path: `./tg web --build --base=/tinkerglass`, then serve a folder that contains the build
-   as `tinkerglass/` and open `/tinkerglass/app/`.
+4. Base path: `./tg web --build --base=/TWGlass`, then serve a folder that contains the build
+   as `TWGlass/` and open `/TWGlass/app/`.
 5. Start over: DevTools → Application → Storage → "Clear site data".
 
 Tests: `pnpm test` runs the worker's logic against a fake scope
@@ -215,7 +190,7 @@ session the host starts (`push`, `install`, `start`, `config`, the app) runs `tg
 mods and the apps in the stock UI's SELinux domain (`dji_services`), the domain they get at boot:
 the shell switches with `runcon`.
 
-SELinux is permissive whenever tinkerglass runs ([safety.md](safety.md), I8): a tinkerglass boot
+SELinux is permissive whenever TWGlass runs ([safety.md](safety.md), I8): a TWGlass boot
 is, and the host switches goggles that booted stock (BACK bypass, boot start off) once, when its
 ADB connection opens (`tg`'s `connectDevice`, the app's ADB connect and reconnect); only a reboot
 switches back. Everything after that assumes permissive (`runcon`, which `su` may not do under

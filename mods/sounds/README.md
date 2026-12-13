@@ -1,6 +1,6 @@
 # Sounds (`sounds`)
 
-Choose how the goggles' button clicks sound and how loud the buzzer is: More → tinkerglass →
+Choose how the goggles' button clicks sound and how loud the buzzer is: More → TWGlass →
 Mods → Sounds. Settings: **Melody / Mute**, **Buzzer volume** and **Apply to all sounds**.
 
 | Choice | Move | Select | Back |

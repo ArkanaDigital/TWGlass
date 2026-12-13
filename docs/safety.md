@@ -1,5 +1,16 @@
 # Safety
 
+## TWGlass bench check · 2026-12-14
+
+On Goggles 3 running firmware `01.00.1600`, persistent upgrades to `1532c0f` and `bd82957` passed the
+supervisor check with five expected modules loaded. The vendor filesystem returned to
+read-only. Autostart, its next-boot trigger, remember-last-mode and the settings of the four
+installed mods were retained. The console opened Mods and Analog FPV, returned to Home and
+closed. The goggles reported an NTSC picture after the update. The device screenshots in the README show the final session.
+
+The TWGlass checks did not include a cold power cycle, flight, other firmware or end-to-end
+latency measurements. The validation history below belongs to the inherited platform.
+
 The goggles have no recovery partition and no known way to reflash them. "Bricked" means they no
 longer boot. The known ways to get there: writing `/system` (dm-verity with
 `restart_on_corruption`), corrupting a boot-critical file on `/vendor` (SELinux policy, init `.rc`,

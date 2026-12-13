@@ -13,8 +13,8 @@ several of these.
 |---|---|---|
 | Code inside the stock UI | `build.preload` | a library preloaded into `dji_glasses` (hooks, looks, services) |
 | Programs | `build.bins` | `mods/<id>/bin/<name>`, own processes |
-| Menu entries | `menu` | the first rows of the mod's page in the tinkerglass console: a switch, or what starts a program |
-| Settings | `config` | shown on the goggles by the tinkerglass console; stored in `config/<id>.conf` |
+| Menu entries | `menu` | the first rows of the mod's page in the TWGlass console: a switch, or what starts a program |
+| Settings | `config` | shown on the goggles by the TWGlass console; stored in `config/<id>.conf` |
 | Home | `home` | a row, card, pills, footer line and logs on the console's Home ([Home](#home)) |
 | User data | `data` | upload slots in the app; stored in `data/<id>/` |
 | Files | `assets` | installed next to the code |
@@ -208,7 +208,7 @@ token-enabled proxy on a trusted network; do not expose it publicly if private r
   interface as a byte stream, one program at a time: `device/lib/usbvideo/tg_usbvideo.h`).
   `use` is for programs (`build.bins`); a preload cannot have it.
 - `data` slots appear as uploads in the app and land in `/data/tinkerglass/data/<id>/<file>`.
-- The More menu shows only the core entries (tinkerglass, and entries a preload adds with the
+- The More menu shows only the core entries (TWGlass, and entries a preload adds with the
   menu service). The console's Mods list has one row per mod with a page, in name order; a row only opens the page (a mod's
   switch shows its state there, but is changed only on the page). The page starts with the mod's `menu` entries
   by `priority` (lower = higher up), then its status card if it has a `page` block (below), its settings and
@@ -255,7 +255,7 @@ version in `requires`.
 
 ## Home
 
-The tinkerglass console (core.settings) opens from More → tinkerglass or with the joystick pushed
+The TWGlass console (core.settings) opens from More → TWGlass or with the joystick pushed
 left on the home screen (with nothing of DJI's open; core.display's `console_key` setting turns
 that off), on the category rail: Home on first use, the last category thereafter. Home is read-only: status cards, rows from mods that declare `home`, devices
 and viewers when present, and recent errors. OK on an error opens its line in Logs. Switches

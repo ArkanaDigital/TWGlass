@@ -25,7 +25,7 @@ Two modes, `hotspot` and `join`, shown on the goggles and in the app as **Hotspo
 
 ## Settings (`tg network`, the app's Network panel, the goggles' Network page)
 
-On the goggles, More → tinkerglass → Mods → Network starts with the switch, then the link's status, then the
+On the goggles, More → TWGlass → Mods → Network starts with the switch, then the link's status, then the
 settings. Names, passwords and the country are set in the web app or with `tg network` (the goggles have no
 keyboard): the page lists the ones the mode uses under "Set in the web app", a password only as set, not set or
 the default.
@@ -64,7 +64,7 @@ tg dev open network                               # the switch: starts the link,
 
 ### One switch
 
-Whether the link runs is one thing: the switch at the top of More → tinkerglass → Mods → Network (`network toggle`, or `network up` and
+Whether the link runs is one thing: the switch at the top of More → TWGlass → Mods → Network (`network toggle`, or `network up` and
 `network down`; the state file says which). `mode` only picks which link a press brings up, so a
 press starts the last mode saved in settings, from the web panel, or with `tg network` or `tg config network`.
 A refused press keeps it. A one-shot `network up hotspot|join` runs that mode without changing the saved choice.

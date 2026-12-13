@@ -30,8 +30,8 @@ tg screencast --stdout | ffmpeg -f h264 -i - -c copy lv.mp4
 Or the Screen Cast panel in the web app (format "H.264 liveview", the default; "Drone camera"
 is shown with a canvas conversion of the NV12 frames). The liveview decodes with WebCodecs, so
 it needs a browser that has them, e.g. Chrome or Edge, and says so when it does not. Both start
-the bridge through the control link (control 0), so the goggles must be in the tinkerglass USB
-mode with the mods running; ADB is not needed. On the goggles, More → tinkerglass → Mods → Screen Cast
+the bridge through the control link (control 0), so the goggles must be in the TWGlass USB
+mode with the mods running; ADB is not needed. On the goggles, More → TWGlass → Mods → Screen Cast
 opens its page; OK on its **Screen Cast** switch starts the bridge too: a PC then has 30 s to connect.
 
 `--tcp` listens on 127.0.0.1 only, but every program and every user account on this computer
@@ -117,7 +117,7 @@ them rather than a fake one.
 
 The link is the [Network mod](../network/README.md)'s (Screen Cast requires it: a build or install
 of Screen Cast carries it), and the Network switch is the only thing that turns it on: switch Network
-on first (More → tinkerglass → Mods → Network, then OK on the switch at the top of its page; its Mode
+on first (More → TWGlass → Mods → Network, then OK on the switch at the top of its page; its Mode
 setting picks hotspot or join), then the Screen Cast switch on its own page.
 Screen Cast never starts a link and has no setting for one. When the link is up or coming up, the
 menu entry reads `network status` (waiting while the link is starting) and serves the same
@@ -135,7 +135,7 @@ and `--stop` send those requests over ADB, so a cast can be started and ended fr
 
 ```sh
 tg network --mode=hotspot --ap_psk='a long passphrase'  # or --mode=join --ssid=home --psk='…'
-# on the goggles: More → tinkerglass → Mods → Network on, then Mods → Screen Cast on; on the PC:
+# on the goggles: More → TWGlass → Mods → Network on, then Mods → Screen Cast on; on the PC:
 tg screencast --host=192.168.4.1                    # hotspot, once the PC has joined the hotspot
 tg screencast --discover                            # hotspot or join: finds the goggles
 tg screencast --serve                               # start the network cast from the PC (ADB), instead of the switch on its page

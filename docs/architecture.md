@@ -1,6 +1,6 @@
 # Architecture
 
-tinkerglass turns a rooted DJI Goggles 3 into a small, safe mod platform. It has four parts that
+TWGlass runs mods on DJI Goggles 3. It has four parts that
 share one contract ([`contract/`](../contract)):
 
 | Part | Where it runs | Language | Directory |
@@ -10,7 +10,7 @@ share one contract ([`contract/`](../contract)):
 | host core + `tg` dev CLI | browser and Node | TypeScript | [`host/core`](../host/core), [`host/cli`](../host/cli) |
 | web app | browser (static site) | SvelteKit | [`host/web`](../host/web) |
 
-Names: the platform is **tinkerglass**; its dev CLI is `tg`, the device binary `tgd`, the C prefix
+Names: the platform is **TWGlass**; its dev CLI is `tg`, the device binary `tgd`, the C prefix
 `tg_`/`TG_` (short, one stem everywhere). What users install are **mods**. They are not typed: what a mod does follows from what it
 contains (code inside the stock UI, programs, menu entries, settings, data; see mods.md), and
 modules with the `core.` prefix are first-party and always installed. "Mod" is the word the
@@ -131,7 +131,7 @@ Result:
 
 - **`core.menu`** (`device/core/menu`). Entries come from mod manifests (`menu` blocks): the
   host writes them to the version's `menu` file, `core.menu` reads it at start; only core
-  entries go into DJI's More menu, the mods' are in the tinkerglass console. App mods
+  entries go into DJI's More menu, the mods' are in the TWGlass console. App mods
   therefore need no `.so` at all. A tap starts the mod's binary with `posix_spawn` and `setsid`,
   no shell string. Mods that need dynamic entries call the `menu` service. `Postreload` is
   resolved by name (`MxBindableAbstractMenu_Postreload`), not by vtable slot, and there is no
@@ -340,7 +340,7 @@ ends. Start and boot never remount `/vendor` for cleanup.
 
 ### USB mode
 
-A boot start puts the goggles into the tinkerglass USB mode (`tg dev usb on|off`, on by default; `tg dev usb switch` enters it now),
+A boot start puts the goggles into the TWGlass USB mode (`tg dev usb on|off`, on by default; `tg dev usb switch` enters it now),
 about 3 s after the mods take over the UI. Without a boot start the host can ask for it:
 `tgd usb switch` (run in the session's domain, like `start`; the web app's Install step, the
 "DJI USB mode" chip on the overview and the PC Display panel use it; `tg install`, `tg start`
@@ -455,18 +455,18 @@ DJI's bus). Host-tested; not yet validated on hardware.
 Everything that can be set on the goggles is set there, so there is one place for each setting
 and no web form to keep in sync. The web app keeps what only a computer can do: install and
 update, uploads (pictures), logs and reports, the developer tools. Until the goggles have the
-tinkerglass settings app, the web app's form for a mod's `config` stays as the fallback.
+TWGlass settings app, the web app's form for a mod's `config` stays as the fallback.
 
 ### UI on the goggles: data for settings, code for apps
 
 | What | How | Why |
 |---|---|---|
-| Settings (toggles, choices, numbers) | **data**: the `config` schema in `mod.json`, rendered by the tinkerglass settings app (one entry in More) | one look and one joystick model for every mod; nothing of the mod runs to show its settings, so a broken or crashing mod can still be configured or turned off; the CLI, the app and agents read the same schema |
+| Settings (toggles, choices, numbers) | **data**: the `config` schema in `mod.json`, rendered by the TWGlass settings app (one entry in More) | one look and one joystick model for every mod; nothing of the mod runs to show its settings, so a broken or crashing mod can still be configured or turned off; the CLI, the app and agents read the same schema |
 | Anything richer (lists of content, live views, games, setup flows) | **code, in the app's own process**, with a small UI toolkit from the SDK (list, text, value, image, dialog; draws into a buffer on the app's plane; fonts from the PC Display text code) | complex UI needs real code; out of `dji_glasses` it can't freeze or crash the stock UI |
 | Changes to DJI's own screens | only entries in DJI's menus (`core.menu`) and narrow hooks (`background`) | patching DJI's widget objects per mod breaks with every firmware and takes the stock UI down with it |
 
 Implemented: `device/lib/ui` (`tg_ui.h`; a program opts in with `"use": ["ui"]`) and the
-settings app `core.settings` (More → tinkerglass, the only entry tinkerglass adds there, or LEFT
+settings app `core.settings` (More → TWGlass, the only entry TWGlass adds there, or LEFT
 on the home screen: core.display's console key). It is a
 console with a rail of four categories: Home (read-only status: cards, a row per mod that
 declares one, devices and viewers, recent errors: [mods.md](mods.md#home)), Mods (one row per mod;
@@ -495,8 +495,8 @@ stops only the processes whose executable is in the install, not everything a to
 When the flag cannot be set at closing, the console withdraws its request. Without a pending reload, a
 toggle or an action is requested at once and an app once the console's popup is released (the app
 opens its own); the console writes the request before it closes, to say "Not started" when it
-cannot, and only names it into place after. System acts on tinkerglass itself: reboot the goggles, stop
-the mods until the next power-on (`run/stop.req`), and turn tinkerglass off for good (the kill
+cannot, and only names it into place after. System acts on TWGlass itself: reboot the goggles, stop
+the mods until the next power-on (`run/stop.req`), and turn TWGlass off for good (the kill
 switch, `state/disabled`, then the same stop). Each ends the app once its request is written; the session
 does the rest. A request that cannot be written keeps the console open with a red note: a Turn off
 whose stop failed says so and can be retried, one whose marker failed stops the mods and says
@@ -592,10 +592,10 @@ Mod `background` interposes `open`/`openat` and serves another file for it. The 
 pictures stay DJI's: the screensaver changes pictures while the goggles are worn but idle,
 which a fixed picture would defeat.
 
-Four calm, dark presets (tinkerglass, the branded default: the mark over the contour map;
+Four dark presets (Bromo at sunrise, the default,
 Aurora, Stars, Contours), the user's uploaded picture and DJI's, chosen on the goggles or
 from the pictures in the web app (setting `picture`). The presets are JPEG files shipped as
-assets of the mod (60–170 KB each at 1920×1080, about 0.4 MB together, counted in the
+assets of the mod (under 200 KB each at 1920×1080, about 0.5 MB together, counted in the
 bundle's size budget), served from the installed files. Options considered:
 
 | Option | Good | Bad |
@@ -662,13 +662,13 @@ the video plane is not captured.
 ### Web app: offline, one version at a time
 
 The web app is a static site (SvelteKit, every page prerendered; `/app` runs in the browser
-only) with the mod bundle of the same build in it (`static/bundle/tinkerglass.zip`, copied in by
+only) with the mod bundle of the same build in it (`static/bundle/twglass.zip`, copied in by
 `tg web` and CI). Rule: **the app and the bundle are one pair from one deploy**; a page never
 installs a bundle of another deploy, and a new app never meets an old bundle.
 
 | Part | Where | Does |
 |---|---|---|
-| service worker | [offline.ts](../host/web/src/lib/offline.ts) (entry `src/service-worker`) | precaches the whole build into one cache per version (`tinkerglass <base path> <version>`): every prerendered page, SvelteKit's hashed assets and version file, the static files and the bundle; serves those only from that cache |
+| service worker | [offline.ts](../host/web/src/lib/offline.ts) (entry `src/service-worker`) | precaches the whole build into one cache per version (`TWGlass <base path> <version>`): every prerendered page, SvelteKit's hashed assets and version file, the static files and the bundle; serves those only from that cache |
 | page side | [update.svelte.ts](../host/web/src/lib/update.svelte.ts), `UpdateNotice` | registers the worker (production builds only), shows "new version ready" and switches on the user's click |
 | build | [vite.config.ts](../host/web/vite.config.ts), [site.ts](../host/web/src/lib/site.ts) | the bundle's sha256, compiled into the app and the worker |
 | manifest, icons | [pwa.ts](../host/web/src/lib/pwa.ts), `routes/manifest.webmanifest`, `routes/icons/[file]` | generated at build time; previews get their own name and colour |
@@ -700,7 +700,7 @@ image library), a static manifest (can't name a preview as such).
 One primary action per screen ([routes/app](../host/web/src/routes/app/+page.svelte),
 [app.svelte.ts](../host/web/src/lib/app.svelte.ts)):
 
-1. **Connect.** One button. Goggles in the tinkerglass USB mode with the mods running: the
+1. **Connect.** One button. Goggles in the TWGlass USB mode with the mods running: the
    control link on control 0, no ADB (status, settings, uploads, logs, memory and storage, a
    restart all go over it; settings changed on the goggles or by another client show up through
    its events). Otherwise ADB: enabling it over DUML asks about an untested firmware first; the

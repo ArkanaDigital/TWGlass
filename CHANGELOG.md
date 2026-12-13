@@ -5,6 +5,13 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 ## Unreleased
 
+### TWGlass · 2026-12-14
+
+ArkanaDigital created this derivative from the integrated tinkerglass tree at `eccc27d`.
+The TW mark, Bromo artwork, web layout, installable app, goggles menus, analog controls
+and CLI identify TWGlass. Existing paths, protocol identifiers and mod data remain compatible.
+The earlier SDK and core entries below document the upstream lineage.
+
 ### SDK 1.1.0
 
 - [tg_request.h](device/sdk/tg_request.h): launch requests, one file each.

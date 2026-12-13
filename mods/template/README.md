@@ -1,6 +1,6 @@
 # Template (`template`)
 
-The smallest useful tinkerglass mod; copy it to start a new one.
+The smallest useful TWGlass mod; copy it to start a new one.
 Set `platforms` in `mod.json` to the DJI platforms the mod supports, each with a SemVer range of firmware versions.
 
 ```sh

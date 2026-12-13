@@ -15,7 +15,7 @@ nothing. Tested with one NTSC transmitter, on the bench and in flight. What was 
 
 1. Middle button > **Status** > **Switch** > **ANALOG**. The first time it searches all channels (about 13 s with the
    radio's start) and shows the list, strongest first; later it goes straight to the remembered channel.
-2. Another channel, or a new search: **More > tinkerglass > Mods > Analog FPV > Band and channel** (the page's first row).
+2. Another channel, or a new search: **More > TWGlass > Mods > Analog FPV > Band and channel** (the page's first row).
    The page opens on **Search again**. Below it are the channels that had video in the last search, strongest first, and
    the remembered one; **All channels** at the end adds the rest. OK on a channel tunes it, remembers it and closes the
    page. The console's Home shows whether analog is on, the channel and the picture's state.
@@ -24,7 +24,7 @@ nothing. Tested with one NTSC transmitter, on the bench and in flight. What was 
 
 **Remember last mode** is on by default under **Mods > Analog FPV**. Turn it off to start in DJI mode after
 power-on. The channel stays saved for the next manual entry. Changing this setting leaves a running viewer alone.
-**Start at power-on** in the web app controls whether Tinkerglass starts at all.
+**Start at power-on** in the web app controls whether TWGlass starts at all.
 
 ### Channel grid
 
@@ -70,7 +70,7 @@ O4's link, battery and connection displays are hidden while analog is on.
 
 ### Settings
 
-In More > tinkerglass > Mods > Analog FPV (or `tg config analog key=value`):
+In More > TWGlass > Mods > Analog FPV (or `tg config analog key=value`):
 
 | Setting | Default | What it does |
 |---|---|---|

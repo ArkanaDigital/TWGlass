@@ -8,11 +8,11 @@ PC ──USB video interface──► pcdisplay_bridge ──► VC8000D decode 
 PC ◄──────── head pose / frame stats ──── pcdisplay_bridge ◄── hub (core.hub) ◄── MCU head attitude (100 Hz)
 ```
 
-The mod adds a **PC Display** page to the tinkerglass console's Mods (More → tinkerglass → Mods); OK
+The mod adds a **PC Display** page to the TWGlass console's Mods (More → TWGlass → Mods); OK
 on its first row starts `pcdisplay_bridge -b`. Home only shows its status; it starts nothing.
 The bridge receives H.264/HEVC from the PC, decodes it in hardware, scans it
 out on the VIDEO0 plane below the UI, and streams the head orientation back on
-the same connection; it gets that from tinkerglass's hub (`core.hub`), which owns the
+the same connection; it gets that from TWGlass's hub (`core.hub`), which owns the
 MCU's attitude stream. While it runs it holds the GUI lease of `core.display`:
 the UI is hidden, or shown at the PC's GUI opacity over the picture; if the
 bridge dies, the lease goes with it and the UI is back. The mod hooks nothing in
@@ -24,14 +24,14 @@ shown, it gets every button except those two, and those too while its menu, a
 panel or a dialog is open.
 
 PC side: [eyepiece-pc](https://github.com/tinkerglass-org/eyepiece-pc) (desktop capture,
-encoding, opentrack output) or the PC Display panel of the tinkerglass web app.
+encoding, opentrack output) or the PC Display panel of the TWGlass web app.
 
 Status: tested on firmware 01.00.1600 (menu launch, Back exit, hardware decode,
 head tracking).
 
 ## Usage
 
-1. On the goggles: **More → tinkerglass → Mods → PC Display** opens its page; OK on its first row
+1. On the goggles: **More → TWGlass → Mods → PC Display** opens its page; OK on its first row
    (**PC Display**) starts the bridge, which shows a waiting screen until a PC connects. Do this before
    connecting from the PC.
 2. On the PC: the web app's PC Display panel, or `eyepiece-pc` with "Use running bridge"
@@ -63,7 +63,7 @@ browser sends a captured frame only when the screen changed, at most at its refr
 
 ## Transport
 
-- **USB bulk**: the video interface of the tinkerglass USB mode (`ff/54/03`, FunctionFS function
+- **USB bulk**: the video interface of the TWGlass USB mode (`ff/54/03`, FunctionFS function
   `tgv`, docs/architecture.md "USB mode"). init and `tg-usbd` own the function; the bridge opens
   its endpoint files (`ep1` host to goggles, `ep2` goggles to host) while the interface exists
   and pumps them to a socketpair ([device/lib/usbvideo](../../device/lib/usbvideo), shared with
@@ -110,7 +110,7 @@ That is the case without a session. A bridge started from the ADB shell
 (`eyepiece-pc` deploy) reaches the hub like one started from the menu (sessions
 run permissive). We chose this over keeping the bridge's own bus path as a
 fallback: two owners of the MCU switch are what the hub is there to prevent
-(one's stop ends the other's stream), and `eyepiece-pc` needs a running tinkerglass session anyway (for the GUI-hide lease).
+(one's stop ends the other's stream), and `eyepiece-pc` needs a running TWGlass session anyway (for the GUI-hide lease).
 
 `pcdisplay_bridge -Z` runs the hub's stopper (`tinkerglass_hub -Z`): it sends the
 MCU attitude stop, unless a hub is running, which owns the stream and stops it
