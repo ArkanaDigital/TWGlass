@@ -12,7 +12,8 @@ static int viewer_main(int, char **) __attribute__((unused));
 
 static uint8_t pixels[PIC_W * PIC_H * 3 / 2];
 static screen_buf_t buf = { pixels, pixels + PIC_W * PIC_H, PIC_W };
-static int available, attempts, pushed;
+static int available, attempts, pushed, front;
+static uint64_t clock_us;
 
 static int advance(pthread_cond_t *cv, pthread_mutex_t *mu) {
     assert(cv == &P.cv && mu == &P.mu);
@@ -22,10 +23,14 @@ static int advance(pthread_cond_t *cv, pthread_mutex_t *mu) {
     return 0;
 }
 
-uint64_t now_us(void) { return 0; }
+uint64_t now_us(void) { return clock_us; }
 screen_buf_t *screen_get(void) { return ++attempts >= available ? &buf : NULL; }
-screen_buf_t *screen_front(void) { return NULL; }
-void screen_rows(screen_buf_t *b, int first, int end) { (void)b; (void)first; (void)end; abort(); }
+screen_buf_t *screen_front(void) { return front ? &buf : NULL; }
+void screen_rows(screen_buf_t *b, int first, int end) {
+    assert(front && b == &buf && end > first);
+    /* Every group finishes 100 us after the scan passed its first row. */
+    clock_us = (uint64_t)(G.p.vsync + (PACE_BLANK + first) * pace_row(&G.p) + 100);
+}
 void screen_put_back(screen_buf_t *b) { (void)b; abort(); }
 int screen_push(screen_buf_t *b) { assert(b == &buf); pushed++; return 0; }
 
@@ -36,10 +41,11 @@ static void run(int ready, int expect) {
     memset(pixels, 0, sizeof pixels);
     scaler(NULL);
     const output_t out = output_take();
-    assert(P.taken == 1 && pushed == expect && out.shown == (unsigned)expect);
+    assert(P.taken == 1 && pushed == (expect && !front) && out.shown == (unsigned)expect);
     assert(out.no_buffer == (unsigned)!expect);
     assert(out.recovered == (unsigned)(expect && ready > 1));
-    assert(attempts == (ready > 5 ? 5 : ready));
+    assert(attempts == (front ? 0 : ready > 5 ? 5 : ready));
+    assert(out.missed == (unsigned)front && out.missed_clear == (unsigned)(front && P.clear[0]));
     if (expect) {
         for (int i = 0; i < PIC_W * PIC_H; i++) assert(pixels[i] == 92);
         for (size_t i = PIC_W * PIC_H; i < sizeof pixels; i++) assert(pixels[i] == 128);
@@ -56,7 +62,14 @@ int main(void) {
     run(3, 1);  /* free halfway through */
     run(5, 1);  /* free only when the field ends */
     run(6, 0);  /* never free */
+    pace_init(&G.p, 0);
     G.on = G.p.set = g_follow = 1;
     run(1, 1);  /* no front buffer yet: submit a whole field */
+    front = 1;
+    G.p.vsync = 100000;
+    run(1, 1);
+    assert(G.tears > 1);
+    P.clear[0] = 1;
+    run(1, 1);  /* several missed groups still count as one affected clear field */
     return 0;
 }

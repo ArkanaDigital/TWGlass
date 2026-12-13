@@ -71,7 +71,10 @@ static struct {
 } P = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
 enum { GROWING, SHOW, DROP };
 
-typedef struct { unsigned shown, no_buffer, recovered, late; uint64_t lat_sum, lat_max, scale_us; } output_t;
+typedef struct {
+    unsigned shown, no_buffer, recovered, late, missed, missed_clear;
+    uint64_t lat_sum, lat_max, scale_us;
+} output_t;
 static output_t g_out;          /* protected by P.mu */
 
 static output_t output_take(void) {
@@ -209,7 +212,7 @@ static void *scaler(void *arg) {
         field_t *f = &P.f[i];
         picture_begin(&s, f);
         screen_buf_t *b = NULL;
-        int seen = 0, lines = 0, rows = 0, state, delayed = 0;
+        int seen = 0, lines = 0, rows = 0, state, delayed = 0, missed = 0;
         uint64_t busy = 0;
         pthread_mutex_lock(&G.mu);
         const int follow = G.on && !G.p.off && __atomic_load_n(&g_follow, __ATOMIC_RELAXED);
@@ -248,7 +251,7 @@ static void *scaler(void *arg) {
                             if (G.p.vsync > 0) {
                                 const double w = pace_rows(&G.p, rows, t), all = t + w - (sent - (have - rows * f->h / PIC_H) * (f->h == 288 ? 64.0 : 63.5556));
                                 if (chase) {
-                                    if (w > pace_period(&G.p) - 2000) G.tears++;
+                                    if (w > pace_period(&G.p) - 2000) { G.tears++; missed = 1; }
                                     G.n++; G.sum += all; if (all > G.max) G.max = all;
                                 }
                             }
@@ -279,6 +282,7 @@ static void *scaler(void *arg) {
         g_out.no_buffer += (unsigned)(!b && state == SHOW);
         g_out.recovered += (unsigned)(delayed && shown);
         if (shown) {
+            if (missed) { g_out.missed++; g_out.missed_clear += (unsigned)P.clear[i]; }
             g_out.shown++; g_out.scale_us += busy; g_out.lat_sum += lat;
             if (lat > g_out.lat_max) g_out.lat_max = lat;
         }
@@ -732,10 +736,11 @@ static void profile_report(uint64_t t, uint64_t start, double s, const radio_sta
     flight_log(LATER_PROFILE, "perf t=%.0f window=%.3f process_cpu_pct=%.1f decoder_cpu_pct=%.1f "
                "usb_frame_MiB_s=%.2f radio_queue=%u radio_peak=%u radio_overruns=%u decoder_queue=%u decoder_peak=%u "
                "shown_fields=%u late_fields=%u no_buffer=%u recovered_fields=%u "
-               "line_panel_mean_ms=%.3f line_panel_max_ms=%.3f line_groups=%u missed_groups=%u",
+               "line_panel_mean_ms=%.3f line_panel_max_ms=%.3f line_groups=%u missed_groups=%u "
+               "missed_fields=%u missed_clear_fields=%u",
                (t - start) / 1e6, s, process_pct, decode_pct, (r->frame_bytes - old->frame_bytes) / (s * 1048576.0),
                r->queue_depth, r->queue_peak, r->overruns - old->overruns, depth, peak,
-               out.shown, out.late, out.no_buffer, out.recovered, mean, max, rows, misses);
+               out.shown, out.late, out.no_buffer, out.recovered, mean, max, rows, misses, out.missed, out.missed_clear);
 }
 
 static void flight_report(int mhz, uint64_t t, uint64_t start) {

@@ -20,6 +20,7 @@ Match the ordinary report and the `perf` line by wall time and elapsed seconds `
 - `radio_queue` and `decoder_queue` count pending frames and blocks, including an item being consumed. `radio_peak` and `decoder_peak` start each window at its initial depth. `radio_overruns` counts frames discarded by the viewer. The ordinary report counts lost samples as the decoder consumes the next block carrying the gap.
 - `shown_fields` counts fields submitted to the screen or completed while following the panel. `late_fields` counts fields started without a free scaler slot. `no_buffer` counts fields that still lacked a screen buffer at the end. `recovered_fields` is the subset of `shown_fields` submitted after an earlier buffer request failed. Earlier builds dropped the field on the first failed request.
 - `line_panel_mean_ms` and `line_panel_max_ms` estimate the internal delay for `line_groups` groups of rows while the panel follows the picture. `missed_groups` counts estimated misses. A delay of -1 with zero groups means no valid measurement. External camera-to-eye latency needs a separate test.
+- `missed_fields` counts shown fields with at least one estimated miss. `missed_clear_fields` counts the subset the decoder classified as clear. These fields can still be in sync. The group counter updates as rows are written and the field counters update at completion, so a field may cross a reporting boundary.
 
 ## Software verification
 
@@ -27,7 +28,7 @@ The Linux suite ran with the repository's Node 24 container, a non-overlay tempo
 
 For two 16-pixel outputs the NDK r27d AArch64 inner loop uses 10 vector loads, down from 18 at `96f5144`. With the viewer's API 28 flags, LLVM MCA 14 (`-mtriple=aarch64 -mcpu=cortex-a55 -iterations=200`) estimates 25.5 cycles per 16 pixels in the paired loop and 42 in the single loop, compared with 42 for both at `96f5144`. This models only the horizontal loop. Viewer CPU and temperature still need matched measurements.
 
-`flight_test.c` feeds synthetic frames through the reader and checks overrun accounting, restart and failure events, and two consecutive reporting windows. A 22-second host replay with a simulated display produced two complete windows. The replay exercises logging and shutdown. It cannot measure live USB traffic, panel timing, power or heat.
+`buffer_test.c` returns a display buffer at different points in a field, checks every output pixel and tests sustained unavailability. Its simulated scan also checks that several missed groups in one field only count once. `flight_test.c` feeds synthetic frames through the reader and checks overrun accounting, restart and failure events, and two consecutive reporting windows. A 22-second host replay with a simulated display produced two complete windows. The replay exercises logging and shutdown. It cannot measure live USB traffic, panel timing, power or heat.
 
 ## Bench matrix
 
