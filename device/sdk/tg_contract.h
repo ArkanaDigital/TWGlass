@@ -2,7 +2,7 @@
 #ifndef TG_CONTRACT_H
 #define TG_CONTRACT_H
 
-#define TG_NAME "tinkerglass"
+#define TG_NAME "TWGlass"
 #define TG_SDK_MAJOR 1
 #define TG_SDK_MINOR 1
 #define TG_SDK_PATCH 0

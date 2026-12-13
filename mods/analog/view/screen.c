@@ -252,7 +252,7 @@ int screen_start(void) {
 int screen_open(int w, int h, int (*wait)(void)) {
     S.width = w;
     if (load() < 0 || make_buffers(w, h) < 0) return -1;
-    if (lease_take() < 0) { fprintf(stderr, "screen: no tinkerglass session, or another app has the screen\n"); return -1; }
+    if (lease_take() < 0) { fprintf(stderr, "screen: no TWGlass session, or another app has the screen\n"); return -1; }
     uint32_t zero = 0;
     int r = H.device_open("/dev/dji_display", &zero, &S.dev);
     if (!r) r = H.display_open(S.dev, &S.disp, 0);
