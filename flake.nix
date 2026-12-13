@@ -1,5 +1,5 @@
 {
-  description = "tinkerglass development environment and builds";
+  description = "twglass development environment and builds";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
   inputs.nixpkgs-darwin.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin";
@@ -52,7 +52,7 @@
             TG_PYTHON = "${python}/bin/python3";
             pnpm_config_pm_on_fail = "ignore";
             shellHook = ''
-              echo "tinkerglass: pnpm install; ./tg doctor"
+              echo "twglass: pnpm install; ./tg doctor"
             '';
           } // pkgs.lib.optionalAttrs (hasNdk system) {
             ANDROID_NDK_HOME = ndkPath pkgs;
@@ -67,7 +67,7 @@
           pkgs = makePkgs system;
           version = (builtins.fromJSON (builtins.readFile ./package.json)).version;
           pnpmDeps = pkgs.fetchPnpmDeps {
-            pname = "tinkerglass";
+            pname = "twglass";
             inherit version;
             src = self;
             fetcherVersion = 5;
@@ -80,7 +80,7 @@
             ANDROID_NDK_HOME = ndkPath pkgs;
           };
           bundle = pkgs.stdenvNoCC.mkDerivation (common // {
-            pname = "tinkerglass-bundle";
+            pname = "twglass-bundle";
             buildPhase = ''
               runHook preBuild
               ./tg dev build
@@ -89,15 +89,15 @@
             installPhase = ''
               runHook preInstall
               mkdir -p "$out"
-              cp out/tinkerglass-*.zip "$out/"
+              cp out/twglass-*.zip "$out/"
               runHook postInstall
             '';
           });
           site = pkgs.stdenvNoCC.mkDerivation (common // {
-            pname = "tinkerglass-site";
+            pname = "twglass-site";
             buildPhase = ''
               runHook preBuild
-              cp ${bundle}/tinkerglass-${version}.zip bundle.zip
+              cp ${bundle}/twglass-${version}.zip bundle.zip
               chmod u+w bundle.zip
               ./tg web --build --bundle=bundle.zip
               runHook postBuild

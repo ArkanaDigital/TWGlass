@@ -90,7 +90,7 @@
     try {
       if (format === "h264" && canvas) player = newPlayer();
       const started = await startCast({
-        usb, control: app.link, role: Role.WEB_APP, client: "tinkerglass web app", health,
+        usb, control: app.link, role: Role.WEB_APP, client: "TWGlass web app", health,
         want: format === "h264" ? { format } : { format, scale, fps },
         onFrame: frame,
         onLog: (l) => app.log(`screencast: ${l}`),
@@ -119,7 +119,7 @@
 <div class="stack tight">
   <div class="note warn small">
     <strong>The goggles are in DJI's USB mode.</strong>
-    <span>Screen Cast needs the tinkerglass USB mode (a power-on start enters it by itself).</span>
+    <span>Screen Cast needs the TWGlass USB mode (a power-on start enters it by itself).</span>
   </div>
   <div><button class="primary" onclick={app.switchUsb} disabled={!!app.busy}>{app.busy === "Switching USB" ? "Switching…" : "Switch USB for PC apps"}</button></div>
 </div>

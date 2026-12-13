@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /*
- * core.link — serves the two control interfaces of the tinkerglass USB mode ("control 0" and
+ * core.link — serves the two control interfaces of the TWGlass USB mode ("control 0" and
  * "control 1", docs/architecture.md, "Control link"): the control protocol of
  * contract/tinkerglass-control.proto, the same on both interfaces.
  *
@@ -232,7 +232,7 @@ static void do_launch(const tinkerglass_control_v1_Launch *l, response *r) {
     const entry *x = find_entry(e, n, l->entry);
     if (!x) {
         set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_INSTALLED,
-                "no app \"%s\" in the installed tinkerglass version (is its mod installed?)", l->entry);
+                "no app \"%s\" in the installed TWGlass version (is its mod installed?)", l->entry);
         goto out;
     }
     char line[1000];
@@ -707,7 +707,7 @@ static void handle_request(const tinkerglass_control_v1_Request *q, response *r)
     case tinkerglass_control_v1_Request_power_tag: do_power(&q->body.power, r); break;
     default:
         set_msg(r, tinkerglass_control_v1_Code_CODE_UNKNOWN_REQUEST,
-                "this tinkerglass version does not know that request (update the mods)");
+                "this TWGlass version does not know that request (update the mods)");
     }
 }
 

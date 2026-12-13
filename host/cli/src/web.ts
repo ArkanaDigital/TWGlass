@@ -47,7 +47,7 @@ function prArtifact(pr: string, name: string, repo: string[]): { dir: string; sh
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json",
-  ".svg": "image/svg+xml", ".png": "image/png", ".zip": "application/zip", ".wasm": "application/wasm",
+  ".webp": "image/webp", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".zip": "application/zip", ".wasm": "application/wasm",
   ".webmanifest": "application/manifest+json",
 };
 
@@ -117,7 +117,7 @@ register("web", {
       }
     }
     mkdirSync(join(WEB, "static/bundle"), { recursive: true });
-    copyFileSync(zip, join(WEB, "static/bundle/tinkerglass.zip"));
+    copyFileSync(zip, join(WEB, "static/bundle/twglass.zip"));
 
     if (typeof a.flags.get("base") === "string") env.TG_BASE = String(a.flags.get("base"));
     if (typeof a.flags.get("source-pr") === "string") { env.VITE_TG_SOURCE = "preview"; env.VITE_TG_PR = String(a.flags.get("source-pr")); }

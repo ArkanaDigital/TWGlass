@@ -11,15 +11,14 @@
 #include "ui_internal.h"
 
 /* ---- palette (the app's dark theme) ------------------------------------ */
-#define C_BG_TOP     0xff0c1416u
-#define C_BG_BOTTOM  0xff050a0bu
+#define C_BG_TOP     0xff101a29u
+#define C_BG_BOTTOM  0xff060a10u
 #define C_LINE       0x30ffffffu
-#define C_TEXT       0xffe8f1f1u
-#define C_MUTED      0xffa3b5b7u
-#define C_ACCENT     0xff5fd4c4u
-#define C_ACCENT_INK 0xff062320u
-#define C_MARK_END   0xff5ab4f0u   /* the mark's gradient runs from the accent to this */
-#define C_OFF        0xff3a4b4eu
+#define C_TEXT       0xfff6f3ecu
+#define C_MUTED      0xffb0bac9u
+#define C_ACCENT     0xffefc381u
+#define C_ACCENT_INK 0xff131720u
+#define C_OFF        0xff435065u
 #define C_DANGER     0xffff6b6bu
 #define C_FAIL       0xffe5534bu   /* the pill of a note that reports a failure */
 
@@ -244,42 +243,27 @@ static int text_fit(tg_ui *ui, int font, int x, int y, const char *s, int max_w,
 
 /* ---- screens ----------------------------------------------------------- */
 
-/* The mark of docs/images/mark.svg, its front lens `size` px wide at (x, y); the back lens lies
- * 132/248 of that to the right. The back ring is drawn last, at 45 %, so it shows over the front
- * one where they cross, as in the SVG. The rings' gradient runs corner to corner of the ring's
- * 208-unit box (the SVG's objectBoundingBox), 248 units with the stroke. */
-static uint32_t mark_color(float t) {
-    uint32_t c = 0;
-    for (int sh = 0; sh < 24; sh += 8) {
-        float a = (C_ACCENT >> sh) & 255, b = (C_MARK_END >> sh) & 255;
-        c |= (uint32_t)(a + (b - a) * t + 0.5f) << sh;
-    }
-    return 0xff000000u | c;
-}
-
-static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
-
-static void mark_lens(tg_ui *ui, float cx, float cy, float u, int ring_only, unsigned alpha) {
-    int x0 = (int)(cx - 124 * u) - 1, x1 = (int)(cx + 124 * u) + 2;
-    int y0 = (int)(cy - 124 * u) - 1, y1 = (int)(cy + 124 * u) + 2;
-    for (int py = y0; py < y1; py++) {
-        if (py < 0 || py >= TG_UI_H) continue;
-        for (int px = x0; px < x1; px++) {
-            if (px < 0 || px >= TG_UI_W) continue;
-            float dx = px + 0.5f - cx, dy = py + 0.5f - cy, d = sqrtf(dx * dx + dy * dy);
-            float ring = clamp01(0.5f + 20 * u - fabsf(d - 104 * u));
-            float t = clamp01(((dx + 104 * u) + (dy + 104 * u)) / (416 * u));
-            if (ring > 0) blend(&ui->px[(size_t)py * TG_UI_W + px], (mark_color(t) & 0xffffffu) | alpha << 24, (unsigned)(ring * 255));
-            float dot = ring_only ? 0 : clamp01(0.5f + 38 * u - d);
-            if (dot > 0) blend(&ui->px[(size_t)py * TG_UI_W + px], C_ACCENT, (unsigned)(dot * 255));
-        }
-    }
+/* Half of docs/images/mark.svg, mirrored about the centre of the T. */
+static int wing(float x, float y) {
+    x = fabsf(x);
+    if (y < 10) return x <= 50 - 0.8f * y;
+    if (x <= 6 && y <= 33 - 4 * x / 3) return 1;
+    if (y < 15 || x > 38 - 12 * (y - 15) / 17) return 0;
+    if (y <= 31 && x >= 24 - 5 * (y - 15) / 8) return 1;
+    return y >= 24 && x <= 9 + 5 * (y - 24) / 7 &&
+        x >= (y < 33 ? 9 - 2 * (y - 24) / 3 : 3 + 11 * (y - 33) / 16);
 }
 
 static void brand_mark(tg_ui *ui, int x, int y, int size) {
-    float u = size / 248.0f, cy = y + size / 2.0f;
-    mark_lens(ui, x + size / 2.0f, cy, u, 0, 255);
-    mark_lens(ui, x + size / 2.0f + 132 * u, cy, u, 1, 115);
+    int w = size * 3 / 2, h = w / 2;
+    y += (size - h) / 2;
+    for (int j = 0; j < h; j++) {
+        float v = 49.0f * (j + 0.5f) / h;
+        for (int i = 0; i < w; i++) {
+            float u = 100.0f * (i + 0.5f) / w - 50;
+            if (wing(u, v)) ui->px[(y + j) * TG_UI_W + x + i] = C_ACCENT;
+        }
+    }
 }
 
 #define PANEL_X 400
@@ -287,8 +271,8 @@ static void brand_mark(tg_ui *ui, int x, int y, int size) {
 
 /* popup card: opaque (only its rounded corners let the UI show); the edge is the accent
  * at 23 % over the card, mixed in advance */
-#define C_CARD       0xff0b1315u
-#define C_CARD_EDGE  0xff1e3f3du
+#define C_CARD       0xff0e1520u
+#define C_CARD_EDGE  0xff493a2bu
 
 void tg_ui_message(tg_ui *ui, const char *title, const char *text) {
     ui_state_message(ui, title, text);
@@ -378,12 +362,12 @@ static void dot(tg_ui *ui, int x, int y, uint32_t c) { tg_ui_rect(ui, x, y, 20, 
 #define P_STRIP_GAP 14
 #define P_BAR 84
 
-#define C_RAIL        0xff091113u
-#define C_RAIL_ROW    0xff101d20u
-#define C_PANE_TILE   0xff122226u
-#define C_PANE_SEL    0xff1a2f33u
-#define C_PANE_CHIP   0xff1c2d30u
-#define C_ACCENT_DEEP 0xff123a35u
+#define C_RAIL        0xff090e16u
+#define C_RAIL_ROW    0xff142030u
+#define C_PANE_TILE   0xff162231u
+#define C_PANE_SEL    0xff263448u
+#define C_PANE_CHIP   0xff243043u
+#define C_ACCENT_DEEP 0xff473724u
 #define C_SCRIM       0xc0000000u
 
 typedef struct { int x, y, w, h; } pb;
@@ -415,8 +399,8 @@ static void chip(tg_ui *ui, int x, int y, int w, const char *text, uint32_t fg, 
 
 static void draw_tab(tg_ui *ui, const tg_ui_tab *t, pb r, int active, int rail_focus, int dim) {
     uint32_t bg, fg;
-    if (dim && active) { bg = 0xff12262au; fg = 0xff6fb3adu; }
-    else if (dim) { bg = C_RAIL_ROW; fg = 0xff657678u; }
+    if (dim && active) { bg = 0xff30291fu; fg = 0xffceab79u; }
+    else if (dim) { bg = C_RAIL_ROW; fg = 0xff8091a7u; }
     else if (active && rail_focus) { bg = C_ACCENT; fg = C_ACCENT_INK; }
     else if (active) { bg = C_ACCENT_DEEP; fg = C_ACCENT; }
     else { bg = C_RAIL_ROW; fg = C_MUTED; }
@@ -530,7 +514,7 @@ static void draw_alert(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
     int cx = tg_ui_text_width(ui, TG_FONT_TITLE, "›"), tx = r.x + r.w - 12 - cx;
     tg_ui_text(ui, TG_FONT_TITLE, tx, r.y + (r.h - 74) / 2, "›", focused ? C_ACCENT : C_MUTED);
     int tw = it->value ? tg_ui_text_width(ui, TG_FONT_SMALL, it->value) : 0;
-    if (it->value) tg_ui_text(ui, TG_FONT_SMALL, tx - 14 - tw, r.y + (r.h - 37) / 2 + 1, it->value, 0xff819698u);
+    if (it->value) tg_ui_text(ui, TG_FONT_SMALL, tx - 14 - tw, r.y + (r.h - 37) / 2 + 1, it->value, 0xffa1adbfu);
     int lx = r.x + 12 + bw + 12;
     text_fit(ui, TG_FONT_SMALL, lx, r.y + (r.h - 37) / 2 + 1, it->label, tx - tw - 28 - lx, 0xffffb4b4u);
 }
@@ -548,7 +532,7 @@ static void draw_log(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
     tg_ui_text(ui, TG_FONT_MONO, r.x + 18, ty, tag, lvl ? C_ACCENT_INK : C_TEXT);
     int tx = r.x + 10 + bw + 14;
     if (it->value && *it->value) {
-        tg_ui_text(ui, TG_FONT_MONO, tx, ty, it->value, 0xff819698u);
+        tg_ui_text(ui, TG_FONT_MONO, tx, ty, it->value, 0xffa1adbfu);
         tx += tg_ui_text_width(ui, TG_FONT_MONO, it->value) + 16;
     }
     text_fit(ui, TG_FONT_MONO, tx, ty, it->label, r.x + r.w - 14 - tx, tc);
@@ -663,7 +647,7 @@ static void draw_bar(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
     int lw = tg_ui_text(ui, TG_FONT_STRONG, r.x + 56, r.y + (r.h - lh) / 2 + 2, it->label, fg);
     int vw = tg_ui_text_width(ui, TG_FONT_STRONG, it->value);
     if (it->detail) text_fit(ui, TG_FONT_SMALL, r.x + 78 + lw, r.y + (r.h - 37) / 2,
-                             it->detail, r.w - 120 - lw - vw, dirty && !focused ? 0xff9fc7c2u : fg);
+                             it->detail, r.w - 120 - lw - vw, dirty && !focused ? 0xffedc893u : fg);
     if (it->value && dirty) {
         tg_ui_text(ui, TG_FONT_STRONG, r.x + r.w - 26 - vw, r.y + (r.h - lh) / 2 + 2, it->value, fg);
     }
@@ -901,7 +885,7 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
     tg_ui_outline(ui, rail.x, rail.y, rail.w, rail.h, 28, 1, C_LINE);
     int bx = rail.x + 22, by = rail.y + 18;
     brand_mark(ui, bx, by + 1, 34);
-    tg_ui_text(ui, TG_FONT_STRONG, bx + 64, by - 2, "tinkerglass", C_TEXT);
+    tg_ui_text(ui, TG_FONT_STRONG, bx + 64, by - 2, "TWGlass", C_TEXT);
     tg_ui_rect(ui, rail.x + 22, rail.y + 74, rail.w - 44, 1, 0, C_LINE);
     for (int i = 0; i < s->ntabs && i < 8; i++) {
         pb t = { rail.x + 12, rail.y + 92 + i * (TAB_H + TAB_GAP), rail.w - 24, TAB_H };

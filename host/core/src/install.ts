@@ -36,7 +36,7 @@ export interface InstallOpts {
   /** asked right before the install arms boot start (after the health check): false when the
    *  user turned it off meanwhile. Turning it on is not possible before the check is done. */
   bootStartWanted?: () => boolean;
-  /** Put the goggles into the tinkerglass USB mode as part of a real install (after the commit,
+  /** Put the goggles into the TWGlass USB mode as part of a real install (after the commit,
    *  before the session starts: nothing to kill yet, see `enterUsbMode`). The switch ends the
    *  ADB connection; `reconnect` opens a new one in the new mode, `reconnected` hands it to the
    *  caller, who keeps using it. Without this the USB mode comes with a boot start only. */
@@ -107,7 +107,7 @@ async function uploadAndCommit(dev: Device, plan: Plan, opts: InstallOpts) {
   }
 }
 
-/** How a host switches the goggles into the tinkerglass USB mode, the same in `tg` and the web
+/** How a host switches the goggles into the TWGlass USB mode, the same in `tg` and the web
  * app. `tgd usb switch` has init run the switch (a child of the ADB shell would die with adbd,
  * which `sys.usb.config=none` stops); it ends this ADB connection, so `reconnect` is polled until
  * the goggles answer in the new mode. A session started from the shell dies with adbd as well:
@@ -124,7 +124,7 @@ export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: ()
     log(`USB mode not switched: ${(e as Error).message}`);
     return dev;
   }
-  log("switching USB to the tinkerglass mode; ADB drops for a few seconds…");
+  log("switching USB to the TWGlass mode; ADB drops for a few seconds…");
   await o.release?.();   // the connection ends in about 3 s: let go of it first
   await sleep(5000);
   let d: Device | null = null;
@@ -143,9 +143,9 @@ export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: ()
       const c = await o.reconnect();
       why = (await tgdLog(c, 80)).split("\n").filter((l) => /\busb\b/i.test(l)).slice(-4).join(" | ");
     } catch { /* no ADB either */ }
-    throw new Error(`the goggles did not switch to the tinkerglass USB mode${why ? `: ${why}` : ""}`);
+    throw new Error(`the goggles did not switch to the TWGlass USB mode${why ? `: ${why}` : ""}`);
   }
-  log("in the tinkerglass USB mode");
+  log("in the TWGlass USB mode");
   if (wasRunning && !(await status(d).catch(() => null))?.session.running) {
     log("the switch ended the session started from this shell; starting it again");
     await startSession(d, o);
@@ -212,7 +212,7 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   const previous = typeof commit.previous === "string" ? commit.previous : null;
   await journal(dev, `${ram ? "RAM install" : "install"} ${plan.dir} (${plan.mods.map((m) => m.manifest.id).join(",")}) by ${opts.client ?? "host"}`);
 
-  // PC apps need the tinkerglass USB mode, which a boot start enters by itself; a host install
+  // PC apps need the TWGlass USB mode, which a boot start enters by itself; a host install
   // enters it here: the new files are in place (boot.rc, tg-usbd) and no session runs yet
   if (wantUsb) {
     const u = (await status(dev).catch(() => null))?.usb;
@@ -325,7 +325,7 @@ const LOCAL_TMP = "/data/local/tmp";
 export async function uninstall(dev: Device, purge: boolean, log: (s: string) => void): Promise<{ left: number | null }> {
   requirePermissive(dev);
   const args = `uninstall${purge ? " --purge" : ""}`;
-  const removing = () => log(purge ? "removing tinkerglass, its settings and data…" : "removing tinkerglass (settings and data are kept)…");
+  const removing = () => log(purge ? "removing TWGlass, its settings and data…" : "removing TWGlass (settings and data are kept)…");
   let r: Record<string, unknown>, left: number | null;
   if (await status(dev)) {
     removing();

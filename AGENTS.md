@@ -36,7 +36,7 @@ one per line for `logs -f`). Exit code 0 = success.
 
 ```sh
 ./tg help                    # all commands
-./tg dev build [--experimental]  # NDK build → out/tinkerglass-<version>.zip
+./tg dev build [--experimental]  # NDK build → out/twglass-<version>.zip
 ./tg web [--build]           # app with this tree's bundle (dev server or static build)
 pnpm test                    # host tests (~30 s); what needs Linux or a C compiler is skipped elsewhere
 ./tg dev test                # all of them: natively on Linux with cc, else in a container (host/dev)

@@ -77,7 +77,7 @@ jobs:
           ../../node_modules/.bin/tsc -p src/service-worker/tsconfig.json
       # with the bundle above; without --bundle it would build again, with the cache
       - name: Build the static site
-        run: ./tg web --build --bundle="$(ls out/tinkerglass-*.zip)"
+        run: ./tg web --build --bundle="$(ls out/twglass-*.zip)"
         env:
           VITE_TG_SOURCE: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 'preview' || 'official' }}
           VITE_TG_DEV: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
@@ -93,27 +93,17 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: actions/attest@v4
         with:
-          subject-path: out/tinkerglass-*.zip
+          subject-path: out/twglass-*.zip
       - uses: actions/upload-artifact@v7
         with:
           name: bundle
-          path: out/tinkerglass-*.zip
+          path: out/twglass-*.zip
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v7
         with:
           name: site
           path: host/web/build
-          retention-days: 14
-      # for the optional preview workflow (preview.yml), which runs without the PR context
-      - name: PR number
-        if: github.event_name == 'pull_request'
-        run: mkdir -p pr && echo "${{ github.event.pull_request.number }}" > pr/number
-      - uses: actions/upload-artifact@v7
-        if: github.event_name == 'pull_request'
-        with:
-          name: pr
-          path: pr/number
           retention-days: 14
   # the same tests in host/dev/Dockerfile's container, the way Windows and macOS developers run
   # them (./tg dev test): keeps that image and the copy-and-install script working

@@ -40,7 +40,7 @@ export function networkChanges(flags: Map<string, string | true>, pos: string[] 
 
 /** The installed network mod's settings; the goggles answer an empty set for a mod they do not have. */
 export function installedNetwork(config: Record<string, string>): Network {
-  if (!Object.keys(config).length) throw new Error("the tinkerglass on the goggles has no network mod: install a build with it");
+  if (!Object.keys(config).length) throw new Error("the TWGlass on the goggles has no network mod: install a build with it");
   return fromConfig(config);
 }
 
@@ -71,7 +71,7 @@ export function networkText(n: Network, showPsk: boolean): string {
   lines.push(`address:   ${n.mode === "hotspot" ? AP_ADDRESS : "given by the network's DHCP"}`);
   for (const [f, why] of Object.entries(problems(n))) lines.push(`warning: the network program refuses the stored --${f}: it ${why}`);
   lines.push(
-    "The More → tinkerglass → Mods → Network switch starts or stops the link (the mode only picks which); More → tinkerglass → Mods → Screen Cast uses it while it is up, else USB. A change of mode or settings in use applies at once.",
+    "The More → TWGlass → Mods → Network switch starts or stops the link (the mode only picks which); More → TWGlass → Mods → Screen Cast uses it while it is up, else USB. A change of mode or settings in use applies at once.",
     "watch:     tg screencast (USB); on the network start it with tg screencast --serve, then use --discover or --host=ADDRESS (no password: anyone on that network can watch)",
   );
   return lines.join("\n");

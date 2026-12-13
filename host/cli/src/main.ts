@@ -1,8 +1,8 @@
-// tg — tinkerglass CLI. Every command supports --json; exit code 0 = success.
+// tg — TWGlass CLI. Every command supports --json; exit code 0 = success.
 // Commands live here (build, proto: build.ts, gen.ts, genproto.ts), commands.ts (device), web.ts
-// (web) and devtest.ts (tests). Those for developing tinkerglass itself are `tg dev <command>`
+// (web) and devtest.ts (tests). Those for developing TWGlass itself are `tg dev <command>`
 // (registered as "dev <command>"); the old top-level names of the moved ones still work, unlisted.
-import { build } from "./build.ts";
+import { build, buildVersion } from "./build.ts";
 import "./commands.ts";
 import "./devtest.ts";
 import "./mod-proxy.ts";
@@ -40,7 +40,7 @@ export function parseArgs(argv: string[]): Args {
 }
 
 register(`${DEV}build`, {
-  summary: "regenerate generated code, compile runtime, core and mods with the NDK; write out/tinkerglass-<version>.zip; --no-cache: compile everything without the object cache (release builds)",
+  summary: "regenerate generated code, compile runtime, core and mods with the NDK; write out/twglass-<version>.zip; --no-cache: compile everything without the object cache (release builds)",
   usage: "tg dev build [--only=<id,...>] [--experimental] [--no-cache]",
   run: async (a, out) => {
     const only = typeof a.flags.get("only") === "string" ? String(a.flags.get("only")).split(",") : undefined;
@@ -108,7 +108,7 @@ function wrap(text: string, width: number): string[] {
 
 function help(out: Out) {
   const lines = [
-    "tg — tinkerglass CLI (Node >= 24). Add --json to any command for machine output.",
+    "tg — TWGlass CLI (Node >= 24). Add --json to any command for machine output.",
     "Device commands use the system adb; --serial=S picks a device.",
     "",
   ];
@@ -118,7 +118,7 @@ function help(out: Out) {
     for (const [n, c] of listed) if (n.startsWith(DEV) === dev) lines.push(`  ${c.usage}`, ...wrap(c.summary, WIDTH - 6).map((l) => `      ${l}`));
   };
   list(false);
-  lines.push("", "Developing tinkerglass (build this tree, try it in RAM, drive the goggles, test):");
+  lines.push("", "Developing TWGlass (build this tree, try it in RAM, drive the goggles, test):");
   list(true);
   out(lines.join("\n"), { ok: true, commands: Object.fromEntries(listed.map(([n, c]) => [n, c.usage])) });
 }
@@ -129,6 +129,12 @@ export async function main(argv: string[]): Promise<number> {
     if (a.json) process.stdout.write(JSON.stringify(data ?? { ok: true, message: human }) + "\n");
     else if (human) process.stdout.write(human + "\n");
   };
+  if (a.flags.has("version") && a.cmd === "help") {
+    const version = buildVersion(ROOT);
+    const attribution = "Based on tinkerglass · toolya — https://toolya.dev";
+    out("TWGlass " + version + " — Throttle Warriors Glass\n" + attribution, { name: "TWGlass", version, attribution });
+    return 0;
+  }
   if (a.cmd === "help" || a.flags.has("help")) { help(out); return 0; }
   const c = commands[a.cmd];
   if (!c) {

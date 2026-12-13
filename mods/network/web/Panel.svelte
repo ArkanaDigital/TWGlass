@@ -101,7 +101,7 @@
     </select>
   </label>
 
-  <p class="small muted">The mode picks the link; the switch at the top of More → tinkerglass → Mods → Network on the goggles turns it on and off. Names and passwords are set here: the goggles have no keyboard.</p>
+  <p class="small muted">The mode picks the link; the switch at the top of More → TWGlass → Mods → Network on the goggles turns it on and off. Names and passwords are set here: the goggles have no keyboard.</p>
 
   {#if n.mode === "hotspot" && psk === "default"}
     <div class="note warn small" role="alert">
@@ -172,7 +172,7 @@
   </div>
 
   <p class="small muted">
-    Switch it on at the top of More → tinkerglass → Mods → Network on the goggles (the same switch turns it off; the page says why when it does not connect); Screen Cast then streams over it. These settings apply at once: a link that is up comes up again with them.
+    Switch it on at the top of More → TWGlass → Mods → Network on the goggles (the same switch turns it off; the page says why when it does not connect); Screen Cast then streams over it. These settings apply at once: a link that is up comes up again with them.
     {#if n.mode === "hotspot"}The goggles' address on their hotspot is <span class="mono">{AP_ADDRESS}</span>.{:else}The goggles' address is given by your network (your router lists it).{/if}
     Watch Screen Cast with <code>tg screencast --discover</code>; its stream has no password, so anyone on this network can watch it.
   </p>

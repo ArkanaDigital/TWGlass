@@ -634,9 +634,9 @@ static void build_mods(frame_t *f) {
 static const struct { int action, icon, danger; const char *label, *question, *consequence, *ok; } actions[] = {
     { ACT_REBOOT, TG_ICON_REBOOT, 1, "Reboot", "Reboot the goggles?", "The mods start again after the reboot.", "Reboot now" },
     { ACT_POWER_OFF, TG_ICON_SYSTEM, 1, "Power off", "Power off the goggles?", "The goggles turn off until you press the power button.", "Power off now" },
-    { ACT_NONE, TG_ICON_NONE, 0, "TINKERGLASS", NULL, NULL, NULL },
-    { ACT_STOP, TG_ICON_DISABLE, 0, "Stop until reboot", "Stop tinkerglass?", "The mods stop now and start again after the next reboot. Settings stay.", "Stop" },
-    { ACT_OFF, TG_ICON_UNINSTALL, 1, "Turn off permanently", "Turn off tinkerglass?", "It stays off after reboots, until you turn it on from the PC.", "Turn off" },
+    { ACT_NONE, TG_ICON_NONE, 0, "TWGLASS", NULL, NULL, NULL },
+    { ACT_STOP, TG_ICON_DISABLE, 0, "Stop until reboot", "Stop TWGlass?", "The mods stop now and start again after the next reboot. Settings stay.", "Stop" },
+    { ACT_OFF, TG_ICON_UNINSTALL, 1, "Turn off permanently", "Turn off TWGlass?", "It stays off after reboots, until you turn it on from the PC.", "Turn off" },
 };
 
 /* What a page row is, for its keys */
@@ -1257,7 +1257,7 @@ static void publish_close(const console_t *c) {
 
 int main(int argc, char **argv) {
     tgc_log('I', "settings", "start");
-    g_sources[0].label = "tinkerglass";
+    g_sources[0].label = "TWGlass";
     tgc_join(g_sources[0].path, sizeof g_sources[0].path, TG_PATH_LOG, TG_FILE_LOG);
     g_nsources = 1;
     if (load_schema() < 0) tgc_log('W', "settings", "no settings file in the installed version");
@@ -1314,7 +1314,7 @@ int main(int argc, char **argv) {
         tg_ui_present(ui);
         usleep(800000);
     } else if (c.action == ACT_STOP_ONLY) {
-        tg_ui_message(ui, "Stopping mods…", "The switch that keeps tinkerglass off at power-on could not be set.");
+        tg_ui_message(ui, "Stopping mods…", "The switch that keeps TWGlass off at power-on could not be set.");
         tg_ui_present(ui);
         usleep(2500000);
     } else if (c.reload) {

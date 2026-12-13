@@ -1,4 +1,4 @@
-tinkerglass — release bundle
+TWGlass — release bundle
 ============================
 
 Run the app from this folder (no internet, no build, no installs besides Node.js):
@@ -10,11 +10,11 @@ and click Connect. (Another port: node serve.mjs 8080 — the browser's USB perm
 per address.)
 
 What is in here
-  site/          the web app, as on https://tinkerglass.org/app/
+  site/          the web app
   serve.mjs      a small local server for site/ (Node.js only)
   bundle.json,
   files/         the goggles' side (mods, runtime): `tg install --bundle=<this zip>`
                  from a source checkout installs it without building
 
 Experimental software, early and not made or supported by DJI. Use it at your own risk.
-Source, docs and the checksums of this release: https://github.com/tinkerglass-org/tinkerglass
+Source, docs and the checksums of this release: https://github.com/ArkanaDigital/TWGlass

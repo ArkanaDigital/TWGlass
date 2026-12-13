@@ -134,7 +134,7 @@
       <button type="button" class="tile" class:on={chosen === name} role="radio" aria-checked={chosen === name}
         onclick={() => choose(name)} disabled={locked}>
         <img src={pictureOf(name)} alt="" loading="lazy" width="1920" height="1080" />
-        <span class="small">{name}</span>
+        <span class="small">{name === "tinkerglass" ? "Bromo" : name}</span>
       </button>
     {/each}
     <button type="button" class="tile" class:on={chosen === MINE && !!mine} role="radio" aria-checked={chosen === MINE && !!mine}
@@ -165,7 +165,7 @@
       {/if}
     </div>
   {/if}
-  <p class="small muted">Shows on the goggles at once. Also chosen there: More → tinkerglass → Mods → Background.</p>
+  <p class="small muted">Shows on the goggles at once. Also chosen there: More → TWGlass → Mods → Background.</p>
 </div>
 
 <style>

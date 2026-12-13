@@ -1,5 +1,5 @@
 // tg dev build — compile the runtime, core modules and mods with the Android NDK
-// and write the bundle (out/tinkerglass-<version>.zip). Every ELF is checked for
+// and write the bundle (out/twglass-<version>.zip). Every ELF is checked for
 // allowed dependencies; the total code size is checked against the budget.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -317,7 +317,7 @@ export async function build(
   const total = [...data.values()].reduce((s, b) => s + b.length, 0);
   if (total > BUDGET_BYTES) warnings.push(`code size ${total} bytes exceeds the ${BUDGET_BYTES} byte budget`);
   const zip = writeBundle(meta, data);
-  const zipPath = join(out, `tinkerglass-${version}.zip`);
+  const zipPath = join(out, `twglass-${version}.zip`);
   writeFileSync(zipPath, zip);
   writeFileSync(join(out, "bundle.json"), JSON.stringify(meta, null, 2) + "\n");
   rmSync(objs, { recursive: true, force: true });

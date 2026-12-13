@@ -80,7 +80,7 @@
 <div class="stack tight">
   <div class="note warn small">
     <strong>The goggles are in DJI's USB mode.</strong>
-    <span>PC Display (this panel and eyepiece-pc) needs the tinkerglass USB mode, which a power-on start enters by itself. Switch now: this page reconnects by itself after a few seconds, and it stays until the goggles restart.</span>
+    <span>PC Display (this panel and eyepiece-pc) needs the TWGlass USB mode, which a power-on start enters by itself. Switch now: this page reconnects by itself after a few seconds, and it stays until the goggles restart.</span>
   </div>
   <div><button class="primary" onclick={app.switchUsb} disabled={!!app.busy}>{app.busy === "Switching USB" ? "Switching…" : "Switch USB for PC apps"}</button></div>
   <p class="small muted">If eyepiece-pc was already waiting, connect it again afterwards.</p>

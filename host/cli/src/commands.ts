@@ -84,9 +84,9 @@ async function framesNote(dev: Device, out: Out): Promise<void> {
 }
 
 function describe(s: TgdStatus | null): string {
-  if (!s) return "tinkerglass is not installed";
+  if (!s) return "TWGlass is not installed";
   const lines = [
-    `tinkerglass ${s.version ?? "?"} (${s.dir ?? "no current version"}), tgd ${s.tgd}`,
+    `TWGlass ${s.version ?? "?"} (${s.dir ?? "no current version"}), tgd ${s.tgd}`,
     `session: ${s.session.running ? (isHealthy(s) ? "running, healthy" : "running, not yet healthy") : "not running"}; stock UI ${s.stock_ui || "?"}`,
     stateUnreadable(s) ? `boot start: unknown (${stateUnreadable(s)})` :
     s.disabled ? "boot start: NEVER (the kill switch: no session starts, at power-on or by hand, until ./tg boot on or off)" :
@@ -135,7 +135,7 @@ async function sinceMs(dev: Device, v: string | undefined, now: number): Promise
   return t;
 }
 
-/** One timeline: tinkerglass's log (wall time), the bridge's log (ms since boot) and the kernel
+/** One timeline: TWGlass's log (wall time), the bridge's log (ms since boot) and the kernel
  *  log (s since boot), all in wall time, sorted. */
 async function timeline(dev: Device, lines: number): Promise<{ t: number; line: string }[]> {
   const [first, up] = (await dev.sh("date +%s%3N; cat /proc/uptime 2>/dev/null")).out.trim().split("\n");
@@ -174,12 +174,12 @@ async function timeline(dev: Device, lines: number): Promise<{ t: number; line: 
 }
 
 register("logs", {
-  summary: "the goggles' tinkerglass log (-f: follow; --mod=<id>: one module; --since=90s|5m|session|<date>; --grep=<regex>; --all: one timeline with the PC Display and Screen Cast bridge (B) and kernel (K) logs, in wall time; --bridge: PC Display bridge log alone; --report=file.json: every log, whole, as the app's report)",
+  summary: "the goggles' TWGlass log (-f: follow; --mod=<id>: one module; --since=90s|5m|session|<date>; --grep=<regex>; --all: one timeline with the PC Display and Screen Cast bridge (B) and kernel (K) logs, in wall time; --bridge: PC Display bridge log alone; --report=file.json: every log, whole, as the app's report)",
   usage: "tg logs [-f|--follow] [--mod=<id>] [--lines=N] [--since=90s|5m|session|<date>] [--grep=<regex>] [--all] [--bridge] [--report=file.json]",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
     if (a.flags.has("report")) {
-      const file = flagStr(a, "report") ?? `tinkerglass-report-${Date.now()}.json`;
+      const file = flagStr(a, "report") ?? `twglass-report-${Date.now()}.json`;
       const s = await status(dev).catch(() => null);
       const r = await collectReport(dev, { client: "tg", firmware: deviceFirmware(dev).version, status: s });
       writeFileSync(file, JSON.stringify(r, null, 2) + "\n");
@@ -277,7 +277,7 @@ register(`${DEV}push`, {
 });
 
 register("uninstall", {
-  summary: "remove tinkerglass from the goggles (--purge: also settings and data)",
+  summary: "remove TWGlass from the goggles (--purge: also settings and data)",
   usage: "tg uninstall [--purge]",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
@@ -333,7 +333,7 @@ register("rollback", {
 });
 
 register(`${DEV}usb`, {
-  summary: "tinkerglass USB mode: control 0, control 1 and video next to DJI's interfaces, ADB without a DUML enable. on|off: the setting for boot start (on by default); switch: enter the mode now in this session, without a boot start (lasts until the goggles restart; ADB drops for a few seconds)",
+  summary: "TWGlass USB mode: control 0, control 1 and video next to DJI's interfaces, ADB without a DUML enable. on|off: the setting for boot start (on by default); switch: enter the mode now in this session, without a boot start (lasts until the goggles restart; ADB drops for a few seconds)",
   usage: "tg dev usb [on|off|switch]",
   run: async (a, out) => {
     const arg = a.pos[0];
@@ -343,7 +343,7 @@ register(`${DEV}usb`, {
       // the mode now, without a boot start (until the goggles restart): ADB drops for a few seconds
       const d = await enterUsbMode(dev, { log: progress(a, out), reconnect: () => connectDevice(serial(a)) });
       const u = await tgdOk(d, "usb");
-      out(u.active ? `in the tinkerglass USB mode (sys.usb.config ${u.config})` : "not switched (see above)", u);
+      out(u.active ? `in the TWGlass USB mode (sys.usb.config ${u.config})` : "not switched (see above)", u);
       return u.active ? 0 : 1;
     }
     const r = await tgdOk(dev, arg ? `usb ${arg}` : "usb");
@@ -542,9 +542,9 @@ register("doctor", {
         add("no old natartos", !legacy.present && !legacy.leftovers, legacy.present || legacy.leftovers
           ? `natartos ${legacy.version ?? ""} ${legacy.present ? "files" : "leftovers in /data"} present${legacy.running ? ", running" : ""} (tg install --replace-natartos removes them)` : "none");
       }
-      const s = await status(dev).catch((e: Error) => { add("tinkerglass", false, e.message); return undefined; });
+      const s = await status(dev).catch((e: Error) => { add("TWGlass", false, e.message); return undefined; });
       if (s !== undefined) {
-        add("tinkerglass", true, s ? `${s.version}${s.ram ? " (RAM try)" : ""} ${isHealthy(s) ? "healthy" : s.session.running ? "starting" : "not running"}` : "not installed");
+        add("TWGlass", true, s ? `${s.version}${s.ram ? " (RAM try)" : ""} ${isHealthy(s) ? "healthy" : s.session.running ? "starting" : "not running"}` : "not installed");
         if (s) add("directories", !s.tree, s.tree ?? "all present, modes and labels as in the contract");
       }
       const ui = (await dev.sh("getprop init.svc.dji_glasses")).out.trim();
@@ -556,7 +556,7 @@ register("doctor", {
 });
 
 register("network", {
-  summary: "show or change the Network mod's hotspot or join settings; passwords show only with --show-psk. the More → tinkerglass → Mods → Network switch turns the link on and off; More → tinkerglass → Mods → Screen Cast streams over it while it is up (tg screencast --discover)",
+  summary: "show or change the Network mod's hotspot or join settings; passwords show only with --show-psk. the More → TWGlass → Mods → Network switch turns the link on and off; More → TWGlass → Mods → Screen Cast streams over it while it is up (tg screencast --discover)",
   usage: NETWORK_USAGE,
   run: async (a, out) => {
     const show = shows(a, "show-psk");

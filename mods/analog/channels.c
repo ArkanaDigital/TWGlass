@@ -301,7 +301,7 @@ static void centered(tg_ui *ui, int x, int y, const char *s, uint32_t colour)
 
 static void draw_grid(tg_ui *ui, const scan_t *sc, int at, const view_t *v)
 {
-    const uint32_t ink = 0xffe5eeee, muted = 0xffa3b5b7, focus = 0xff5fd4c4, dark = 0xff101b1d;
+    const uint32_t ink = 0xfff6f3ec, muted = 0xffb0bac9, focus = 0xffefc381, dark = 0xff111924;
     const ent_t *pick = &sc->e[at];
     char text[96];
     uint32_t *px = tg_ui_pixels(ui);
@@ -333,7 +333,7 @@ static void draw_grid(tg_ui *ui, const scan_t *sc, int at, const view_t *v)
         for (int ch = 0; ch < 8; ch++) {
             const ent_t *e = cells[band][ch];
             int x = 501 + ch * 136;
-            tg_ui_rect(ui, x - 64, y, 128, 43, 9, e == pick ? focus : !e ? 0xff172326 : e->hit ? 0xff185137 : 0xff243235);
+            tg_ui_rect(ui, x - 64, y, 128, 43, 9, e == pick ? focus : !e ? 0xff151f30 : e->hit ? 0xff185137 : 0xff263448);
             if (!e) continue;
             snprintf(text, sizeof text, "%d", e->freq);
             centered(ui, x, y + 3, text, e == pick ? dark : e->hit ? ink : muted);
@@ -344,13 +344,13 @@ static void draw_grid(tg_ui *ui, const scan_t *sc, int at, const view_t *v)
     /* A sampled spectrum, not an interpolation between channels. Draw the
      * selection last so shared frequencies keep their horizontal position. */
     tg_ui_text(ui, TG_FONT_SMALL, 388, 750, "Last scan    /    Green marks video", muted);
-    tg_ui_rect(ui, 390, 894, 1140, 2, 0, 0xff3a4b4e);
+    tg_ui_rect(ui, 390, 894, 1140, 2, 0, 0xff435065);
     for (int i = 0; i <= sc->n; i++) {
         const ent_t *e = i == sc->n ? pick : &sc->e[i];
         if (i < sc->n && e == pick) continue;
         int x = hi == lo ? 960 : 396 + (e->freq - lo) * 1128 / (hi - lo);
         int h = 4 + (120 + e->dbm) * 96 / 120;
-        tg_ui_rect(ui, x - 5, 894 - h, 10, h, 3, e == pick ? focus : e->hit ? TG_UI_DOT_GREEN : 0xff647c80);
+        tg_ui_rect(ui, x - 5, 894 - h, 10, h, 3, e == pick ? focus : e->hit ? TG_UI_DOT_GREEN : 0xff7185a1);
         if (e == pick) tg_ui_rect(ui, x - 6, 898, 12, 5, 2, focus);
     }
     snprintf(text, sizeof text, "%d MHz", lo);

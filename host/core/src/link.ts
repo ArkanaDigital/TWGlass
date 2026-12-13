@@ -1,6 +1,6 @@
 /// <reference types="w3c-web-usb" />
-// The control link: tinkerglass' control protocol (contract/tinkerglass-control.proto) on the two
-// control interfaces of the tinkerglass USB mode, served on the goggles by core.link. One client
+// The control link: TWGlass' control protocol (contract/tinkerglass-control.proto) on the two
+// control interfaces of the TWGlass USB mode, served on the goggles by core.link. One client
 // for any byte pipe; `openInterface` gives one over the WebUSB API (navigator.usb in the browser),
 // which also opens the video interface for PC Display.
 //
@@ -22,7 +22,7 @@ export const PAYLOAD_MAX = contract.limits.link_payload_max;
 /** bytes per ReadFile/WriteFile piece (the server's limit) */
 export const FILE_CHUNK = 12 * 1024;
 
-/** USB interface protocols of the tinkerglass interfaces (class ff, subclass 54). */
+/** USB interface protocols of the TWGlass interfaces (class ff, subclass 54). */
 export const USB_CLASS = 0xff;
 export const USB_SUBCLASS = 0x54;
 export const USB_PROTOCOL = contract.usb.protocols;
@@ -175,7 +175,7 @@ export class ControlLink {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const cut = new Promise<never>((_, no) => { timer = setTimeout(() => no(new LinkError(step === "write"
       ? "the USB write to the control interface never completed: the mods are not running, or the USB connection is stuck (replug the goggles)"
-      : "the goggles took the hello but did not answer on the control interface: are the tinkerglass mods running?")), timeoutMs); });
+      : "the goggles took the hello but did not answer on the control interface: are the TWGlass mods running?")), timeoutMs); });
     try {
       this.welcome = await Promise.race([exchange, cut]);
     } finally {
@@ -184,7 +184,7 @@ export class ControlLink {
     // another protocol's messages decode without error but mean something else (protocol 2
     // moved the tgd status to another field): an empty status read as "too old"
     if (this.welcome.protocol !== Protocol.V1)
-      throw new LinkError(`the goggles run tinkerglass ${this.welcome.version || "?"} with control protocol ${this.welcome.protocol}; this app speaks ${Protocol.V1}`);
+      throw new LinkError(`the goggles run TWGlass ${this.welcome.version || "?"} with control protocol ${this.welcome.protocol}; this app speaks ${Protocol.V1}`);
     this.pump();
     return this.welcome;
   }
@@ -324,7 +324,7 @@ export interface UsbInterface extends Pipe {
  *  another's interface (PC Display and Screen Cast share it). */
 const videoHeld = new WeakSet<USBDevice>();
 
-/** Claim one tinkerglass interface (by class/subclass/protocol, never by number) of an open or
+/** Claim one TWGlass interface (by class/subclass/protocol, never by number) of an open or
  *  closed device and make a pipe of its bulk pair. Other interfaces stay untouched (Chrome
  *  claims per interface, so the web app's ADB and another program's interfaces keep working). */
 export async function openInterface(dev: USBDevice, protocol: number, what = "interface"): Promise<UsbInterface> {
@@ -346,11 +346,11 @@ async function claim(dev: USBDevice, protocol: number, what: string, released: (
     const a = i.alternates[0];
     return a && a.interfaceClass === USB_CLASS && a.interfaceSubclass === USB_SUBCLASS && a.interfaceProtocol === protocol;
   });
-  if (!iface) throw new LinkError(`the goggles have no tinkerglass ${what}: they are not in the tinkerglass USB mode (start the mods at power-on)`);
+  if (!iface) throw new LinkError(`the goggles have no TWGlass ${what}: they are not in the TWGlass USB mode (start the mods at power-on)`);
   const alt = iface.alternates[0];
   const epIn = alt.endpoints.find((e) => e.direction === "in" && e.type === "bulk");
   const epOut = alt.endpoints.find((e) => e.direction === "out" && e.type === "bulk");
-  if (!epIn || !epOut) throw new LinkError(`the tinkerglass ${what} has no bulk endpoint pair`);
+  if (!epIn || !epOut) throw new LinkError(`the TWGlass ${what} has no bulk endpoint pair`);
   try {
     await dev.claimInterface(iface.interfaceNumber);
   } catch (e) {
