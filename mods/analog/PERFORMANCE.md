@@ -8,6 +8,7 @@ The reported symptom is more heat after 20 minutes of analog than after 40 minut
 - DC correction skips the sample lookup whenever the quantized map leaves all 256 values unchanged. Forgetting an offset clears the flag without rebuilding the table.
 - Each queue signals its consumer when the first item arrives. The decoder signals the cleaner when a full queue has space. The scaler has one waiter. Buffer sizes, priorities and screen pacing stay the same.
 - The horizontal scaler computes edge indices once. All 16-byte loads stay within the source row, including the first and last groups. The cubic weights and arithmetic stay the same.
+- When the display owns every buffer, the scaler checks again on each decoder update through the end of the field. It retains the decoded lines and catches up from the first one if a buffer returns. There is no extra waiting period or extra buffer.
 - The cleaner publishes signal and antenna statistics under the queue lock. Service mode skips the per-block and per-row timings used by the interactive console. The decoder polls radio statistics at most four times a second during playback and checks once more on stream failure.
 
 ## Reading `radio.log`
@@ -17,7 +18,7 @@ Match the ordinary report and the `perf` line by wall time and elapsed seconds `
 - `process_cpu_pct` measures CPU time across viewer threads. One busy core is 100%. `decoder_cpu_pct` is the main thread's share in the same units. A value of -1 means unavailable. Stock services and Sparrow2 run separately.
 - `usb_frame_MiB_s` counts validated frame bytes, including headers and frames discarded when the queue is full. It excludes other USB traffic. Compare like antenna modes because their payload formats differ.
 - `radio_queue` and `decoder_queue` count pending frames and blocks, including an item being consumed. `radio_peak` and `decoder_peak` start each window at its initial depth. `radio_overruns` counts frames discarded by the viewer. The ordinary report counts lost samples as the decoder consumes the next block carrying the gap.
-- `shown_fields` counts fields submitted to the screen or completed while following the panel. `late_fields` counts fields started without a free scaler slot. `no_buffer` counts fields dropped when a screen buffer was unavailable.
+- `shown_fields` counts fields submitted to the screen or completed while following the panel. `late_fields` counts fields started without a free scaler slot. `no_buffer` counts fields that still lacked a screen buffer at the end. `recovered_fields` is the subset of `shown_fields` submitted after an earlier buffer request failed. Earlier builds dropped the field on the first failed request.
 - `line_panel_mean_ms` and `line_panel_max_ms` estimate the internal delay for `line_groups` groups of rows while the panel follows the picture. `missed_groups` counts estimated misses. A delay of -1 with zero groups means no valid measurement. External camera-to-eye latency needs a separate test.
 
 ## Software verification

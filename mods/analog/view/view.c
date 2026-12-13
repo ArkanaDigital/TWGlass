@@ -71,7 +71,7 @@ static struct {
 } P = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
 enum { GROWING, SHOW, DROP };
 
-typedef struct { unsigned shown, no_buffer, late; uint64_t lat_sum, lat_max, scale_us; } output_t;
+typedef struct { unsigned shown, no_buffer, recovered, late; uint64_t lat_sum, lat_max, scale_us; } output_t;
 static output_t g_out;          /* protected by P.mu */
 
 static output_t output_take(void) {
@@ -209,24 +209,27 @@ static void *scaler(void *arg) {
         field_t *f = &P.f[i];
         picture_begin(&s, f);
         screen_buf_t *b = NULL;
-        int lines = 0, rows = 0, state, no_buffer = 0;
+        int seen = 0, lines = 0, rows = 0, state, delayed = 0;
         uint64_t busy = 0;
         pthread_mutex_lock(&G.mu);
         const int follow = G.on && !G.p.off && __atomic_load_n(&g_follow, __ATOMIC_RELAXED);
-        const int chase = follow && G.p.set && (f->h == 288) == (pace_period(&G.p) > 18000);
+        int chase = follow && G.p.set && (f->h == 288) == (pace_period(&G.p) > 18000);
         pace_begin(&G.p);
         if (!follow) G.p.n = 0;
         pthread_mutex_unlock(&G.mu);
-        if (chase) b = screen_front();
+        if (chase && !(b = screen_front())) chase = 0;
         do {
             pthread_mutex_lock(&P.mu);
-            while (P.lines[i] == lines && P.state[i] == GROWING && !P.quit) pthread_cond_wait(&P.cv, &P.mu);
+            while (P.lines[i] == seen && P.state[i] == GROWING && !P.quit) pthread_cond_wait(&P.cv, &P.mu);
             const int have = P.lines[i];
             const double sent = P.sent[i];
             state = P.quit ? DROP : P.state[i];
             pthread_mutex_unlock(&P.mu);
             if (state == DROP) break;
-            if (!b && !(b = screen_get())) { no_buffer = 1; state = DROP; }
+            /* A buffer may return while this field grows. Retry only on a decoder
+             * update, keeping every unscaled line for the first successful try. */
+            seen = have;
+            if (!b) b = screen_get();
             const uint64_t t0 = g_status ? 0 : now_us();
             if (b) {
                 /* a few lines at a time: their scaled copies are still in the cache when used */
@@ -254,12 +257,12 @@ static void *scaler(void *arg) {
                         rows = r;
                     }
                 }
-            }
+            } else { delayed = 1; continue; }
             lines = have;
             if (!g_status) busy += now_us() - t0;
         } while (state == GROWING);
 
-        if (follow && state == SHOW && P.clear[i]) {
+        if (follow && b && state == SHOW && P.clear[i]) {
             pthread_mutex_lock(&G.mu);
             pace_end(&G.p);
             pthread_mutex_unlock(&G.mu);
@@ -273,13 +276,12 @@ static void *scaler(void *arg) {
             } else screen_put_back(b);
         }
         pthread_mutex_lock(&P.mu);
-        g_out.no_buffer += (unsigned)no_buffer;
+        g_out.no_buffer += (unsigned)(!b && state == SHOW);
+        g_out.recovered += (unsigned)(delayed && shown);
         if (shown) {
             g_out.shown++; g_out.scale_us += busy; g_out.lat_sum += lat;
             if (lat > g_out.lat_max) g_out.lat_max = lat;
         }
-        /* a field we gave up on (no buffer) may still be growing: it is ours until it ends */
-        while (P.state[i] == GROWING && !P.quit) pthread_cond_wait(&P.cv, &P.mu);
         P.taken++;
         pthread_mutex_unlock(&P.mu);
     }
@@ -729,11 +731,11 @@ static void profile_report(uint64_t t, uint64_t start, double s, const radio_sta
     const output_t out = output_take();
     flight_log(LATER_PROFILE, "perf t=%.0f window=%.3f process_cpu_pct=%.1f decoder_cpu_pct=%.1f "
                "usb_frame_MiB_s=%.2f radio_queue=%u radio_peak=%u radio_overruns=%u decoder_queue=%u decoder_peak=%u "
-               "shown_fields=%u late_fields=%u no_buffer=%u "
+               "shown_fields=%u late_fields=%u no_buffer=%u recovered_fields=%u "
                "line_panel_mean_ms=%.3f line_panel_max_ms=%.3f line_groups=%u missed_groups=%u",
                (t - start) / 1e6, s, process_pct, decode_pct, (r->frame_bytes - old->frame_bytes) / (s * 1048576.0),
                r->queue_depth, r->queue_peak, r->overruns - old->overruns, depth, peak,
-               out.shown, out.late, out.no_buffer, mean, max, rows, misses);
+               out.shown, out.late, out.no_buffer, out.recovered, mean, max, rows, misses);
 }
 
 static void flight_report(int mhz, uint64_t t, uint64_t start) {

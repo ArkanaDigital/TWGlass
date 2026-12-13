@@ -44,7 +44,7 @@ int main(void) {
 
     C.wr = 2; C.peak = 5; C.pairs[0] = 1; C.pairs[1] = 3;
     G.n = 2; G.sum = 6000; G.max = 4000; G.tears = 1;
-    g_out.shown = 500; g_out.late = 3; g_out.no_buffer = 1;
+    g_out.shown = 500; g_out.late = 3; g_out.no_buffer = 1; g_out.recovered = 4;
     V.lost = RADIO_RATE / 10;
     R.st.restarts++;
     flight_log(LATER_GAIN, "gain event");
@@ -54,7 +54,7 @@ int main(void) {
     assert(strstr(log, "decoder 1.00%") && strstr(log, "restarts 2") && strstr(log, "pairs 75%"));
     assert(strstr(perf, "window=10.000") && strstr(perf, "usb_frame_MiB_s=0.10"));
     assert(strstr(perf, "radio_queue=1 radio_peak=128 radio_overruns=1 decoder_queue=2 decoder_peak=5"));
-    assert(strstr(perf, "shown_fields=500 late_fields=3 no_buffer=1"));
+    assert(strstr(perf, "shown_fields=500 late_fields=3 no_buffer=1 recovered_fields=4"));
     assert(strstr(perf, "line_panel_mean_ms=3.000 line_panel_max_ms=4.000 line_groups=2 missed_groups=1\n"));
 
     g_later.f[LATER_STREAM].full = g_later.f[LATER_FLIGHT].full = g_later.f[LATER_PROFILE].full = 0;
@@ -63,7 +63,7 @@ int main(void) {
     assert(!g_later.f[LATER_STREAM].full && strstr(log, "restarts 0") && strstr(log, "pairs 0%"));
     assert(strstr(perf, "window=10.500") && strstr(perf, "usb_frame_MiB_s=0.00"));
     assert(strstr(perf, "radio_queue=0 radio_peak=1 radio_overruns=0 decoder_queue=0 decoder_peak=2"));
-    assert(strstr(perf, "shown_fields=0 late_fields=0 no_buffer=0"));
+    assert(strstr(perf, "shown_fields=0 late_fields=0 no_buffer=0 recovered_fields=0"));
     assert(strstr(perf, "line_panel_mean_ms=-1.000 line_panel_max_ms=-1.000 line_groups=0 missed_groups=0\n"));
     R.st.failed = 1;
     flight_report(5800, start + 20500001, start);

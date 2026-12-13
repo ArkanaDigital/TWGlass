@@ -47,3 +47,12 @@ test("NEON horizontal scaling matches the padded scalar row reference", { skip: 
   const r = spawnSync("qemu-aarch64", [bin], { encoding: "utf8", timeout: 120000 });
   assert.equal(r.status, 0, r.stdout + r.stderr);
 });
+
+test("the scaler recovers a complete field if a screen buffer returns before submission", () => {
+  const bin = join(BIN, "buffer_test");
+  execFileSync("cc", [
+    "-O2", "-Wall", "-Wextra", "-std=gnu11", "-DCVBS_OUT_YUV", "-I", join(DIR, "../../../device/sdk"),
+    "-o", bin, join(DIR, "buffer_test.c"), join(DIR, "../view/picture.c"), "-lm", "-pthread",
+  ], { stdio: "inherit" });
+  execFileSync(bin, { timeout: 5000 });
+});
