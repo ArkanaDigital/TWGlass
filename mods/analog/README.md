@@ -21,6 +21,14 @@ nothing. Tested with one NTSC transmitter, on the bench and in flight. What was 
    page. The console's Home shows whether analog is on, the channel and the picture's state.
 3. Back to O4: choose the aircraft in the same menu. The radio restarts with DJI's firmware.
 
+### Channel grid
+
+With scan results available, push **Right** in the channel list. Left and Right move between
+scanned channels. Up and Down choose the nearest channel in the next populated band.
+**OK** tunes and saves, **Back** returns to the list. Empty cells were not scanned.
+The bars show the last scan's estimated signal by frequency, with video marked in green.
+They do not update live. Opening the grid does not start a new scan.
+
 ### Quick bar
 
 Over the analog picture, push the joystick **up**: a bar opens at the foot of the screen, where DJI's camera

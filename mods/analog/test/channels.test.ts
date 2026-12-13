@@ -91,6 +91,33 @@ test("OK on a channel tunes it, remembers it and closes", () => {
   assert.match(c, /^theme=Ember$/m);   // keys we do not know pass through
 });
 
+test("grid navigates populated cells and shares the list's tuning path", () => {
+  const scan = SCAN + "R 7 5880 0x22 4.00 -87 0\n";
+  for (const [keys, channel] of [
+    ["RIGHT,RIGHT,OK", "R ch 7 freq 5880"],
+    ["RIGHT,UP,OK", "E ch 1 freq 5705"],
+    ["DOWN,DOWN,RIGHT,OK", "B ch 3 freq 5771"],
+    ["RIGHT,UP,BACK,DOWN,OK", "R ch 5 freq 5806"],
+  ]) {
+    const r = root({ status: STATUS(), scan });
+    run(r, keys);
+    assert.equal(cmd(r), "set-mode analog band " + channel + "\n");
+    assert.match(conf(r), /^locked=1$/m);
+  }
+});
+
+test("grid cannot tune while armed or on Back, including a one-frequency scan", () => {
+  for (const scan of [SCAN, "A 1 5865 0 4.00 -57 1\n", ""]) {
+    const r = root({ status: STATUS(), scan, setting: "search_on_open=0\n" });
+    writeFileSync(join(r, DATA, "flying"), "");
+    run(r, "RIGHT,OK,BACK,EXIT");
+    assert.equal(cmd(r), "");
+  }
+  const r = root({ status: STATUS(), scan: SCAN });
+  run(r, "RIGHT,UP,BACK,BACK");
+  assert.equal(cmd(r), "");
+});
+
 test("armed refuses the lock and the search", () => {
   const r = root({ status: STATUS(1), scan: SCAN });
   writeFileSync(join(r, DATA, "flying"), "");   // an O4 aircraft is, says the UI
