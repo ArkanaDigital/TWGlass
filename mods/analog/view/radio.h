@@ -32,7 +32,7 @@ typedef struct {
     uint64_t ring_lost, paused, pack_cycles, packed, usb_cycles;
     uint32_t pauses, gains, silent_ms;
     uint64_t frame_bytes;               /* validated frame bytes, including headers and discarded frames */
-    unsigned queue_depth, queue_peak;   /* frames; peak since radio_start */
+    unsigned queue_depth, queue_peak;   /* frames; peak since radio_start or the last reset */
 } radio_stats_t;
 
 int  radio_open(void);                  /* 0, or -1: no radio, or no hook in it */
@@ -52,7 +52,7 @@ void radio_gain_again(int db);          /* with a new window even if it is the g
 /* The oldest frame not taken yet (NULL after timeout_ms); valid until radio_done(). */
 radio_frame_t *radio_next(int timeout_ms);
 void radio_done(void);
-void radio_stats(radio_stats_t *s);
+void radio_stats(radio_stats_t *s, int reset_peak);
 void radio_stop(void);                  /* stream off, the O4 search runs again */
 void radio_close(void);                 /* stop, and the stock channels back */
 uint64_t now_us(void);

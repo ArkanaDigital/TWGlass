@@ -538,9 +538,10 @@ void radio_done(void) {
     pthread_mutex_unlock(&R.mu);
 }
 
-void radio_stats(radio_stats_t *s) {
+void radio_stats(radio_stats_t *s, int reset_peak) {
     pthread_mutex_lock(&R.mu);
     *s = R.st; s->queue_depth = R.wr - R.rd;
+    if (reset_peak) R.st.queue_peak = s->queue_depth;
     pthread_mutex_unlock(&R.mu);
 }
 
