@@ -28,4 +28,8 @@ buzzer is driven exactly as the stock UI drives it. For Apply to all sounds it a
 duty of DJI's notes there (or sleeps through them for Off). Details and the options considered:
 [docs/architecture.md](../../docs/architecture.md#sounds).
 
+The log records the first buzzer call in each modded UI session that requests a note of at least one second
+or takes that long to return. The two durations cover the player call only. Sounds before this mod loads
+and the audible duration at the speaker are outside that measurement.
+
 Experimental until it has been checked on the goggles ([docs/safety.md](../../docs/safety.md)).
