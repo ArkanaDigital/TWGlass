@@ -2,11 +2,32 @@
 
 The reported symptom is more heat after 20 minutes of analog than after 40 minutes of O4 on Goggles 3. The target firmware is 01.00.1600. Matched temperature, power and camera-to-eye measurements are still missing. Keep this draft on the bench.
 
+## Low latency (beta)
+
+Off by default. The idea of measuring the backlog in time and splitting decoding follows
+[Raven v0.1.06](https://github.com/raven-analog/raven/releases/tag/v0.1.06).
+This implementation uses the existing cleaner and decoder threads. The cleaner processes
+FM phase, clicks and noise for the next block while the decoder handles sync and colour
+in order. The scaler already receives growing fields and the end of each field immediately.
+No extra worker, affinity setting or batch wait is needed. The ring reserves about 1 MiB
+more address space for the intermediate samples. Changing the setting restarts the picture.
+
+When the oldest and newest timestamps in the decoder queue span more than 12 ms,
+skip toward 6 ms of backlog. Keep at least one block. Advance sync over the gap,
+including earlier losses. The thresholds need bench validation. Replay never trims.
+
+Read the ten-second perf records with the same source, bandwidth and camera for each run.
+Compare CPU use, missed clear fields, skipped_blocks, backlog_max_ms and line_panel_p50_ms,
+line_panel_p95_ms and line_panel_p99_ms. These are estimates for row groups in chase mode
+rounded to the nearest millisecond. 64 includes the upper tail and -1 means no samples.
+They cannot establish end-to-end latency. Compare actual video, power and temperature
+before enabling this by default. Hardware checks for the new path are pending.
+
 ## Changes in this draft
 
 - AArch64 NEON counts 16 phase differences at once with the original threshold and block boundaries.
 - DC correction skips the sample lookup whenever the quantized map leaves all 256 values unchanged. Forgetting an offset clears the flag without rebuilding the table.
-- Each queue signals its consumer when the first item arrives. The decoder signals the cleaner when a full queue has space. The scaler has one waiter. Buffer sizes, priorities and screen pacing stay the same.
+- Each queue signals its consumer when the first item arrives. The decoder signals the cleaner when a full queue has space. The scaler has one waiter. Queue capacities, priorities and screen pacing stay the same.
 - The horizontal scaler computes edge indices once. All 16-byte loads stay within the source row, including the first and last groups. Two available luma lines or the two chroma planes share the same indices and cubic weights. A single available luma line is processed immediately.
 - When the display owns every buffer, the scaler checks again on each decoder update through the end of the field. It retains the decoded lines and catches up from the first one if a buffer returns. There is no extra waiting period or extra buffer.
 - The cleaner publishes signal and antenna statistics under the queue lock. Service mode skips the per-block and per-row timings used by the interactive console. The decoder polls radio statistics at most four times a second during playback and checks once more on stream failure.

@@ -17,7 +17,34 @@ static void frame(void) {
     assert(take_frame(sizeof data) == 0);
 }
 
+static void backlog_test(void) {
+    C.rd = UINT32_MAX - 1; C.wr = C.rd + 4;
+    for (unsigned i = 0; i < 4; i++) {
+        block_t *b = &C.b[(C.rd + i) % BLOCKS];
+        b->t_us = 1 + i * 4000; b->n = 4000; b->lost = 10;
+    }
+    g_low_latency = 1;
+    check_backlog();
+    assert(C.skipped == 0 && C.backlog_us == 12000);
+    C.b[1].t_us++;
+    g_low_latency = 0;
+    check_backlog();
+    assert(C.skipped == 0 && C.backlog_us == 12001);
+    g_low_latency = 1;
+    check_backlog();
+    assert(C.rd == 0 && C.skipped == 2 && C.b[0].lost == 8030 && C.b[1].lost == 10);
+    check_backlog();
+    assert(C.skipped == 2);
+    C.wr = BLOCKS; C.b[BLOCKS - 1].t_us = 90000;
+    C.b[0].lost = UINT32_MAX;
+    check_backlog();
+    assert(C.rd == BLOCKS - 1 && C.b[C.rd].lost == UINT32_MAX);
+    g_low_latency = 0;
+    C.wr = C.rd = C.skipped = 0; C.backlog_us = 0;
+}
+
 int main(void) {
+    backlog_test();
     static radio_frame_t ring[RING];
     R.ring = ring;
     cond_init();
@@ -43,6 +70,11 @@ int main(void) {
     g_later.f[LATER_STREAM].full = 0;
 
     C.wr = 2; C.peak = 5; C.pairs[0] = 1; C.pairs[1] = 3;
+    unsigned bins[65] = { [3] = 94, [12] = 4, [64] = 2 };
+    assert(delay_percentile(bins, 100, 50) == 3 && delay_percentile(bins, 100, 95) == 12);
+    assert(delay_percentile(bins, 100, 99) == 64 && delay_percentile(bins, 0, 95) == -1);
+    G.delay[2] = G.delay[4] = 1;
+    C.backlog_us = 15125; C.skipped = 4;
     G.n = 2; G.sum = 6000; G.max = 4000; G.tears = 1;
     g_out.shown = 500; g_out.late = 3; g_out.no_buffer = 1; g_out.recovered = 4;
     g_out.missed = g_out.missed_clear = 1;
@@ -57,7 +89,9 @@ int main(void) {
     assert(strstr(perf, "radio_queue=1 radio_peak=128 radio_overruns=1 decoder_queue=2 decoder_peak=5"));
     assert(strstr(perf, "shown_fields=500 late_fields=3 no_buffer=1 recovered_fields=4"));
     assert(strstr(perf, "line_panel_mean_ms=3.000 line_panel_max_ms=4.000 line_groups=2 missed_groups=1 "));
-    assert(strstr(perf, "missed_fields=1 missed_clear_fields=1\n"));
+    assert(strstr(perf, "missed_fields=1 missed_clear_fields=1 "));
+    assert(strstr(perf, "line_panel_p50_ms=2 line_panel_p95_ms=4 line_panel_p99_ms=4 "));
+    assert(strstr(perf, "backlog_max_ms=15.125 skipped_blocks=4 low_latency=0\n"));
 
     g_later.f[LATER_STREAM].full = g_later.f[LATER_FLIGHT].full = g_later.f[LATER_PROFILE].full = 0;
     radio_done(); C.rd = C.wr;
@@ -67,7 +101,8 @@ int main(void) {
     assert(strstr(perf, "radio_queue=0 radio_peak=1 radio_overruns=0 decoder_queue=0 decoder_peak=2"));
     assert(strstr(perf, "shown_fields=0 late_fields=0 no_buffer=0 recovered_fields=0"));
     assert(strstr(perf, "line_panel_mean_ms=-1.000 line_panel_max_ms=-1.000 line_groups=0 missed_groups=0 "));
-    assert(strstr(perf, "missed_fields=0 missed_clear_fields=0\n"));
+    assert(strstr(perf, "missed_fields=0 missed_clear_fields=0 "));
+    assert(strstr(perf, "line_panel_p95_ms=-1 line_panel_p99_ms=-1 backlog_max_ms=0.000 skipped_blocks=0"));
     R.st.failed = 1;
     flight_report(5800, start + 20500001, start);
     assert(strstr(g_later.f[LATER_STREAM].text, "given up"));

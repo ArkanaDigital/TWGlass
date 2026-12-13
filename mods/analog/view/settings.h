@@ -7,6 +7,7 @@
 #define SETTINGS_FILE "analog.conf"     /* in TG_PATH_CONFIG, as for every mod's config */
 
 typedef struct {
+    int low_latency;
     int wide;           /* bandwidth: 20 MHz instead of 10 */
     int shape_wide;     /* picture_shape: 16:9, the whole panel, instead of 4:3 */
     int combine;        /* antennas: 0 the best one, 1 the best two combined, 2 all four combined */
