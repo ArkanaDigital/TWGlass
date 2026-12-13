@@ -32,3 +32,18 @@ test("field to picture", () => {
   const r = spawnSync(join(BIN, "picture_test"), { encoding: "utf8" });
   assert.equal(r.status, 0, `the C test failed:\n${r.stdout ?? ""}${r.stderr ?? ""}`);
 });
+
+test("horizontal scaling matches the padded scalar row reference", () => {
+  const bin = join(BIN, "across_test");
+  execFileSync("cc", ["-O2", "-Wall", "-Wextra", "-std=gnu11", "-o", bin, join(DIR, "across_test.c"), "-lm"], { stdio: "inherit" });
+  const r = spawnSync(bin, { encoding: "utf8", timeout: 120000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+});
+
+const haveA64 = ["aarch64-linux-gnu-gcc", "qemu-aarch64"].every((t) => spawnSync("sh", ["-c", `command -v ${t}`]).status === 0);
+test("NEON horizontal scaling matches the padded scalar row reference", { skip: haveA64 ? false : "needs aarch64-linux-gnu-gcc and qemu-aarch64" }, () => {
+  const bin = join(BIN, "across_test_a64");
+  execFileSync("aarch64-linux-gnu-gcc", ["-O3", "-Wall", "-Wextra", "-std=gnu11", "-static", "-o", bin, join(DIR, "across_test.c"), "-lm"], { stdio: "inherit" });
+  const r = spawnSync("qemu-aarch64", [bin], { encoding: "utf8", timeout: 120000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+});

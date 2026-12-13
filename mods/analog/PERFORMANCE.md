@@ -7,6 +7,7 @@ This is a bench-first investigation, not a flight-ready release. The reported sy
 - Noise metric: 16 phase differences per AArch64 NEON vector, same scalar threshold and block boundaries. Host and optional ARM64 equivalence tests.
 - DC correction: skip the sample lookup when the quantized 256-byte map is exactly the identity; forgetting a map no longer rebuilds the identity table. Nonidentity maps and the estimator are unchanged.
 - Radio-to-cleaner and cleaner-to-decoder queues: notify on empty-to-nonempty / full-to-not-full transitions; separate ready and space waits. One scaler waiter uses signal. Buffer sizes, scheduling priorities, samples and screen pacing unchanged.
+- Horizontal scaling: read interior groups directly from the source row and pad only the boundary groups. Keep the same cubic weights and arithmetic. Scalar and optional ARM64 tests compare against the previous padded-row reference.
 - Sample radio report counters at most four times per second, not every decoded block. Track restart notifications separately from ten-second deltas. Record CPU clocks and queue/USB counters every ten seconds via the existing nonblocking bounded writer.
 
 ## Interpreting radio.log
@@ -40,7 +41,7 @@ External camera-to-eye latency: film a repeatable flashing source and the goggle
 | --- | --- | --- |
 | Stock background | Existing clip cache already removes repeated clip decode. Profile stock service CPU; upstream [#140](https://github.com/tinkerglass-org/tinkerglass/pull/140) is a draft for 2.4 GHz remote module, not included. | Spectrum analyzer, remote link and pairing, updater, fail/recovery and O4 tests. Do not stop arbitrary services. |
 | USB/memory | Avoid copy of USB data only if URB ownership can be proven through release, wrap, partial frames and restart. Existing ring copy is deliberate. | Host tests with split/short transfers, restart, backpressure, byte-for-byte equality and no new loss on hardware. |
-| Scaling | Existing CPU NEON line scaling and genlock are already optimized. Explore supported hardware scaler API, not assumed GPU. | Confirm API, pixel format, cache coherency, buffer ownership and line scanout; no frame buffering regression. |
+| Scaling | Direct source loads now avoid the full padded-row copy. Existing CPU NEON line scaling and genlock remain. The repository's picture.h explicitly notes no plane scaler for VIDEO0; alternative hardware APIs are unverified. | Confirm API, pixel format, cache coherency, buffer ownership and line scanout; no frame buffering regression. |
 | Adaptive MRC | Existing antenna/bandwidth mode switch restarts picture for about one second. Measure the three manual modes in the matrix. | Gapless mode negotiation on radio and viewer, hysteresis and fail-safe recovery; no mode switch during flight until verified. |
 | Sparrow2 DSP | Explore whether a supported accelerator can combine/decimate before USB; existing 20 MHz four-antenna hook is already close to its cycle budget. | Establish instruction/memory and cycle budgets, exact output equivalence, no new thermal or RF regression, stock restoration. No undocumented register writes in this draft. |
 

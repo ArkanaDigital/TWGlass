@@ -33,8 +33,6 @@ static inline __attribute__((unused)) uint8_t tap4(int a, int b, int c, int d, c
 typedef struct { int16_t base[GROUPS_MAX]; uint8_t idx[4][GROUPS_MAX][GROUP], w[4][GROUPS_MAX][GROUP]; } group_t;
 static group_t g_luma, g_chroma;
 
-#define PAD 16          /* edge pixels repeated on both sides of a line */
-
 static void build_groups(group_t *g, int out, int in) {
     for (int i = 0; i < out / GROUP; i++)
         for (int k = 0; k < GROUP; k++) {
@@ -55,12 +53,21 @@ void picture_init(void) {
 }
 
 static void across(const uint8_t *src, int in, uint8_t *dst, const group_t *g, int groups) {
-    uint8_t line[FIELD_W + 2 * PAD];
-    memset(line, src[0], PAD);
-    memcpy(line + PAD, src, (size_t)in);
-    memset(line + PAD + in, src[in - 1], PAD);
+    uint8_t edge[GROUP];
     for (int i = 0; i < groups; i++, dst += GROUP) {
-        const uint8_t *s = line + PAD + g->base[i];
+        const int base = g->base[i];
+        const uint8_t *s;
+        if (base >= 0 && base <= in - GROUP) {
+            s = src + base;
+        } else {
+            /* Only the edge groups need padding. Never read beyond the source row,
+             * even when unused SIMD lanes would otherwise cross its boundary. */
+            for (int j = 0; j < GROUP; j++) {
+                const int x = base + j;
+                edge[j] = src[x < 0 ? 0 : x >= in ? in - 1 : x];
+            }
+            s = edge;
+        }
 #ifdef __ARM_NEON
         const uint8x16_t v = vld1q_u8(s);
         const uint8x16x4_t ix = { { vld1q_u8(g->idx[0][i]), vld1q_u8(g->idx[1][i]), vld1q_u8(g->idx[2][i]), vld1q_u8(g->idx[3][i]) } };
