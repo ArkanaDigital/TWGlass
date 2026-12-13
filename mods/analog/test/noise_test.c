@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-#include "../view/noise.h"
+#include "../view/video.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -10,7 +10,7 @@ static unsigned reference(const uint8_t *p, int n) {
 }
 
 static void check(const uint8_t *p, int n) {
-    const unsigned want = reference(p, n), got = noise_jumps(p, n);
+    const unsigned want = reference(p, n), got = noise_steps(p, n);
     if (got != want) {
         fprintf(stderr, "n=%d: got %u, expected %u\n", n, got, want);
         exit(1);
@@ -35,7 +35,7 @@ int main(void) {
     /* Every phase step is a jump; exercise maximum accumulator counts across chunks. */
     for (int i = 0; i < 8193; i++) buf[i] = (uint8_t)(i * 128u);
     check(buf, 8193); check(buf + 1, 8192);
-    if (noise_jumps(buf, 8193) != 8192) return 1;
+    if (noise_steps(buf, 8193) != 8192) return 1;
     puts("noise: ok");
     return 0;
 }
