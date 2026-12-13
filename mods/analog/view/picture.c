@@ -38,10 +38,16 @@ static void build_groups(group_t *g, int out, int in) {
         for (int k = 0; k < GROUP; k++) {
             double x = (i * GROUP + k + 0.5) * in / out - 0.5;
             int x0 = (int)floor(x);
-            if (!k) g->base[i] = (int16_t)(x0 - 1);
+            /* Keep the entire vector load inside the row. Repeat the end pixels
+             * through their table indices so even edge groups need no padding. */
+            if (!k) {
+                const int left = x0 - 1;
+                g->base[i] = (int16_t)(left < 0 ? 0 : left > in - GROUP ? in - GROUP : left);
+            }
             taps_t t = cubic(x - x0);
             for (int j = 0; j < 4; j++) {
-                g->idx[j][i][k] = (uint8_t)(x0 - 1 + j - g->base[i]);
+                const int tap = x0 - 1 + j;
+                g->idx[j][i][k] = (uint8_t)((tap < 0 ? 0 : tap >= in ? in - 1 : tap) - g->base[i]);
                 g->w[j][i][k] = t.w[j];
             }
         }
@@ -52,22 +58,9 @@ void picture_init(void) {
     build_groups(&g_chroma, PIC_W / 2, FIELD_W / 2);
 }
 
-static void across(const uint8_t *src, int in, uint8_t *dst, const group_t *g, int groups) {
-    uint8_t edge[GROUP];
+static void across(const uint8_t *src, uint8_t *dst, const group_t *g, int groups) {
     for (int i = 0; i < groups; i++, dst += GROUP) {
-        const int base = g->base[i];
-        const uint8_t *s;
-        if (base >= 0 && base <= in - GROUP) {
-            s = src + base;
-        } else {
-            /* Only the edge groups need padding. Never read beyond the source row,
-             * even when unused SIMD lanes would otherwise cross its boundary. */
-            for (int j = 0; j < GROUP; j++) {
-                const int x = base + j;
-                edge[j] = src[x < 0 ? 0 : x >= in ? in - 1 : x];
-            }
-            s = edge;
-        }
+        const uint8_t *s = src + g->base[i];
 #ifdef __ARM_NEON
         const uint8x16_t v = vld1q_u8(s);
         const uint8x16x4_t ix = { { vld1q_u8(g->idx[0][i]), vld1q_u8(g->idx[1][i]), vld1q_u8(g->idx[2][i]), vld1q_u8(g->idx[3][i]) } };
@@ -153,10 +146,10 @@ void picture_begin(scaler_t *s, const field_t *f) {
 
 void picture_across(scaler_t *s, const field_t *f, int line0, int line1) {
     for (int l = line0; l < line1; l++) {
-        across(f->y[l], FIELD_W, s->across[0][l], &g_luma, PIC_W / GROUP);
+        across(f->y[l], s->across[0][l], &g_luma, PIC_W / GROUP);
         find_text(s, l);
         for (int p = 0; p < 2; p++)
-            across(f->c[p][l], FIELD_W / 2, s->across[1 + p][l], &g_chroma, PIC_W / 2 / GROUP);
+            across(f->c[p][l], s->across[1 + p][l], &g_chroma, PIC_W / 2 / GROUP);
     }
 }
 

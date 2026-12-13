@@ -4,17 +4,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-static void reference(const uint8_t *src, int in, uint8_t *dst, const group_t *g, int groups) {
+static void reference(const uint8_t *src, int in, uint8_t *dst, int width) {
     uint8_t line[FIELD_W + 2 * GROUP];
     memset(line, src[0], GROUP);
     memcpy(line + GROUP, src, (size_t)in);
     memset(line + GROUP + in, src[in - 1], GROUP);
-    for (int i = 0; i < groups; i++, dst += GROUP) {
-        const uint8_t *s = line + GROUP + g->base[i];
-        for (int k = 0; k < GROUP; k++) {
-            const uint8_t w[4] = { g->w[0][i][k], g->w[1][i][k], g->w[2][i][k], g->w[3][i][k] };
-            dst[k] = tap4(s[g->idx[0][i][k]], s[g->idx[1][i][k]], s[g->idx[2][i][k]], s[g->idx[3][i][k]], w);
-        }
+    for (int i = 0; i < width; i++) {
+        const double x = (i + 0.5) * in / width - 0.5;
+        const int left = (int)floor(x);
+        const uint8_t *s = line + GROUP + left;
+        dst[i] = tap4(s[-1], s[0], s[1], s[2], cubic(x - left).w);
     }
 }
 
@@ -24,6 +23,11 @@ int main(void) {
     for (int chroma = 0; chroma < 2; chroma++) {
         const int in = FIELD_W >> chroma, width = PIC_W >> chroma;
         const group_t *g = chroma ? &g_chroma : &g_luma;
+        for (int i = 0; i < width / GROUP; i++) {
+            if (g->base[i] < 0 || g->base[i] + GROUP > in) return 1;
+            for (int j = 0; j < 4; j++) for (int k = 0; k < GROUP; k++)
+                if (g->idx[j][i][k] >= GROUP) return 1;
+        }
         uint8_t *src = malloc((size_t)in);
         uint8_t *got = malloc((size_t)width), *want = malloc((size_t)width);
         if (!src || !got || !want) return 2;
@@ -35,8 +39,8 @@ int main(void) {
                          trial == 257 ? (uint8_t)(i == 0 || i == in - 1 ? 255 : 0) :
                          (uint8_t)(seed >> 24);
             }
-            reference(src, in, want, g, width / GROUP);
-            across(src, in, got, g, width / GROUP);
+            reference(src, in, want, width);
+            across(src, got, g, width / GROUP);
             if (memcmp(want, got, (size_t)width)) {
                 fprintf(stderr, "horizontal mismatch: chroma=%d trial=%d\n", chroma, trial);
                 return 1;
