@@ -7,7 +7,7 @@ The reported symptom is more heat after 20 minutes of analog than after 40 minut
 - AArch64 NEON counts 16 phase differences at once with the original threshold and block boundaries.
 - DC correction skips the sample lookup whenever the quantized map leaves all 256 values unchanged. Forgetting an offset clears the flag without rebuilding the table.
 - Each queue signals its consumer when the first item arrives. The decoder signals the cleaner when a full queue has space. The scaler has one waiter. Buffer sizes, priorities and screen pacing stay the same.
-- The horizontal scaler computes edge indices once. All 16-byte loads stay within the source row, including the first and last groups. The cubic weights and arithmetic stay the same.
+- The horizontal scaler computes edge indices once. All 16-byte loads stay within the source row, including the first and last groups. Two available luma lines or the two chroma planes share the same indices and cubic weights. A single available luma line is processed immediately.
 - When the display owns every buffer, the scaler checks again on each decoder update through the end of the field. It retains the decoded lines and catches up from the first one if a buffer returns. There is no extra waiting period or extra buffer.
 - The cleaner publishes signal and antenna statistics under the queue lock. Service mode skips the per-block and per-row timings used by the interactive console. The decoder polls radio statistics at most four times a second during playback and checks once more on stream failure.
 
@@ -23,7 +23,9 @@ Match the ordinary report and the `perf` line by wall time and elapsed seconds `
 
 ## Software verification
 
-The Linux suite ran with the repository's Node 24 container, a non-overlay temporary directory and QEMU for the ARM and AArch64 checks. The NDK r27d experimental build and the static preview checks passed. On x86-64 and emulated AArch64, `picture_test.c` produced the same checksum (`689286b0`) on the base revision `27a2100` and this draft. The independent padded-row test checks 1,024 luma and chroma rows.
+The Linux suite ran with the repository's Node 24 container, a non-overlay temporary directory and QEMU for the ARM and AArch64 checks. The NDK r27d experimental build and the static preview checks passed. On x86-64 and emulated AArch64, `picture_test.c` produced the same checksum (`689286b0`) on the base revision `27a2100` and this draft. The padded-row reference checks 1,024 single rows and 1,024 pairs with distinct data.
+
+For two 16-pixel outputs the NDK r27d AArch64 inner loop uses 10 vector loads, down from 18 at `96f5144`. With the viewer's API 28 flags, LLVM MCA 14 (`-mtriple=aarch64 -mcpu=cortex-a55 -iterations=200`) estimates 25.5 cycles per 16 pixels in the paired loop and 42 in the single loop, compared with 42 for both at `96f5144`. This models only the horizontal loop. Viewer CPU and temperature still need matched measurements.
 
 `flight_test.c` feeds synthetic frames through the reader and checks overrun accounting, restart and failure events, and two consecutive reporting windows. A 22-second host replay with a simulated display produced two complete windows. The replay exercises logging and shutdown. It cannot measure live USB traffic, panel timing, power or heat.
 
