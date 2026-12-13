@@ -52,7 +52,7 @@ function linkWith(send: Pipe["send"], recvAfterWelcome: () => Promise<Uint8Array
 test("hello fails when the goggles speak another control protocol", async () => {
   const link = linkWith(async () => {}, never, 2);
   await assert.rejects(link.hello(Role.WEB_APP, "test", 200),
-    /tinkerglass 0\.2\.0-pr-41-ea0ed64 with control protocol 2; this app speaks 1/);
+    /TWGlass 0\.2\.0-pr-41-ea0ed64 with control protocol 2; this app speaks 1/);
 });
 
 test("a request gives up when its write never completes", async () => {

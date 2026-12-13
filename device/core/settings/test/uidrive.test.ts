@@ -34,9 +34,9 @@ test("the console reports what it shows: rail, rows, selection, a dialog, closed
     assert.equal(sys.focus, "content");
     assert.equal(sys.items.find((i) => i.index === sys.sel)?.label, "Stop until reboot");
     assert.deepEqual(sys.items.map((i) => i.label),
-      ["Reboot", "Power off", "TINKERGLASS", "Stop until reboot", "Turn off permanently"]);
+      ["Reboot", "Power off", "TWGLASS", "Stop until reboot", "Turn off permanently"]);
     assert.ok(sys.items.filter((i) => i.selectable).every((i) => i.danger));
-    assert.equal(sys.items.find((i) => i.label === "TINKERGLASS")?.selectable, false);
+    assert.equal(sys.items.find((i) => i.label === "TWGLASS")?.selectable, false);
     await d.close();
     assert.equal(d.state?.open, false);
   });

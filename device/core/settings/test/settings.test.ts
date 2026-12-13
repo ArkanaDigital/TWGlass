@@ -102,7 +102,7 @@ test("schema lines come from mod.json config (strings too: read-only on the gogg
   assert.equal(settingsText(bundle(named)), "tinkerglass-settings\t1\nmod\tnamed\tNamed\nstring\tnamed\tname\tgoggles\tYour name\n");
   assert.equal(settingsText([{ manifest: realBackground, files: [] } as BundleMod]),
     "tinkerglass-settings\t1\nmod\tbackground\tBackground\n" +
-    "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture\n" +
+    "enum\tbackground\tpicture\tBromo\tBackground\tBromo|Aurora|Stars|Contours|My picture|DJI picture\n" +
     "live\tbackground\tpicture\n");
   assert.equal(settingsText([{ manifest: background, files: [] } as BundleMod]),
     "tinkerglass-settings\t1\nmod\tbackground\tBackground\n" +
@@ -135,7 +135,7 @@ function notePixels(ppm: string) {
   for (let y = 136; y < 206; y++)
     for (let x = 1300; x < 1554; x++) {
       const i = off + (y * 1920 + x) * 3;
-      if (b[i] === 0x5f && b[i + 1] === 0xd4 && b[i + 2] === 0xc4) n++;
+      if (b[i] === 0xef && b[i + 1] === 0xc3 && b[i + 2] === 0x81) n++;
     }
   return n;
 }
@@ -328,7 +328,7 @@ test("System: groups actions and shows a distinct icon for each", () => {
   const r = root();
   const items = last(r, SYSTEM).items;
   assert.deepEqual(items.map((i) => i.label),
-    ["Reboot", "Power off", "TINKERGLASS", "Stop until reboot", "Turn off permanently"]);
+    ["Reboot", "Power off", "TWGLASS", "Stop until reboot", "Turn off permanently"]);
   const actionIcons = items.filter((i) => i.icon);
   assert.equal(actionIcons.length, 4);
   assert.equal(new Set(actionIcons.map((i) => i.icon)).size, 4);
@@ -358,8 +358,8 @@ test("Power off asks first, then requests power-off from the running session", a
 test("confirmation dialogs do not show navigation hints", () => {
   const dir = mkdtempSync(join(TMP, "dialog-"));
   run(root(), `${SYSTEM},OK,BACK,BACK,BACK`, join(dir, "f-%02d.ppm"));
-  assert.equal(count(join(dir, "f-07.ppm"), 640, 584, 1280, 614, [0x1c, 0x2d, 0x30]), 0);
-  assert.equal(count(join(dir, "f-07.ppm"), 640, 584, 1280, 614, [0xa3, 0xb5, 0xb7]), 0);
+  assert.equal(count(join(dir, "f-07.ppm"), 640, 584, 1280, 614, [0x24, 0x30, 0x43]), 0);
+  assert.equal(count(join(dir, "f-07.ppm"), 640, 584, 1280, 614, [0xb0, 0xba, 0xc9]), 0);
 });
 
 test("Stop asks first: Back keeps the mods running, OK stops them", () => {
@@ -655,7 +655,7 @@ test("the strings set in the web app sit at the pane's foot, however few rows ar
     const px = pixels(join(dir, "f-04.ppm"));
     for (let y = 300; y < 1080; y++) {
       let n = 0;
-      for (let x = 710; x < 1000; x++) { const [r, g, b] = px(x, y); n += +(g > 150 && b > 140 && g - r > 70); }
+      for (let x = 710; x < 1000; x++) { const [r, g, b] = px(x, y); n += +(r > 175 && g > 140 && r - b > 70); }
       if (n && n < 200) return y;
     }
     return -1;
@@ -678,7 +678,7 @@ test("rows hidden below are counted right under the last row shown, not in the k
     const lines: number[] = [];
     for (let y = 300; y < 1000; y++) {
       let n = 0;
-      for (let x = 1000; x < 1250; x++) { const [r, g, b] = px(x, y); n += +(g > 150 && b > 140 && g - r > 70); }
+      for (let x = 1000; x < 1250; x++) { const [r, g, b] = px(x, y); n += +(r > 175 && g > 140 && r - b > 70); }
       if (n && n < 200) lines.push(y);
     }
     return lines;
@@ -802,7 +802,7 @@ test("keys: the rail and the content wrap at their ends; Right or OK enters, Lef
 
 test("wrap-around works in System, Home errors, mod pages (skipping non-selectable rows), and single-item lists", () => {
   const r = withMenu();
-  // System: Reboot <-> Turn off permanently, skipping TINKERGLASS header
+  // System: Reboot <-> Turn off permanently, skipping TWGLASS header
   assert.equal(last(r, `${SYSTEM},UP`).items.find((i) => i.sel)?.label, "Turn off permanently");
   assert.equal(last(r, `${SYSTEM},UP,DOWN`).items.find((i) => i.sel)?.label, "Reboot");
   // Home recent errors: two alerts wrap between each other
@@ -924,25 +924,24 @@ test("navigation hints render keycaps on the rail, settings page and dropdown", 
     ...background, config: { picture: { type: "enum", label: "Picture", default: "a", options: ["a", "b", "c", "d", "e", "f", "g"] } },
   });
   run(root(undefined, bundle(picker)), `${RAIL},OK,OK,BACK,BACK,BACK,BACK`, join(dir, "f-%02d.ppm"));
-  const chip = [0x1c, 0x2d, 0x30];
+  const chip = [0x24, 0x30, 0x43];
   assert.ok(count(join(dir, "f-01.ppm"), 690, 947, 800, 984, chip) > 500, "rail arrow keycaps");
   assert.ok(count(join(dir, "f-04.ppm"), 690, 947, 800, 984, chip) > 500, "settings arrow keycaps");
   assert.ok(count(join(dir, "f-05.ppm"), 1056, 851, 1119, 881, chip) > 500, "dropdown arrow keycaps");
-  const muted = [0xa3, 0xb5, 0xb7];
+  const muted = [0xb0, 0xba, 0xc9];
   assert.ok(count(join(dir, "f-01.ppm"), 760, 955, 778, 959, muted) > 0, "Categories begins with a capital");
   assert.ok(count(join(dir, "f-04.ppm"), 760, 955, 778, 959, muted) > 0, "Change begins with a capital");
 });
 
-test("the rail's mark is the SVG's: two lenses, the front one with a dot, a teal to blue gradient, the back one faded", () => {
+test("the TWGlass rail mark has a full crossbar, two gold wings and an open centre", () => {
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(root(), "", join(dir, "f-%02d.ppm"));
   const at = pixels(lastFrame(dir, "f-"));
-  assert.deepEqual(at(405, 132), [0x5f, 0xd4, 0xc4], "the dot sits in the front lens's centre");
-  const [, topG] = at(394, 122), [, , lowB] = at(416, 143);
-  assert.ok(topG >= 0xc8, "the ring starts teal at its top left");
-  assert.ok(lowB >= 0xe0, "and ends blue at its bottom right");
-  const [, backG] = at(437, 132), [, frontG] = at(391, 132);
-  assert.ok(backG > 0x40 && backG < frontG - 40, "the back ring is the same colour at 45 %");
+  const gold = [0xef, 0xc3, 0x81], ink = [0x09, 0x0e, 0x16];
+  for (const dx of [-19, 0, 19]) assert.deepEqual(at(413 + dx, 121), gold, "crossbar");
+  for (const dx of [-12, 0, 12]) assert.deepEqual(at(413 + dx, 131), gold, "wings and stem");
+  for (const dx of [-6, 6]) assert.deepEqual(at(413 + dx, 131), ink, "gap beside the T");
+  assert.deepEqual(at(413, 140), ink, "below the stem");
 });
 
 test("the rail previews a category while it has the keys, and Right opens it", () => {
@@ -950,7 +949,7 @@ test("the rail previews a category while it has the keys, and Right opens it", (
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(r, "DOWN,DOWN,BACK", join(dir, "f-%02d.ppm"));
   // f-1 is the rail on Home, f-2 the rail on Mods: the title follows the rail
-  const TITLE = [0xe8, 0xf1, 0xf1];
+  const TITLE = [0xf6, 0xf3, 0xec];
   const home = count(join(dir, "f-01.ppm"), 690, 130, 1300, 205, TITLE);
   const apps = count(join(dir, "f-02.ppm"), 690, 130, 1300, 205, TITLE);
   assert.notEqual(home, apps, "the title follows the rail");
