@@ -19,16 +19,18 @@ const FRESH_MIN: number = CONTRACT.limits.analog_search_fresh_min;
 const POPUP_DIR = dirname(CONTRACT.files.popup as string);
 const TMP = tmpDir("tg-channels-");
 const BIN = join(TMP, "channels");
+const BAR = join(TMP, "quickbar");
 
-before(() => {
+function compile(program: string) {
   execFileSync("cc", [
     "-DTG_HOST", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-format-truncation", "-std=gnu11",
     "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
     "-Wl,--wrap=tgc_mono_ms", join(REPO, "mods/analog/test/late_clock.c"),
-    "-o", BIN, join(REPO, "mods/analog/channels.c"), join(REPO, "device/lib/ui/ui.c"),
+    "-o", join(TMP, program), join(REPO, "mods/analog", program + ".c"), join(REPO, "device/lib/ui/ui.c"),
     join(REPO, "device/lib/ui/draw.c"), join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread",
   ], { stdio: "inherit" });
-});
+}
+before(() => { compile("channels"); compile("quickbar"); });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
 const SCAN = // the daemon's two layouts: est_dbm and hit are the last two columns
@@ -58,13 +60,34 @@ function root(opts: { conf?: string; status?: string; scan?: string | null; scan
   return r;
 }
 
-function run(r: string, keys: string, args: string[] = [], text?: string): void {
-  const p = spawnSync(BIN, args, {
+function run(r: string, keys: string, args: string[] = [], text?: string, bin = BIN): void {
+  const p = spawnSync(bin, args, {
     env: { ...process.env, TG_ROOT: r, TG_UI_KEYS: keys, TG_UI_FONTS: join(REPO, "device/lib/ui/font"), ...(text ? { TG_UI_TEXT: text } : {}) },
     encoding: "utf8", timeout: 20000,
   });
-  assert.equal(p.status, 0, `channels failed:\n${p.stdout ?? ""}${p.stderr ?? ""}`);
+  assert.equal(p.status, 0, `${bin} failed:\n${p.stdout ?? ""}${p.stderr ?? ""}`);
 }
+
+test("Exit Analog requires two OK presses on its own tile, even without a picture", () => {
+  for (const video of [0, 1]) {
+    const conf = "mode=1\nlocked=1\nband=R\nchannel=4\nfreq_mhz=5806\n";
+    const r = root({ conf, status: `state=viewing\nlink=${video}\nvideo=${video}\n` });
+    const leave = join(r, DATA, "analog-leave");
+    for (const keys of ["OK,BACK", "LEFT,LEFT,OK,BACK", "LEFT,LEFT,OK,RIGHT,LEFT,OK,BACK"]) {
+      run(r, keys, [], undefined, BAR);
+      assert.equal(existsSync(leave), false, keys);
+    }
+    if (video) {
+      run(r, "LEFT,OK,LEFT,OK,BACK", [], undefined, BAR);
+      assert.equal(existsSync(leave), false, "a search prompt cannot confirm an exit");
+    }
+    run(r, "LEFT,LEFT,OK,OK", [], undefined, BAR);
+    assert.equal(readFileSync(leave, "utf8"), "1\n");
+    assert.equal(existsSync(join(r, DATA, "analog.cmd")), false);
+    assert.equal(readFileSync(join(r, DATA, "analog.conf"), "utf8"), conf);
+    assert.equal(existsSync(join(r, RUN, CONTRACT.files.popup)), false);
+  }
+});
 
 const start = (r: string, keys: string): Promise<number | null> => new Promise((done) => {
   spawn(BIN, [], { env: { ...process.env, TG_ROOT: r, TG_UI_KEYS: keys, TG_UI_FONTS: join(REPO, "device/lib/ui/font") }, stdio: "ignore" })

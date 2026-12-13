@@ -19,7 +19,12 @@ nothing. Tested with one NTSC transmitter, on the bench and in flight. What was 
    The page opens on **Search again**. Below it are the channels that had video in the last search, strongest first, and
    the remembered one; **All channels** at the end adds the rest. OK on a channel tunes it, remembers it and closes the
    page. The console's Home shows whether analog is on, the channel and the picture's state.
-3. Back to O4: choose the aircraft in the same menu. The radio restarts with DJI's firmware.
+3. To return to DJI, push **Up**, then **Left** twice to **Exit Analog**. Press **OK** twice within five seconds.
+   You can also choose an aircraft under **Status > Switch**. The radio restarts with DJI's firmware.
+
+**Remember last mode** is on by default under **Mods > Analog FPV**. Turn it off to start in DJI mode after
+power-on. The channel stays saved for the next manual entry. Changing this setting leaves a running viewer alone.
+**Start at power-on** in the web app controls whether Tinkerglass starts at all.
 
 ### Quick bar
 
@@ -28,13 +33,14 @@ settings open over an O4 picture.
 
 | Tile | |
 |---|---|
+| Exit Analog | Returns to DJI after a second OK, even when there is no signal. Back, a joystick move or five seconds cancels the confirmation. |
 | Search | OK: a new search of the band, then the channel list. With a picture on air it asks for a second OK (`OK?`), as the list does: a search takes the picture away for about 13 s (9 s at 10 MHz) |
 | Band | Up/Down: the band letter |
 | Channel | Up/Down: the channel number |
 | Frequency | what band and channel give; **OK TO TUNE** over it while they are not tuned yet |
 | Signal | the picture's level, bars from its sync, NTSC or PAL; green with a picture, amber with a carrier only |
 
-Left/Right move between Search, Band and Channel. Up/Down only choose; a choice not yet tuned shows in
+Left/Right move between Exit Analog, Search, Band and Channel. Up/Down only choose; a choice not yet tuned shows in
 amber. OK on Band or Channel tunes it; Back closes without tuning, and so does 10 s without a key. Only
 channels the radio takes (5470 to 5969 MHz) are offered: band X, L1-4, D1-3, U1-7 and H8 are skipped.
 In DJI's menus and panels the joystick stays theirs: the picture's process (`view/quickkey.c`) claims the key
@@ -219,7 +225,7 @@ ANALOG row stays after DJI's rows, with a copy of the first aircraft tile that i
 - **O4 gets its own radio back.** The channel table is changed only while analog is on: every way out of analog restarts
   the radio with DJI's firmware and tables. If the service and the modded UI are both killed at once, a power cycle does.
 - **DJI's radio firmware stays as it is.** The hook is only ever in the radio's RAM and is loaded anew each time analog
-  starts. With the mod installed and boot start on, the goggles come back in the mode used last, analog included.
+  starts. With boot start and **Remember last mode** on, the goggles come back in the mode used last, analog included.
 - **Known firmware only.** The UI's build number, every pointer that is replaced, and the radio firmware's words that
   are about to change are compared first. If one differs, it is left alone.
 - **The panel gets its timing back.** Analog changes its blanking only, for 59.94 or 50 Hz, with DJI's own calls, and goes back to
