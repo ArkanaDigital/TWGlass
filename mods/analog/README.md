@@ -70,6 +70,11 @@ In More > tinkerglass > Mods > Analog FPV (or `tg config analog key=value`):
 | `temporal_filter` | on | Mixes still parts of the picture with the frame before, for less grain. Applies at once. |
 | `search_on_open` | on | Opening the channel page in analog mode searches by itself when the last search is older than 10 minutes or found no video. Never while a picture is on air (a search stops the picture) and never while an O4 aircraft is armed. In O4 mode, and with the setting off, only the very first entry searches: the page cannot see an O4 link, and a search drops it. |
 
+In the web app, **Mods > Analog FPV** shows the video standard, channel, signal and sync while receiving video.
+Estimated panel delay and viewer CPU appear after a fresh 10-second report. A dash means unavailable.
+One CPU core is 100%. Panel delay covers only the internal path to the display.
+The panel flags dropped fields, late rows and sample loss in the latest report.
+
 Every picture also writes `radio.log` beside `analog.status`: every 10 s the fields, sync, noise, signal, gain and
 the samples lost to the ring and to pauses, and each observed break of the stream with how long it was silent.
 A separate `perf` line records CPU time, USB frame throughput, queue peaks, overruns, field counts and internal line-to-panel timing.
