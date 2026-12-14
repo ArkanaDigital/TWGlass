@@ -490,7 +490,8 @@ Mods or System. On the alphabetical Mods list, Left or OK opens a page. There, L
 adjust settings, and Back applies pending changes and returns to the list. A horizontal press
 must be released before it can change a setting on a newly opened page.
 
-The 212 px rail and 678 px content panel share a 906 × 900 premultiplied canvas.
+The 212 px rail and 678 px content panel share a 906 × 872 premultiplied canvas.
+The lower edge stays above the battery readout.
 The gap and the closed content area stay transparent. A change of category on the rail
 updates just the rail. A move inside a stable list updates the previous and next rows and
 any changed hints. The two footer slots show warnings first. When the shared console is visible,

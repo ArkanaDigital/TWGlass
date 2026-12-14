@@ -79,6 +79,7 @@ int main(void) {
         tg_ui_present(ui);
         const uint32_t *line = tg_popup_pixels(view) + 80 * view->w;
         assert(view->x + view->w == TG_UI_W - 128 && view->y == 90);
+        assert(view->y + view->h <= 970);
         assert(line[view->w - CONSOLE_RAIL - 1] == 0);
         assert(line[view->w - 24] == 0xd007101fu);   /* #091426 at alpha 208 */
         assert((line[24] >> 24) == (s.focus ? 208 : 0));

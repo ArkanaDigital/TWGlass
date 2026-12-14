@@ -10,12 +10,19 @@ closed. The goggles reported an NTSC picture after the update. The README now sh
 
 ### Right-side console and compact reception HUD
 
-On the same goggles, a temporary build of the right-side console opened Mods, Analog FPV,
-Home and System, then closed. The receiver reported no video on R1 during that check.
-The final translucent panels, warning layout and smaller HUD were tested in simulation only.
-The host tests compare incremental frames against full redraws, check for stale pixels
-and exercise all HUD sizes on both sides with 4:3 and widescreen inputs. A live picture,
-physical joystick timing and in-goggles readability still need a bench check on this revision.
+On the same goggles, the persistent `ab2d9e0` update preserved the selected mods,
+configuration, autostart and last-mode preference. The session passed its health check
+and the vendor filesystem was read-only. The 39-step USB console check reported
+35 acknowledged inputs and zero drops. It covered the rail, Mods, Analog FPV, Home,
+the Logs picker and return to System. The first frame took 132 ms after the settings
+process started, with the display acknowledging the popup after 175 ms in this run.
+
+R1 had no video. The compact red HUD appeared beneath the recorder readout and the
+rail showed the signal-loss warning. A device capture showed the lower edge crossing
+the top of the battery icon. The layout now ends at y=962, above the readout at y=970.
+Host tests cover the clearance, incremental redraws and all HUD sizes on both sides
+for 4:3 and widescreen inputs. The colour previews use simulated readings. Live video,
+in-flight operation and physical joystick-to-screen latency remain untested on this layout.
 
 ### Console rendering under analog load
 

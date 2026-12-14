@@ -375,8 +375,8 @@ test("Power off asks first, then requests power-off from the running session", a
 test("confirmation dialogs do not show navigation hints", () => {
   const dir = mkdtempSync(join(TMP, "dialog-"));
   run(root(), `${SYSTEM},OK,BACK,BACK,BACK`, join(dir, "f-%02d.ppm"));
-  assert.equal(count(join(dir, "f-06.ppm"), 1019, 584, 1659, 614, [0x24, 0x30, 0x43]), 0);
-  assert.equal(count(join(dir, "f-06.ppm"), 1019, 584, 1659, 614, [0xb0, 0xba, 0xc9]), 0);
+  assert.equal(count(join(dir, "f-06.ppm"), 1019, 570, 1659, 600, [0x24, 0x30, 0x43]), 0);
+  assert.equal(count(join(dir, "f-06.ppm"), 1019, 570, 1659, 600, [0xb0, 0xba, 0xc9]), 0);
 });
 
 test("Stop asks first: Back keeps the mods running, OK stops them", () => {
@@ -949,10 +949,10 @@ test("navigation hints render keycaps inside the settings pane and dropdown", ()
   });
   run(root(undefined, bundle(picker)), `${RAIL},OK,OK,BACK,BACK,BACK,BACK`, join(dir, "f-%02d.ppm"));
   const chip = [0x24, 0x30, 0x43];
-  assert.ok(count(join(dir, "f-03.ppm"), 914, 934, 980, 971, chip) > 500, "settings arrow keycaps");
+  assert.ok(count(join(dir, "f-03.ppm"), 914, 906, 980, 943, chip) > 500, "settings arrow keycaps");
   assert.ok(count(join(dir, "f-04.ppm"), 1040, 735, 1180, 890, chip) > 500, "dropdown arrow keycaps");
   const muted = [0xb0, 0xba, 0xc9];
-  assert.ok(count(join(dir, "f-03.ppm"), 984, 942, 1002, 951, muted) > 0, "Change begins with a capital");
+  assert.ok(count(join(dir, "f-03.ppm"), 984, 914, 1002, 923, muted) > 0, "Change begins with a capital");
 });
 
 test("the TWGlass rail mark has a full crossbar, two gold wings and an open centre", () => {

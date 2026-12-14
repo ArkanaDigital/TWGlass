@@ -844,7 +844,7 @@ tg_ui *tg_ui_open(const char *app) { return open_common(app, 0, POP_X, POP_Y, PO
 tg_ui *tg_ui_open_popup(const char *app) { return open_common(app, 1, POP_X, POP_Y, POP_W, POP_H, NULL); }
 
 tg_ui *tg_ui_open_pane(const char *app, const tg_ui_screen *s) {
-    return open_common(app, 1, TG_UI_W - 128 - CONSOLE_W, (TG_UI_H - CONSOLE_H) / 2, CONSOLE_W, CONSOLE_H, s);
+    return open_common(app, 1, TG_UI_W - 128 - CONSOLE_W, CONSOLE_Y, CONSOLE_W, CONSOLE_H, s);
 }
 
 tg_ui *tg_ui_open_popup_at(const char *app, int x, int y, int w, int h) {

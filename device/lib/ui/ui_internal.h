@@ -30,7 +30,8 @@ typedef struct {
 #define CONSOLE_RAIL 212
 #define CONSOLE_GAP 16
 #define CONSOLE_W (678 + CONSOLE_GAP + CONSOLE_RAIL)
-#define CONSOLE_H 900
+#define CONSOLE_Y 90
+#define CONSOLE_H (962 - CONSOLE_Y)  /* the battery readout on the right starts at y=970 */
 
 struct tg_ui {
     char app[32];
