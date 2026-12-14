@@ -16,6 +16,23 @@ TWGlass brings analog FPV controls, PC Display and personal backgrounds to the g
 Use a browser to manage the installed mods over USB. On the goggles, open **More → TWGlass**
 or push the joystick left from the home screen. [Preview the menu and reception HUD](https://twglass.arkana.app/#goggles).
 
+## Choose your goggles
+
+| Device setup | What runs | Requirements |
+|---|---|---|
+| Goggles 3 | TWGlass installer and on-device mods | Firmware `01.00.1600` |
+| [Goggles N3](docs/images/screenshots/n3.png) · experimental | Stock firmware check, or controls and snapshots for a running internal analog receiver | For receiver control, build `29024` (`01.00.0900`), authorized ADB and an active [OpenN3Display](https://github.com/nitinbngowda/OpenN3Display) SHM3 session |
+| [Goggles 2](docs/images/screenshots/g2.png) · experimental | PC Display over stock DJI Virtual Flight | Desktop Chrome or Edge, H.264 encoding, USB data cable |
+
+On a stock N3 start with **Check stock firmware**. It reads the model and version and closes USB.
+**Connect receiver** requires an existing receiver session. It cannot install or start the radio software.
+**Apply** requests the selected channel, video standard and antenna for that session.
+**Snapshot** reads a single frame into the page. Disconnecting leaves the receiver running.
+
+On Goggles 2 open **More → DJI Virtual Flight**. On a Mac use USB-A to USB-C.
+Choose **Connect display → Test picture**. If the moving bar is visible, choose **Stop video → Share screen**.
+The 720p stream has no audio or head tracking. Both new paths have [simulation coverage only](docs/safety.md#multi-device-web-preview).
+
 > [!WARNING]
 > Experimental software for **DJI Goggles 3, firmware 01.00.1600**. Video can stop during setup.
 > Keep the aircraft disarmed on the bench. The runtime uses privileged device access and can

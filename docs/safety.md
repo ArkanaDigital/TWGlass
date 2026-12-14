@@ -1,5 +1,26 @@
 # Safety
 
+## Multi-device web preview
+
+Only Goggles 3 uses the mod installer. The host checks model identity on the stock USB
+handshake and on ADB setup, then rechecks it before staging a RAM or persistent installation.
+Shared USB IDs alone cannot identify the model. An unexpected identity stops setup.
+
+The N3 adapter reads the [OpenN3Display shared frame format](https://github.com/nitinbngowda/OpenN3Display/blob/main/device/analog-sdr/sdr/sdr_shm3.h)
+and uses its existing receiver command file. No third-party device executables ship here.
+The app checks for advancing frames and reports the frequency read back after tuning.
+Signal lock and antenna selection still need visual verification. A channel change interrupts video.
+Keep aircraft disarmed. Exit analog on the goggles before relying on DJI video.
+
+The G2 sender follows the [Goggles Bridge PC video protocol](https://github.com/Ammaar-Alam/goggles-bridge/blob/main/docs/PROTOCOL.md).
+It checks the interface, product identity and simulator acknowledgement before sending H.264.
+It rejects oversized frames and closes the link on lost heartbeats.
+
+Tests used simulated USB and receiver data. Chrome encoded the moving test pattern and a
+synthetic screen share. Reassembled packets decoded to 1280 × 720. No physical N3 or G2
+display, latency, RF performance, or new G3 identity check has been verified on hardware.
+The historical G3 results below apply to their respective builds.
+
 ## TWGlass bench check · 2026-12-14
 
 On Goggles 3 running firmware `01.00.1600`, persistent upgrades to `1532c0f` and `bd82957` passed the
