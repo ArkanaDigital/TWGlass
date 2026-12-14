@@ -318,6 +318,16 @@ int main(void)
     test_no_signal("state=starting\n", msg, sizeof msg);
     CHECK(!msg[0], "starting: says nothing");
 
+    char popup[] = "/tmp/tg-console-XXXXXX";
+    int marker = mkstemp(popup);
+    CHECK(marker >= 0, "create a console marker");
+    CHECK(!console_visible(popup, "/missing-twglass-ack"), "the app is still opening");
+    CHECK(console_visible(popup, popup), "the shared console is visible");
+    CHECK(write(marker, "x", 1) == 1 && !console_visible(popup, popup), "a different popup keeps the message");
+    close(marker);
+    unlink(popup);
+    CHECK(!console_visible(popup, popup), "closing restores the message");
+
     /* ---- Home's status ---- */
     char home[TG_HOME_STATUS_MAX];
     const char *tuned = "mode=1\nlocked=1\nband=R\nchannel=4\nfreq_mhz=5806\n";
@@ -340,7 +350,7 @@ int main(void)
     test_home(home, sizeof home, tuned, "state=viewing\nlink=1\nvideo=1\nsignal_db=-62\nchannel=B3\nfreq_mhz=5771\nstandard=NTSC\n", 1, 0, 0, 0);
     CHECK(strstr(home, "tone=green\nvalue=B3  \xc2\xb7  5771 MHz\ndetail=NTSC  \xc2\xb7  -62 dB\nshort=B3\npill=picture green -\n"), "a picture: what is tuned, not what is remembered");
     test_home(home, sizeof home, tuned, "state=viewing\nlink=0\nvideo=0\nchannel=R5\nfreq_mhz=5806\n", 1, 0, 0, 0);
-    CHECK(strstr(home, "tone=amber\nvalue=R5  \xc2\xb7  5806 MHz\ndetail=No video\n"), "no video");
+    CHECK(strstr(home, "tone=amber\nvalue=R5  \xc2\xb7  5806 MHz\ndetail=No video\nshort=No video\n"), "no video also appears on the rail");
     test_home(home, sizeof home, tuned, "state=digital\nlink=0\n", 1, 0, 0, 0);
     CHECK(strstr(home, "value=Stopping\xe2\x80\xa6\n"), "the service on its way out");
     test_home(home, sizeof home, tuned, "", 0, 0, 0, 1);

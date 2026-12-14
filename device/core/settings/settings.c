@@ -1016,9 +1016,11 @@ static tg_ui *render(tg_ui *ui, console_t *c, frame_t *f) {
     build_tabs(tabs);
     tg_ui_line footer[TG_HOME_FOOTER];
     int nfooter = 0;
-    for (int i = 0; i < g_nhome && nfooter < TG_HOME_FOOTER; i++) {
+    /* A warning must not fall off the two-line footer behind idle mods. */
+    for (int priority = 1; priority >= 0; priority--) for (int i = 0; i < g_nhome && nfooter < TG_HOME_FOOTER; i++) {
         const home_t *h = &g_home[i];
-        if (h->footer) footer[nfooter++] = (tg_ui_line){ .label = h->footer, .value = h->live ? h->st.shortv : h->idle,
+        int warn = h->live && (h->st.tone == TG_TONE_AMBER || h->st.tone == TG_TONE_RED);
+        if (h->footer && warn == priority) footer[nfooter++] = (tg_ui_line){ .label = h->footer, .value = h->live ? h->st.shortv : h->idle,
                                                          .dot = TONE_DOT[h->live ? h->st.tone : TG_TONE_GREY] };
     }
     tg_ui_head head = { .title = tabs[c->tab].label, .note = c->note, .note_failed = c->failed };
@@ -1181,9 +1183,8 @@ static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
         if (key == TG_UI_UP) c->tab = (c->tab - 1 + NTABS) % NTABS;
         if (key == TG_UI_DOWN) c->tab = (c->tab + 1) % NTABS;
         if (c->tab != was && g_jump.ino) { g_jump.ino = 0; g_view_dirty = 1; }
-        if ((key == TG_UI_RIGHT || key == TG_UI_OK) && tg_ui_move(f->it, f->n, 0, 0) >= 0) {
-            c->content = 1;
-        }
+        /* Right is also accepted here for existing host scripts. Home can be read without any alerts. */
+        if (key == TG_UI_LEFT || key == TG_UI_OK || key == TG_UI_RIGHT) c->content = 1;
         return key == TG_UI_BACK;
     }
     int *sel = selection(c);
@@ -1200,8 +1201,11 @@ static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
         return 0;
     }
     if (c->page >= 0) return page_key(ui, c, key);
-    if (key == TG_UI_LEFT || key == TG_UI_BACK) { c->content = 0; return 0; }
-    if (*sel < 0 || (key != TG_UI_OK && key != TG_UI_RIGHT)) return 0;
+    if (key == TG_UI_BACK || (key == TG_UI_RIGHT && !on_lines) || (key == TG_UI_LEFT && c->tab != TAB_MODS)) {
+        c->content = 0;
+        return 0;
+    }
+    if (*sel < 0 || (key != TG_UI_OK && key != TG_UI_LEFT)) return 0;
     if (c->tab == TAB_LOGS && key != TG_UI_OK) return 0;
     if (c->tab == TAB_LOGS) return *sel < log_pills() ? logs_key(ui, *sel) : log_detail(ui, f, *sel);
     if (c->tab == TAB_MODS) {

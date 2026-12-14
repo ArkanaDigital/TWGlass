@@ -483,11 +483,21 @@ Logs (tinkerglass.log and the logs mods
 declare, in Atkinson Hyperlegible Mono with INF/WRN/ERR badges, warnings and errors by default;
 three dropdowns pick the log, the level and the mod, Left/Right move between them and OK on a line
 shows it in full) and System (reboot, stop until reboot, off permanently: buttons that ask first).
-It opens on the rail at the last category. Up/Down stop at the ends. Right or OK enters a category
-that has a row to select (Home without errors has none); Left or Back returns to the rail; Back
-on the rail closes. The Mods list is in name order; a row only opens its page (Right or OK); on the page Left/Right
-adjust a field or flip the switch, and Back returns to the list.
-The rail's LIVE footer shows the mods that declare a `footer`. The host writes the
+The console slides in from the right to the last category. Up and Down wrap. Left or OK
+opens the content to the left, including read-only Home. Right is also accepted on the rail
+for existing scripts. Back returns to the rail, then closes it. Right also returns from Home,
+Mods or System. On the alphabetical Mods list, Left or OK opens a page. There, Left and Right
+adjust settings, and Back applies pending changes and returns to the list. A horizontal press
+must be released before it can change a setting on a newly opened page.
+
+The 212 px rail and 678 px content panel share a 906 × 900 premultiplied canvas.
+The gap and the closed content area stay transparent. A change of category on the rail
+updates just the rail. A move inside a stable list updates the previous and next rows and
+any changed hints. The two footer slots show warnings first. When the shared console is visible,
+its footer carries the analog signal-loss message so the longer TWGlass notification does
+not appear behind the panel. The full message returns on close and remains in file fallback mode.
+
+The host writes the
 settings schema into the installed version (`settings`). A setting marked `"live"` in `mod.json`
 is saved to `config/<id>.conf` as it changes and its mod notices the change itself, so a choice
 (a sound, a background, an OSD font) is heard or seen at once. The others are staged until Back or

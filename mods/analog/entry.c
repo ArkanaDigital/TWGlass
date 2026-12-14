@@ -191,6 +191,7 @@ static int home_text(char *out, size_t n, const char *self, const char *conf, co
                      kv_int(status, "signal_db", 0));
         } else {
             tone = AMBER;
+            shortv = "No video";
             snprintf(detail, sizeof detail, "No video");
         }
     } else {
@@ -445,6 +446,14 @@ static void no_signal(const char *status, char *out, size_t n)
  * left, in case it never does. */
 static int g_coming;
 
+/* The console's shared frame has an empty marker. Its footer already reports
+ * signal loss. Leave the full message in place for other apps and on any error. */
+static int console_visible(const char *marker, const char *shown)
+{
+    struct stat st;
+    return lstat(marker, &st) == 0 && S_ISREG(st.st_mode) && !st.st_size && access(shown, F_OK) == 0;
+}
+
 static void stock_ui_step(void)
 {
     char status[512], msg[STOCK_UI_MESSAGE] = "";
@@ -452,6 +461,7 @@ static void stock_ui_step(void)
     if (on) g_coming = 0;
     if (on && read_file(g_status, status, sizeof status) > 0) {
         no_signal(status, msg, sizeof msg);
+        if (*msg && console_visible(TG_PATH_RUN "/" TG_FILE_POPUP, TG_PATH_RUN "/" TG_FILE_POPUP ".shown")) msg[0] = 0;
         connecting = !strncmp(status, "state=starting\n", 15);
         have = 1;
     }

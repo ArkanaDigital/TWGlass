@@ -26,6 +26,12 @@ typedef struct {
 #define POP_W 1240
 #define POP_H 940
 
+/* The console slides in from the right. Its content opens to the left of the category rail. */
+#define CONSOLE_RAIL 212
+#define CONSOLE_GAP 16
+#define CONSOLE_W (678 + CONSOLE_GAP + CONSOLE_RAIL)
+#define CONSOLE_H 900
+
 struct tg_ui {
     char app[32];
     uint32_t *px;                    /* canvas */
@@ -53,8 +59,8 @@ struct tg_ui {
     uint32_t pushed;
     int dump_n;                      /* host builds */
     int row_box[4];                  /* the selected row of the last tg_ui_pane */
-    int row_box_ok, pane_first, pane_bottom;
-    tg_popup_rect damage;            /* opaque part of a presented pane, in canvas coordinates */
+    int row_box_ok, pane_first, pane_bottom, pane_open, pane_page;
+    tg_popup_rect damage;            /* changed part of a presented pane, in canvas coordinates */
     /* what is on screen as text, for host tools (contract files.ui_state, docs/dev.md "Driving the UI") */
     char *st_view, *st_modal, *st_last, *st_out;
     size_t st_view_n, st_modal_n, st_last_n;

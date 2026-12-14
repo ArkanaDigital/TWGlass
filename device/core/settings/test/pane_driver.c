@@ -1,4 +1,4 @@
-/* Compare each incremental frame with a fresh pane and a full alpha conversion.
+/* Compare each incremental frame with a fresh premultiplied pane.
  * SPDX-License-Identifier: AGPL-3.0-or-later */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -66,9 +66,35 @@ int main(void) {
         memcpy(box, ui->row_box, sizeof box);
         tg_ui_pane(ui, &s);
         assert(ui->row_box_ok && !memcmp(box, ui->row_box, sizeof box));
-        tg_popup_write(ref, ui->px, TG_UI_W);
+        tg_popup_write_card(ref, ui->px + view->y * TG_UI_W + view->x, TG_UI_W, 1);
         assert(!memcmp(tg_popup_pixels(ref), tg_popup_pixels(view), ui->popup_len - sizeof *ref));
     }
+    /* Go back to the rail and open again. The gap and the closed sheet must be
+     * transparent. A repeated paint must not accumulate alpha. */
+    for (int i = 0; i < 4; i++) {
+        s.focus = i >= 2;
+        assert(ui_key_fresh(&ui->pressed, TG_UI_LEFT, 1));
+        tg_ui_pane(ui, &s);
+        assert(ui_key_fresh(&ui->pressed, TG_UI_LEFT, 2) == (i % 2));
+        tg_ui_present(ui);
+        const uint32_t *line = tg_popup_pixels(view) + 80 * view->w;
+        assert(view->x + view->w == TG_UI_W - 128 && view->y == 90);
+        assert(line[view->w - CONSOLE_RAIL - 1] == 0);
+        assert(line[view->w - 24] == 0xd007101fu);   /* #091426 at alpha 208 */
+        assert((line[24] >> 24) == (s.focus ? 208 : 0));
+        tg_popup_write_card(ref, ui->px + view->y * TG_UI_W + view->x, TG_UI_W, 1);
+        assert(!memcmp(tg_popup_pixels(ref), tg_popup_pixels(view), ui->popup_len - sizeof *ref));
+    }
+    for (int i = 0; i < view->w * view->h; i++) {
+        uint32_t p = tg_popup_pixels(view)[i], a = p >> 24;
+        assert((p & 255) <= a && (p >> 8 & 255) <= a && (p >> 16 & 255) <= a);
+    }
+    tg_ui_message(ui, "Applying…", NULL);
+    tg_ui_present(ui);
+    int letters = 0;
+    for (int y = 60; y < 140; y++) for (int x = 154; x < 450; x++)
+        letters += tg_popup_pixels(view)[y * view->w + x] == 0xfff6f3ecu;
+    assert(letters > 100);
     free(ref);
     munmap(view, ui->popup_len);
     tg_ui_close(ui);

@@ -128,17 +128,9 @@ test("Left/Right stage choices, Back applies in one press, other lines kept, rel
   assert.ok(readdirSync(dir).length >= 6, "a frame per screen");
 });
 
-// accent pixels (tg_ui's C_ACCENT) at the right end of the pane's title line, where the note chip sits
+const focusGold = [0xff, 0xc4, 0x5e];
 function notePixels(ppm: string) {
-  const b = readFileSync(ppm);
-  const off = b.length - 1920 * 1080 * 3;
-  let n = 0;
-  for (let y = 136; y < 206; y++)
-    for (let x = 1300; x < 1554; x++) {
-      const i = off + (y * 1920 + x) * 3;
-      if (b[i] === 0xef && b[i + 1] === 0xc3 && b[i + 2] === 0x81) n++;
-    }
-  return n;
+  return count(ppm, 1300, 105, 1540, 155, focusGold);
 }
 
 test("Apply shows Applied on the title line until the next key", () => {
@@ -179,7 +171,7 @@ test("an Apply that cannot be saved shows Not applied in red", () => {
   assert.equal(notePixels(join(dir, "f-07.ppm")), 0, "not the accent");
   const px = pixels(join(dir, "f-07.ppm"));
   let red = 0;
-  for (let y = 136; y < 206; y++) for (let x = 1300; x < 1554; x++) if (px(x, y).join() === "229,83,75") red++;
+  for (let y = 105; y < 155; y++) for (let x = 1300; x < 1554; x++) if (px(x, y).join() === "229,83,75") red++;
   assert.ok(red > 1000, "a red pill");
 });
 
@@ -191,13 +183,13 @@ test("a long title ends before the note and inside the pane", () => {
   const bright = ([red, green, blue]: number[]) => red >= 0xc0 && green >= 0xc0 && blue >= 0xc0;
   const noted = pixels(join(dir, "f-07.ppm"));
   let pill = 1554;
-  for (let x = 900; x < 1554; x++) if (noted(x, 168).join() === "239,195,129") { pill = x; break; }
+  for (let x = 900; x < 1554; x++) if (noted(x, 130).join() === focusGold.join()) { pill = x; break; }
   assert.ok(pill < 1500, "the note is there");
-  for (let y = 128; y < 206; y++)
+  for (let y = 102; y < 155; y++)
     for (let x = pill - 20; x < pill; x++) assert.ok(!bright(noted(x, y)), `title at ${x},${y}, the note starts at ${pill}`);
   const plain = pixels(join(dir, "f-08.ppm"));
-  for (let y = 128; y < 206; y++)
-    for (let x = 1554; x < 1920; x++) assert.ok(!bright(plain(x, y)), `title at ${x},${y}, past the pane`);
+  for (let y = 102; y < 155; y++)
+    for (let x = 1544; x < 1580; x++) assert.ok(!bright(plain(x, y)), `title at ${x},${y}, past the pane`);
 });
 
 test("leaving without a change writes nothing and requests no reload", () => {
@@ -359,7 +351,7 @@ test("System: groups actions and shows a distinct icon for each", () => {
   assert.equal(new Set(actionIcons.map((i) => i.icon)).size, 4);
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(r, SYSTEM, join(dir, "f-%02d.ppm"));
-  assert.ok(count(lastFrame(dir, "f-"), 716, 361, 744, 389, [0xff, 0x6b, 0x6b]) > 0, "reboot icon is visible");
+  assert.ok(count(lastFrame(dir, "f-"), 918, 206, 946, 234, [0xff, 0x6b, 0x6b]) > 0, "reboot icon is visible");
 });
 
 test("Power off asks first, then requests power-off from the running session", async () => {
@@ -383,8 +375,8 @@ test("Power off asks first, then requests power-off from the running session", a
 test("confirmation dialogs do not show navigation hints", () => {
   const dir = mkdtempSync(join(TMP, "dialog-"));
   run(root(), `${SYSTEM},OK,BACK,BACK,BACK`, join(dir, "f-%02d.ppm"));
-  assert.equal(count(join(dir, "f-06.ppm"), 640, 584, 1280, 614, [0x24, 0x30, 0x43]), 0);
-  assert.equal(count(join(dir, "f-06.ppm"), 640, 584, 1280, 614, [0xb0, 0xba, 0xc9]), 0);
+  assert.equal(count(join(dir, "f-06.ppm"), 1019, 584, 1659, 614, [0x24, 0x30, 0x43]), 0);
+  assert.equal(count(join(dir, "f-06.ppm"), 1019, 584, 1659, 614, [0xb0, 0xba, 0xc9]), 0);
 });
 
 test("Stop asks first: Back keeps the mods running, OK stops them", () => {
@@ -507,6 +499,13 @@ test("Home shows only what the mods declare, read-only: cards, status rows in or
   assert.equal(launched(r), "", "no key on Home starts anything");
 });
 
+test("the rail keeps a warning visible ahead of two idle footers", () => {
+  const radio = validateManifest({ ...radar, id: "radio", home: { order: 50, footer: "Analog", glyph: "picture" } });
+  const r = withMenu(radar, streamMod, radio);
+  status(r, "radio", "tone=amber", "short=No video");
+  assert.deepEqual(last(r, "BACK").live.map((l) => l.value), ["No video", "Asleep"]);
+});
+
 test("a live status fills the card, the row, the footer and the devices; a dead writer is idle again", () => {
   const r = withMenu();
   status(r, "stream", `pid=${process.pid}`, "tone=green", "value=2 watching", "detail=50 fps", "short=2 watching", "tag=LAN",
@@ -579,7 +578,7 @@ test("the Mods list: a row per mod with a page, its switch's state, nothing star
   assert.equal(list.items[1].detail, "The goggles as a PC screen", "without settings: what its entry does");
   writeFileSync(join(runDir(r, "stream"), "bridge.pid"), `${process.pid}\n`);
   assert.equal(last(r, MODS_LIST).items[2].value, "On", "on while the program in its state file lives");
-  for (const key of ["OK", "RIGHT"]) assert.equal(last(r, `${STREAM},${key}`).title, "Stream", `${key} enters the page`);
+  for (const key of ["OK", "LEFT"]) assert.equal(last(r, `${STREAM},${key}`).title, "Stream", `${key} enters the page`);
   run(r, `${MODS_LIST},DOWN,OK,BACK,BACK`);
   assert.equal(launched(r), "", "neither entering nor leaving starts anything");
 });
@@ -680,7 +679,7 @@ test("the strings set in the web app sit at the pane's foot, however few rows ar
     const px = pixels(join(dir, "f-03.ppm"));
     for (let y = 300; y < 1080; y++) {
       let n = 0;
-      for (let x = 710; x < 1000; x++) { const [r, g, b] = px(x, y); n += +(r > 175 && g > 140 && r - b > 70); }
+      for (let x = 924; x < 1214; x++) { const [r, g, b] = px(x, y); n += +(r > 175 && g > 140 && r - b > 70); }
       if (n && n < 200) return y;
     }
     return -1;
@@ -812,11 +811,11 @@ test("a reload that cannot be requested at closing withdraws the apps handed on 
     "no request left for a later, unrelated reload");
 });
 
-test("keys: the rail and the content wrap at their ends; Right or OK enters, Left or Back leaves, Back on the rail closes", () => {
+test("keys: the rail and the content wrap at their ends; Left or OK enters, Right or Back leaves, Back on the rail closes", () => {
   const r = withMenu();
   assert.deepEqual(screens(r, "UP,DOWN,DOWN,DOWN,DOWN,DOWN,BACK").map((s) => s.title),
     ["Home", "System", "Home", "Mods", "Logs", "System", "Home"], "wraps at both ends of the rail");
-  assert.equal(last(r, `${MODS_LIST},LEFT,DOWN,BACK`).title, "Logs", "Left returns to the rail");
+  assert.equal(last(r, `${MODS_LIST},RIGHT,DOWN,BACK`).title, "Logs", "Right returns to the rail");
   assert.equal(last(r, `${MODS_LIST},BACK,DOWN,BACK`).title, "Logs", "Back in the content returns to the rail");
   const s = last(r, `${MODS_LIST},UP`);
   assert.equal(s.items.find((i) => i.sel)?.label, "Stream", "Up at the first row wraps to the last");
@@ -855,12 +854,12 @@ test("wrap-around works in System, Home errors, mod pages (skipping non-selectab
   assert.equal(last(r1, `${RAIL},DOWN`).items.find((i) => i.sel)?.label, "Tones");
 });
 
-test("a category with nothing to select is not entered: Home without errors, an empty Mods", () => {
+test("read-only categories open to the left, even without selectable rows", () => {
   const r = withMenu();
   assert.deepEqual(screens(r, "OK,RIGHT,DOWN").map((s) => [s.title, s.content]),
-    [["Home", false], ["Mods", false]], "OK and Right neither enter nor redraw Home");
+    [["Home", false], ["Home", true], ["Home", false], ["Mods", false]], "OK opens Home, Right returns");
   const none = withMenu(radar);
-  assert.deepEqual(screens(none, "DOWN,OK").map((s) => [s.title, s.content]), [["Home", false], ["Mods", false]], "an empty Mods stays on the rail without redrawing");
+  assert.deepEqual(screens(none, "DOWN,OK").map((s) => [s.title, s.content]), [["Home", false], ["Mods", false], ["Mods", true]], "an empty Mods page is readable");
   const log = join(r, "data/tinkerglass/log/tinkerglass.log");
   writeFileSync(log, "2026-12-06T05:30:02.000Z E menu[9] broke\n");
   assert.deepEqual(screens(r, "OK,BACK").map((s) => [s.title, s.content]),
@@ -943,42 +942,40 @@ const lastFrame = (dir: string, prefix: string) => {
   return join(dir, names[names.length - 1]);
 };
 
-test("navigation hints render keycaps on the rail, settings page and dropdown", () => {
+test("navigation hints render keycaps inside the settings pane and dropdown", () => {
   const dir = mkdtempSync(join(TMP, "hints-"));
   const picker = validateManifest({
     ...background, config: { picture: { type: "enum", label: "Picture", default: "a", options: ["a", "b", "c", "d", "e", "f", "g"] } },
   });
   run(root(undefined, bundle(picker)), `${RAIL},OK,OK,BACK,BACK,BACK,BACK`, join(dir, "f-%02d.ppm"));
   const chip = [0x24, 0x30, 0x43];
-  assert.ok(count(join(dir, "f-00.ppm"), 690, 947, 800, 984, chip) > 500, "rail arrow keycaps");
-  assert.ok(count(join(dir, "f-03.ppm"), 690, 947, 800, 984, chip) > 500, "settings arrow keycaps");
-  assert.ok(count(join(dir, "f-04.ppm"), 1056, 851, 1119, 881, chip) > 500, "dropdown arrow keycaps");
+  assert.ok(count(join(dir, "f-03.ppm"), 914, 934, 980, 971, chip) > 500, "settings arrow keycaps");
+  assert.ok(count(join(dir, "f-04.ppm"), 1040, 735, 1180, 890, chip) > 500, "dropdown arrow keycaps");
   const muted = [0xb0, 0xba, 0xc9];
-  assert.ok(count(join(dir, "f-00.ppm"), 760, 955, 778, 959, muted) > 0, "Categories begins with a capital");
-  assert.ok(count(join(dir, "f-03.ppm"), 760, 955, 778, 959, muted) > 0, "Change begins with a capital");
+  assert.ok(count(join(dir, "f-03.ppm"), 984, 942, 1002, 951, muted) > 0, "Change begins with a capital");
 });
 
 test("the TWGlass rail mark has a full crossbar, two gold wings and an open centre", () => {
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(root(), "", join(dir, "f-%02d.ppm"));
   const at = pixels(lastFrame(dir, "f-"));
-  const gold = [0xef, 0xc3, 0x81], ink = [0x09, 0x0e, 0x16];
-  for (const dx of [-19, 0, 19]) assert.deepEqual(at(413 + dx, 121), gold, "crossbar");
-  for (const dx of [-12, 0, 12]) assert.deepEqual(at(413 + dx, 131), gold, "wings and stem");
-  for (const dx of [-6, 6]) assert.deepEqual(at(413 + dx, 131), ink, "gap beside the T");
-  assert.deepEqual(at(413, 140), ink, "below the stem");
+  const gold = [0xef, 0xc3, 0x81], ink = [0x07, 0x10, 0x1f];
+  for (const dx of [-19, 0, 19]) assert.deepEqual(at(1627 + dx, 122), gold, "crossbar");
+  for (const dx of [-12, 0, 12]) assert.deepEqual(at(1627 + dx, 132), gold, "wings and stem");
+  for (const dx of [-6, 6]) assert.deepEqual(at(1627 + dx, 132), ink, "gap beside the T");
+  assert.deepEqual(at(1627, 141), ink, "below the stem");
 });
 
-test("the rail previews a category while it has the keys, and Right opens it", () => {
-  const r = withMenu();
+test("the right rail keeps the picture clear until Left opens its pane, then Right clears it", () => {
   const dir = mkdtempSync(join(TMP, "frames-"));
-  run(r, "DOWN,DOWN,BACK", join(dir, "f-%02d.ppm"));
-  // f-0 is the rail on Home, f-1 the rail on Mods: the title follows the rail
-  const TITLE = [0xf6, 0xf3, 0xec];
-  const home = count(join(dir, "f-00.ppm"), 690, 130, 1300, 205, TITLE);
-  const apps = count(join(dir, "f-01.ppm"), 690, 130, 1300, 205, TITLE);
-  assert.notEqual(home, apps, "the title follows the rail");
-  assert.ok(home > 100 && apps > 100);
+  run(withMenu(), "DOWN,LEFT,RIGHT,BACK", join(dir, "f-%02d.ppm"));
+  const frame = (i: number) => join(dir, `f-0${i}.ppm`);
+  assert.ok(count(frame(0), 1580, 188, 1792, 194, focusGold) > 600, "Home focus");
+  assert.ok(count(frame(1), 1580, 362, 1792, 368, focusGold) > 600, "Mods focus");
+  assert.deepEqual(pixels(frame(1))(1220, 500), [0, 0, 0]);
+  assert.ok(count(frame(2), 892, 172, 1558, 178, focusGold) > 2000, "first row to the left");
+  assert.deepEqual(pixels(frame(2))(1572, 500), [0, 0, 0], "gap between panels");
+  assert.ok(readFileSync(frame(1)).equals(readFileSync(frame(3))), "no stale sheet");
 });
 
 const LOGS = "DOWN,DOWN,OK";
@@ -995,10 +992,10 @@ test("Logs: warnings and errors by default, each level in its own colour", () =>
   assert.deepEqual(of(s, K.LOG).filter((i) => i.value.startsWith("05:30")).map((i) => i.label), ["menu: third line", "stream: second line"]);
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(r, `${LOGS},BACK,BACK`, join(dir, "logs-%02d.ppm"));
-  const frame = lastFrame(dir, "logs-");
+  const frame = join(dir, "logs-03.ppm");
   const RED = [0xff, 0x6b, 0x6b], AMBER = [0xff, 0xb0, 0x20];
-  assert.ok(count(frame, 700, 300, 1560, 900, RED) > 50, "the error's badge is red");
-  assert.ok(count(frame, 700, 300, 1560, 900, AMBER) > 50, "the warning's badge is amber");
+  assert.ok(count(frame, 892, 232, 1558, 900, RED) > 50, "the error's badge is red");
+  assert.ok(count(frame, 892, 232, 1558, 900, AMBER) > 50, "the warning's badge is amber");
 });
 
 test("Logs filters: level steps, the mod filter lists the components, sources switch", () => {

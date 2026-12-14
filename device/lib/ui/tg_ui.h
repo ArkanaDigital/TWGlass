@@ -149,7 +149,8 @@ typedef struct {
     const char *hint;     /* after the key hint, e.g. "BACK  close" */
 } tg_ui_screen;
 
-/* Open directly on a populated pane, including on the full-screen fallback. */
+/* The right-side console uses a premultiplied canvas. Its rail stays visible
+ * while a focused pane opens to the left, also on the full-screen fallback. */
 tg_ui *tg_ui_open_pane(const char *app, const tg_ui_screen *s);
 /* Draw a screen: a rail of categories and the live content of the focused one. Clears the
  * canvas and draws the card. */
