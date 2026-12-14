@@ -6,12 +6,24 @@ On Goggles 3 running firmware `01.00.1600`, persistent upgrades to `1532c0f` and
 supervisor check with five expected modules loaded. The vendor filesystem returned to
 read-only. Autostart, its next-boot trigger, remember-last-mode and the settings of the four
 installed mods were retained. The console opened Mods and Analog FPV, returned to Home and
-closed. The goggles reported an NTSC picture after the update. The device screenshots in the README show the final session.
+closed. The goggles reported an NTSC picture after the update. The README now shows simulated previews.
+
+### Right-side console and compact reception HUD
+
+On the same goggles, a temporary build of the right-side console opened Mods, Analog FPV,
+Home and System, then closed. The receiver reported no video on R1 during that check.
+The final translucent panels, warning layout and smaller HUD were tested in simulation only.
+The host tests compare incremental frames against full redraws, check for stale pixels
+and exercise all HUD sizes on both sides with 4:3 and widescreen inputs. A live picture,
+physical joystick timing and in-goggles readability still need a bench check on this revision.
 
 ### Console rendering under analog load
 
 A temporary ARM64 test program on the same Goggles 3 timed the UI library with analog
-running. The old renderer was built from `28c50d6`. These medians include rendering and
+running. These figures compare `28c50d6` with `ca00a68` before the right-side redesign.
+The persistent `ca00a68` update loaded all five expected modules and retained the installed
+mods, their settings and the boot trigger. Its 21-step console check reported no dropped keys.
+These medians include rendering and
 publishing the shared frame. They exclude process launch, display acknowledgement,
 the slide animation and panel scanout. The test used scripted selections.
 

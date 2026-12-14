@@ -14,7 +14,7 @@
 
 TWGlass brings analog FPV controls, PC Display and personal backgrounds to the goggles.
 Use a browser to manage the installed mods over USB. On the goggles, open **More → TWGlass**
-or push the joystick left from the home screen.
+or push the joystick left from the home screen. [Preview the menu and reception HUD](https://twglass.arkana.app/#goggles).
 
 > [!WARNING]
 > Experimental software for **DJI Goggles 3, firmware 01.00.1600**. Video can stop during setup.
@@ -51,17 +51,38 @@ Choose **Try** for a temporary session or **Install** to keep the mods on the go
 TWGlass and tinkerglass share an installation slot and configuration paths. Installing one replaces
 the active version of the other. Keep a copy of the build you want to return to.
 
+## On the goggles
+
+The translucent TWGlass menu slides in from the right. Gold marks the selection.
+Push **Up** or **Down** to choose a category, then **Left** or **OK** to open it.
+In **Mods**, use **Left** or **OK** again to open a page. **Back** returns one level
+and closes the menu from the category rail. **Right** also leaves the Mods list.
+
+Inside a settings page, **Left** and **Right** change a value. Live changes take effect
+immediately. **Back** applies staged changes when you leave the page.
+
+Under **Mods → Analog FPV**, choose a side and size for the reception HUD. The compact
+goggles icon and antenna bars sit beside a 4:3 picture or below the main view in widescreen.
+The signal colours and antenna markings stay the same.
+
 ## Screenshots
+
+[Try all four previews](https://twglass.arkana.app/#goggles) or open any image for the full view.
+These 1920 × 1080 simulations use the console and HUD renderers with sample readings over Bromo.
+
+| Category rail | Mods |
+|---|---|
+| [![Right-hand category rail](docs/images/screenshots/goggles-rail.jpg)](docs/images/screenshots/goggles-rail.jpg) | [![Mods opening to the left](docs/images/screenshots/goggles-mods.jpg)](docs/images/screenshots/goggles-mods.jpg) |
+| **Analog FPV** | **Reception HUD** |
+| [![Analog settings](docs/images/screenshots/goggles-analog.jpg)](docs/images/screenshots/goggles-analog.jpg) | [![Reception HUD beside a simulated 4:3 picture](docs/images/screenshots/goggles-hud.jpg)](docs/images/screenshots/goggles-hud.jpg) |
+
+The web dashboard below uses demo data. The [full home page](docs/images/screenshots/gallery.png)
+includes the interactive preview. See the [mod library](docs/images/screenshots/library.png),
+[mobile home page](docs/images/screenshots/phone.png) and [mobile dashboard](docs/images/screenshots/phone-overview.png).
 
 | Connect over USB | Manage mods |
 |---|---|
 | [![Device setup](docs/images/screenshots/connect.png)](docs/images/screenshots/connect.png) | [![Dashboard with simulated device data](docs/images/screenshots/overview.png)](docs/images/screenshots/overview.png) |
-| **Goggles 3 · Mods** | **Goggles 3 · Analog FPV** |
-| [![Mods on the goggles](docs/images/screenshots/goggles-mods.png)](docs/images/screenshots/goggles-mods.png) | [![Analog FPV on the goggles](docs/images/screenshots/goggles-analog.png)](docs/images/screenshots/goggles-analog.png) |
-
-The two lower images are device captures cropped to the TWGlass menu. The web dashboard uses
-demo data. See the [full mod library](docs/images/screenshots/library.png) and the mobile
-[home page](docs/images/screenshots/phone.png) and [dashboard](docs/images/screenshots/phone-overview.png).
 
 ## Included mods
 

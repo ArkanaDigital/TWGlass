@@ -12,7 +12,11 @@ The TW mark, Bromo artwork, web layout, installable app, goggles menus, analog c
 and CLI identify TWGlass. Existing paths, protocol identifiers and mod data remain compatible.
 The earlier SDK and core entries below document the upstream lineage.
 
-The console opens with the selected pane already drawn, accepts fresh joystick presses
+The console slides in from the right. Left or OK opens a category or a mod page.
+The translucent panels use gold focus outlines. The compact analog reception HUD keeps
+the existing channel, antenna and signal colours. See the [interactive preview](https://twglass.arkana.app/#goggles).
+
+The console accepts fresh joystick presses
 as soon as it takes input and repaints changed rows during navigation. Confirmation
 buttons and picker rows update in place. See the [Goggles 3 measurements](docs/safety.md#console-rendering-under-analog-load).
 
