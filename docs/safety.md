@@ -48,6 +48,14 @@ synthetic screen share. Reassembled packets decoded to 1280 × 720. No physical 
 display, latency, RF performance, or new G3 identity check has been verified on hardware.
 The historical G3 results below apply to their respective builds.
 
+### Goggles 2 analog bench
+
+The [standalone G2 tools](../mods/analog/g2/README.md) use an already configured Linux
+SDR input in read-only mode. A successful probe checks the driver interface only. The
+tools do not select a channel, replace the stock display, install firmware or start on boot.
+There is no verified G2 firmware version for internal analog reception. The tests used
+synthetic samples, a simulated driver and an SDL surface. Keep this build on the bench.
+
 ### N3 decoder
 
 With an Android NDK, `./tg web` builds a separate ARM64 decoder from the TWGlass FM/CVBS

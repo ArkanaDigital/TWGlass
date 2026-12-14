@@ -43,6 +43,9 @@ On Goggles 2 open **More → DJI Virtual Flight**. On a Mac use USB-A to USB-C.
 Choose **Connect display → Test picture**. If the moving bar is visible, choose **Stop video → Share screen**.
 The 720p stream has no audio or head tracking. Both new paths have [simulation coverage only](docs/safety.md#multi-device-web-preview).
 
+The separate [Goggles 2 internal analog bench](mods/analog/g2/README.md) tests FM decoding
+and a local picture on Linux. Radio input and panel output on a physical G2 remain unverified.
+
 For the Goggles 2 standalone tools, **Enable root ADB** writes the marker the goggles read at
 boot (`V01.05` only), then power-cycle them; **Return to stock mode** removes it and restarts
 them. Root ADB is permanent until removed, and DJI's updater does not see the goggles while it
