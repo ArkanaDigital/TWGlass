@@ -271,6 +271,11 @@ priority looks five times a second, redraws only when something shown changed an
 takes no lock of the picture's threads. Settings > Analog FPV: Reception HUD (Right, Left, Off) and HUD size; a change
 shows within a second.
 
+At Medium, the goggles glyph measures about 38 × 36 pixels including its antennas.
+The signal bars use the same scale on a 4:3 or widescreen picture. On the right of
+a 4:3 picture the glyph lines up beneath the recorder icon. The four size choices
+keep their original names and the saved selection is unchanged.
+
 - Place: in the black bar beside a 4:3 picture, clear of the flight controller's OSD and, on the right, of DJI's
   recording time, messages and battery. A picture as wide as the screen has no such bar: there it is a strip over the picture.
 - Antennas: those in use are lit. With all four combined each has the bars of its own power; with two, both have the

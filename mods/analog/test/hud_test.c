@@ -116,7 +116,18 @@ int main(void) {
     g3h_update_cache(&cache, &p);
     CHECK(hud_publish(&out, &cache) == 1);
     tg_popup_hdr *h = out.map;
-    CHECK(h && h->magic == TG_POPUP_MAGIC && h->w == 198 && h->h == 322 && h->x == 1701 && h->y == 455);
+    CHECK(h && h->magic == TG_POPUP_MAGIC && h->w == 123 && h->h == 228 && h->x == 1711 && h->y == 455);
+    /* Lit pixels, excluding the drop shadow. The glyph sits on the recorder axis. */
+    int left = h->w, right = 0, bars = 0;
+    for (int y = 0; y < 48; y++) for (int x = 0; x < h->w; x++) {
+        if ((tg_popup_pixels(h)[y * h->w + x] & 0xffffff) == 0) continue;
+        if (x < left) left = x;
+        if (x > right) right = x;
+    }
+    CHECK(h->x + (left + right) / 2 == 1772);
+    CHECK(right - left + 1 >= 36 && right - left + 1 <= 46);
+    for (int x = 0; x < h->w; x++) if ((tg_popup_pixels(h)[90 * h->w + x] & 0xffffff) == 0x34f5a4) bars++;
+    CHECK(bars >= 20 && bars <= 44);
     CHECK(h->seq == 2 && h->dx0 == 0 && h->dy0 == 0 && h->dx1 == h->w && h->dy1 == h->h);
     const ino_t first = inode(out.path);
     CHECK(first != 0);
@@ -136,7 +147,7 @@ int main(void) {
     d.hud_size = G3H_SIZE_LARGE; hud_params(&in, &d, &shown, &p);
     g3h_update_cache(&cache, &p);
     CHECK(hud_publish(&out, &cache) == 1);
-    CHECK(out.map->w == 218 && out.map->x == 1691);
+    CHECK(out.map->w == 146 && out.map->x == 1699);
     CHECK(inode(out.path) != first);                             /* a new file renamed into place */
     char tmp[300];
     snprintf(tmp, sizeof tmp, "%s.new", out.path);

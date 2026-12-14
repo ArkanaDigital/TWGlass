@@ -589,25 +589,27 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
     uint32_t *const fg = c->fg_tmp;
     int W, H;
 
+    /* Medium: the lit glyph and each set of bars are about 40-46 px wide, like the
+     * recorder and battery icons. Keep the labels legible independently of the glyph. */
+    static const float SCALE[G3H_SIZE_COUNT] = { 0.72f, 0.84f, 1.00f, 1.16f };
+    const float k = SCALE[size], icon_w = 52.0f * k;
     if (p->is_4_3) {
-        static const float SCALE[G3H_SIZE_COUNT] = { 0.84f, 1.00f, 1.10f, 1.16f };
-        const float k = SCALE[size], foot = (n ? 144.0f + 30.0f * (float)n : 134.0f) * k;
-        W = (int)(198.0f * k + 0.5f);
+        const float foot = (n ? 94.0f + 30.0f * (float)n : 84.0f) * k;
+        W = (int)(146.0f * k + 0.5f);
         H = (int)(foot + 58.0f * k + 0.5f);
         memset(fg, 0, (size_t)W * (size_t)H * 4u);
-        const float icon_w = 100.0f * k, mid = (float)W * 0.5f;
+        const float mid = (float)W * 0.5f;
         g3h_draw_design4_goggles(fg, W, H, mid - icon_w * 0.5f, 10.0f * k, icon_w, p->used, used > 1, acc, hi);
-        g3h_draw_text(fg, W, H, mid - g3h_measure_text(mtag, 14.5f * k) * 0.5f, 110.0f * k, mtag, 14.5f * k, 1.30f * k, acc, 0.96f);
-        for (int i = 0; i < n; i++) g3h_draw_ant(fg, W, H, p, rows[i], mid - 59.0f * k, (144.0f + 30.0f * (float)i) * k, k, acc);
+        g3h_draw_text(fg, W, H, mid - g3h_measure_text(mtag, 14.5f * k) * 0.5f, 60.0f * k, mtag, 14.5f * k, 1.30f * k, acc, 0.96f);
+        for (int i = 0; i < n; i++) g3h_draw_ant(fg, W, H, p, rows[i], mid - 49.0f * k, (94.0f + 30.0f * (float)i) * k, k, acc);
         g3h_draw_text(fg, W, H, mid - g3h_measure_text(p->channel, 23.0f * k) * 0.5f, foot + 4.0f * k, p->channel, 23.0f * k, 1.95f * k, hi, 1.0f);
         g3h_draw_text(fg, W, H, mid - g3h_measure_text(db_s, 13.5f * k) * 0.5f, foot + 36.0f * k, db_s, 13.5f * k, 1.20f * k, lo, 0.90f);
         /* the left bar is empty; in the right one DJI has the recording's line (to y 450), its messages (from y 678, "No
          * video signal" too: the panel is short then) and the battery (from y 970) */
-        c->main_x = p->side == G3H_SIDE_LEFT ? (240 - W) / 2 : 1680 + (240 - W) / 2;
+        c->main_x = p->side == G3H_SIDE_LEFT ? (240 - W) / 2 : 1772 - W / 2;
         c->main_y = p->side == G3H_SIDE_LEFT ? 540 - H / 2 : 455;
     } else {
-        static const float SCALE[G3H_SIZE_COUNT] = { 0.82f, 1.00f, 1.18f, 1.32f };
-        const float k = SCALE[size], col = 112.0f * k, x = 14.0f * k + col * (float)((n + 1) / 2);
+        const float col = 112.0f * k, x = 14.0f * k + col * (float)((n + 1) / 2);
         W = (int)(x + 200.0f * k + 0.5f);
         H = (int)(72.0f * k + 0.5f);
         memset(fg, 0, (size_t)W * (size_t)H * 4u);
@@ -618,7 +620,7 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
         g3h_draw_poly(fg, W, H, pill, 4, 0x050a10u, 0.56f, acc, 0.55f, 0.65f * k);
         g3h_draw_text(fg, W, H, px + 4.5f * k, 20.5f * k, mtag, 11.5f * k, 1.05f * k, acc, 1.0f);
         g3h_draw_text(fg, W, H, x, 44.5f * k, db_s, 13.0f * k, 1.15f * k, lo, 0.90f);
-        g3h_draw_design4_goggles(fg, W, H, x + 122.0f * k, 6.0f * k, 66.0f * k, p->used, used > 1, acc, hi);
+        g3h_draw_design4_goggles(fg, W, H, x + 122.0f * k, 14.0f * k, icon_w, p->used, used > 1, acc, hi);
         /* above DJI's battery, which is at the foot on the right */
         c->main_x = p->side == G3H_SIDE_LEFT ? 52 : 1868 - W;
         c->main_y = (p->side == G3H_SIDE_LEFT ? 1044 : 950) - H;
