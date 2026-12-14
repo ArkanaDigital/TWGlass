@@ -1,7 +1,7 @@
 // SELinux for host connections: goggles that booted stock are made permissive once, when the ADB
 // connection opens (docs/safety.md, I8). `setenforce 0` is not allowed there; toolya's method
 // writes the enforce byte of the kernel's selinux_state through busybox devmem.
-import { firmware, firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "./contract.ts";
+import { device, firmware, firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "./contract.ts";
 import { identify, requireInstaller } from "./targets.ts";
 import type { Device } from "./device.ts";
 
@@ -34,15 +34,21 @@ export const stayedEnforcing = (fw: FirmwareInfo | undefined) =>
   `SELinux stays enforcing: firmware ${fw?.version ?? "unknown"} has no known selinux_state address; ` +
   "status, logs and the shell work, installing and starting the mods don't";
 
-/** Once per ADB connection: records the firmware and makes SELinux permissive until the next
- *  reboot; `dev.permissive` is false when the switch did not take. Both are set only once it
- *  finished, so a transport can mark the mode unknown (`permissive` false, no `firmware`).
- *  `requireInstaller: false` lets the root commands connect to an N3, which the mod installer
- *  does not support (targets.ts `requireInstaller`). */
+/** Once per ADB connection: records the firmware and, on the installer's own model, makes
+ *  SELinux permissive until the next reboot; `dev.permissive` is false when the switch did
+ *  not take. Both are set only once it finished, so a transport can mark the mode unknown
+ *  (`permissive` false, no `firmware`). The kernel addresses are the Goggles 3's, so another
+ *  model (the N3, a Goggles 2, reached with `requireInstaller: false`) is left untouched: its
+ *  root shell answers under enforcing, and the mods are never installed there. */
 export async function connected(dev: Device, opts: { requireInstaller?: boolean } = {}): Promise<void> {
   const { model } = await identify(dev);
   if (opts.requireInstaller !== false) requireInstaller(model);
   const fw = firmwareInfo(firmwareFromBuild((await dev.sh("getprop ro.dji.build.version")).out.trim()));
+  dev.firmware = fw;
+  if (model !== device.platform) {
+    dev.permissive = true;   // not needed: no mod install, no runcon, no /vendor remount
+    return;
+  }
   let permissive = (await selinuxMode(dev)) === "Permissive";
   if (!permissive) {
     await dev.sh(devmemScript(fw));

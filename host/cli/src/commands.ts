@@ -746,8 +746,10 @@ register("adb", {
     }
 
     const { model, root } = await modelRoot(dev);
-    if (!root.persist)
-      throw new Error(`${targets[model].name} has no boot-ADB trigger to keep (it keeps its mods with \`tg boot on\`)`);
+    if (root.transport !== "blackbox")
+      throw new Error(`${targets[model].name} has no boot script to install: ${root.transport === "ssid"
+        ? `its root ADB is the ${markerPath(root)} marker, already permanent`
+        : "its ADB is session only (Goggles 3 keeps its mods with `tg boot on`)"}`);
     const usbDev = await findDji();
     if (!usbDev) throw new Error(unopenedReason(usbMod));
     const h = await handler(root, usbDev);

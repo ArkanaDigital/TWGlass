@@ -5,7 +5,7 @@
 // only; the 0x60–0x6F scan of unknown commands needs allowScan (Developer mode).
 import { device as contract, firmware, firmwareInfo, type FirmwareInfo } from "./contract.ts";
 import { adbCommand, classify, clientStringPayload, prefixed, replyNote, type RootReply } from "./blackbox.ts";
-import { G2Session, markerPath } from "./g2root.ts";
+import { G2Session, markerPath, type G2Firmware } from "./g2root.ts";
 import { enablePlan, makePkt, parseFrames, parseHandshake, type DumlFrame, type DumlPort } from "./duml.ts";
 import { sleep } from "./device.ts";
 import { platform, requireInstaller, rootTarget, targets, type RootTarget } from "./targets.ts";
@@ -252,12 +252,18 @@ export class N3Root {
 
 /** Goggles 2: write the marker the boot reads to pick its diagnostic (ADB) mode, with the
  *  firmware gate and the network name put back before returning (g2root.ts). */
-async function g2Enable(d: USBDevice, g2: G2Session, root: RootTarget, opts: EnableOpts): Promise<EnableResult> {
+async function g2Enable(d: USBDevice, g2: G2Session, root: RootTarget, opts: EnableOpts, probed?: G2Firmware): Promise<EnableResult> {
   const { log } = opts;
-  const fw = await g2.firmware().catch(async (e: unknown) => { await g2.close(); throw e; });
+  const fw = probed ?? await g2.firmware().catch(async (e: unknown) => { await g2.close(); throw e; });
   if (!fw) {
     await g2.close();
     throw new Error("the goggles did not report a firmware version");
+  }
+  // Another model answers a version request too: only a build the G2 contract names makes
+  // this a Goggles 2, so a stray reply can never send the network-name write to it.
+  if (!fw.known) {
+    await g2.close();
+    throw new Error(`the unit reports ${fw.build}, which is not a Goggles 2 build this procedure knows; nothing was written`);
   }
   if (!fw.supported) {
     await g2.close();
@@ -304,7 +310,13 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
     if (opts.installerOnly === false && g2?.transport === "ssid") {
       const pipe = resolvePipes(d, enablePlan(firmware.adb_cmd_id, []).ports)[0];
       const session = await G2Session.attach(d, pipe, g2).catch(() => null);
-      if (session) return g2Enable(d, session, g2, opts);
+      if (session) {
+        // Only a build the G2 contract names takes over; another model that merely answered
+        // the version request keeps the original error, which names the real problem.
+        const probed = await session.firmware().catch(() => null);
+        if (probed?.known) return g2Enable(d, session, g2, opts, probed);
+        await session.close().catch(() => {});
+      }
     }
     await d.close().catch(() => {});
     throw e;
@@ -318,7 +330,11 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
       if (g2?.transport === "ssid") {
         await d.releaseInterface(live.iface).catch(() => {});
         const session = await G2Session.attach(d, live, g2).catch(() => null);
-        if (session) return g2Enable(d, session, g2, opts);
+        if (session) {
+          const probed = await session.firmware().catch(() => null);
+          if (probed?.known) return g2Enable(d, session, g2, opts, probed);
+          await session.close().catch(() => {});
+        }
       }
     }
     await d.close().catch(() => {});

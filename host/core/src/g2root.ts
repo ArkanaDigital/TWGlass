@@ -20,6 +20,8 @@ export interface G2Firmware {
   /** the build's name, e.g. V01.05 */
   name: string;
   build: string;
+  /** the contract names this build at all (a reply from another model does not) */
+  known: boolean;
   /** the contract lists this build for the procedure */
   supported: boolean;
 }
@@ -36,6 +38,7 @@ export function firmwareFromReply(reply: Uint8Array | null, target: RootTarget):
     minor,
     name: known?.name ?? `unknown (${minor})`,
     build: known?.build ?? `10.00.${minor}.??`,
+    known: !!known,
     supported: (target.works_on_minor ?? []).includes(minor),
   };
 }
@@ -154,6 +157,8 @@ export class G2Session {
   async enableRoot(log: (s: string) => void): Promise<{ firmware: G2Firmware; ssid: string }> {
     const firmware = await this.firmware();
     if (!firmware) throw new Error("the goggles did not report a firmware version");
+    if (!firmware.known)
+      throw new Error(`the unit reports ${firmware.build}, which is not a Goggles 2 build; nothing was written`);
     if (!firmware.supported)
       throw new Error(`firmware ${firmware.name} (${firmware.build}) does not take this procedure; it is reported on ${(this.target.works_on_minor ?? []).map((m) => this.target.firmware_builds?.[String(m)]?.name ?? m).join(", ")} only`);
     const original = await this.ssid();

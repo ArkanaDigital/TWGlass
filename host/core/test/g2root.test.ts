@@ -18,10 +18,12 @@ const root = rootTarget("zv900")!;
 test("the version reply names the build and only the listed one takes the procedure", () => {
   const reply = new Uint8Array(22);
   reply[19] = 70;
-  assert.deepEqual(firmwareFromReply(reply, root), { minor: 70, name: "V01.05", build: "10.00.70.96", supported: true });
+  assert.deepEqual(firmwareFromReply(reply, root), { minor: 70, name: "V01.05", build: "10.00.70.96", known: true, supported: true });
   reply[19] = 81;
   assert.equal(firmwareFromReply(reply, root)?.supported, false);
   assert.equal(firmwareFromReply(reply, root)?.name, "V01.14");
+  reply[19] = 42;
+  assert.equal(firmwareFromReply(reply, root)?.known, false, "a reply from another model is not a G2 build");
   assert.equal(firmwareFromReply(reply.subarray(0, 19), root), null);
   assert.equal(firmwareFromReply(null, root), null);
 });
@@ -50,8 +52,8 @@ test("the marker is read and removed over ADB", async () => {
 });
 
 /** A Goggles 2 in normal mode: the identity XML, then the module commands the flow uses. */
-function fakeG2({ minor = 70, ssid = "FieldNet" } = {}) {
-  const identity = new TextEncoder().encode(`<dji><device id="zv900" formal="V01.05"/></dji>`);
+function fakeG2({ minor = 70, ssid = "FieldNet", identityHtml = `<dji><device id="zv900" formal="V01.05"/></dji>` } = {}) {
+  const identity = new TextEncoder().encode(identityHtml);
   const queue: Uint8Array[] = [];
   const writes: Uint8Array[] = [];
   let current = ssid;
@@ -126,4 +128,25 @@ test("the G2 fallback is not used by the installer's generic Connect", async () 
     /no way to enable ADB/,
   );
   assert.equal(writes.filter((b) => b[5] === 0xbc && b[9] === 0x00 && b[10] === 0x01).length, 0, "no version command was sent");
+});
+
+test("a version reply that is not a Goggles 2 build is refused before any write", async () => {
+  const { usb, writes } = fakeG2({ minor: 42 });
+  await assert.rejects(
+    enableAdb({} as USB, { pick: async () => usb, log: () => {}, installerOnly: false, confirmFirmware: async () => assert.fail("must be refused before confirmation") }),
+    /not a Goggles 2 build this procedure knows/,
+  );
+  assert.equal(ssidWrites(writes).length, 0, "no network name was written");
+  assert.equal(usb.opened, false);
+});
+
+test("a tool connection keeps the identity error when the probe is not a G2 build", async () => {
+  // The identity answers without a model; the version request answers, but not with a G2 build.
+  const { usb, writes } = fakeG2({ minor: 42, identityHtml: "<dji><device/></dji>" });
+  await assert.rejects(
+    enableAdb({} as USB, { pick: async () => usb, log: () => {}, installerOnly: false, confirmFirmware: async () => true }),
+    /no way to enable ADB/,
+  );
+  assert.equal(ssidWrites(writes).length, 0, "no network name was written");
+  assert.equal(usb.opened, false);
 });
