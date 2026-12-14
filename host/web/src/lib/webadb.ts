@@ -110,6 +110,20 @@ export class WebAdbDevice implements Device {
     return dev;
   }
 
+  /** Explicit choice even if the browser already holds a grant for a different pair.
+   * This session has no installer, setup or automatic reconnect. */
+  static async pickReceiver() {
+    const d = await manager().requestDevice({ filters });
+    if (!d) throw new Error("Select an N3 with an authorized ADB session.");
+    const adb = await open(d);
+    const dev = new WebAdbDevice(adb, d.serial, d.raw);
+    return {
+      sh: (cmd: string) => dev.sh(cmd),
+      bytes: (cmd: string) => adb.subprocess.noneProtocol.spawnWait(cmd),
+      close: () => dev.close(),
+    };
+  }
+
   async sh(cmd: string): Promise<ShellResult> {
     return parseRc(await this.adb.subprocess.noneProtocol.spawnWaitText(wrapRc(cmd)));
   }
