@@ -16,7 +16,7 @@ function fake() {
     seq: 1, model: "e3t_zv300", build: "29024", stale: false, torn: false, writes: [] as string[],
     async close() {},
     async sh(cmd: string) {
-      if (cmd.startsWith("getprop")) return { code: 0, out: [this.model, this.model, this.build].join("\n") };
+      if (cmd.startsWith("getprop")) return { code: 0, out: [this.model, this.model, this.build, "arm64-v8a", "", "", ""].join("\n") };
       this.writes.push(cmd);
       return { code: 0, out: "" };
     },

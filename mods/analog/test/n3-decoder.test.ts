@@ -62,8 +62,7 @@ test("install, verify, decode and remove in an isolated shell without a receiver
   let corrupt = false, uploads = 0;
   const decoder = n3Decoder({
     async sh(cmd) {
-      if (cmd === "getprop ro.product.cpu.abi") return { code: 0, out: "arm64-v8a" };
-      if (cmd.startsWith("getprop")) return { code: 0, out: "e3t_zv300\nzv300\n29024" };
+      if (cmd.startsWith("getprop")) return { code: 0, out: "e3t_zv300\nzv300\n29024\narm64-v8a\n01.00.0900\n\n" };
       const r = spawnSync("sh", ["-c", local(cmd)], { encoding: "utf8" });
       return { code: r.status ?? -1, out: r.stdout };
     },
@@ -78,13 +77,13 @@ test("install, verify, decode and remove in an isolated shell without a receiver
       return r.stdout;
     },
   }, sha);
-  assert.equal(await decoder.present(), false);
+  assert.deepEqual(await decoder.status(), { installed: false, firmware: "01.00.0900" });
   corrupt = true;
   await assert.rejects(decoder.install(binary), /Verification failed/);
   assert.deepEqual(readdirSync(dir), ["decoder"]);
   corrupt = false;
   verifyPattern(await decoder.install(binary), true);
-  assert.equal(await decoder.present(), true);
+  assert.equal((await decoder.status()).installed, true);
   verifyPattern(await decoder.install(binary), true);
   assert.equal(uploads, 2);
   verifyPattern(await decoder.decode("phase8", pattern(false)), false);

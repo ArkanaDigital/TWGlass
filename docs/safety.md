@@ -53,6 +53,13 @@ The historical G3 results below apply to their respective builds.
 With an Android NDK, `./tg web` builds a separate ARM64 decoder from the TWGlass FM/CVBS
 code. On a Goggles N3 development session with authorized USB debugging, **Connect N3**
 checks the model, incremental build, ABI and access to the SDR input without writing files.
+The N3 connection adapts [OpenN3Display's compatibility check](https://github.com/nitinbngowda/OpenN3Display/blob/016d653b10208eb74a65771df4c1348b0698a79f/src/openn3display/compat.py).
+After USB authorization, TWGlass waits up to four seconds for a read-only identity reply.
+It checks both DJI version properties and falls back to the Android display ID when both
+are empty. Conflicting or unsupported DJI versions stop setup. If no version is reported,
+the page says so and still requires the N3 device ID, build `29024` and ARM64 ABI for the
+decoder. The readiness check never retries a write or changes the USB mode.
+
 **Install & test decoder** verifies the site's
 SHA-256 digest and tests two synthetic inputs before publishing the file in temporary storage.
 It has no boot entry. **Remove decoder** deletes only the verified copy for the current site build.

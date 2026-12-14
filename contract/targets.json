@@ -4,6 +4,7 @@
     "name": "Goggles N3",
     "firmware": "01.00.0900",
     "incremental": "29024",
+    "adb": { "readyMs": 4000, "retryMs": 200 },
     "analog": {
       "decoder": {
         "prefix": "/data/local/tmp/twglass-n3-",

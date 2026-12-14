@@ -143,7 +143,7 @@ export async function stockIdentity(d: USBDevice) {
   await d.open();
   try {
     if (!d.configuration) await d.selectConfiguration(1);
-    if (adbInterfacePresent(d)) throw new Error("ADB is already active. Use Connect receiver.");
+    if (adbInterfacePresent(d)) throw new Error("USB debugging is already active. Choose Connect N3.");
     const { identity } = await readIdentity(d);
     return { model: platform(identity.device ?? ""), version: identity.firmware };
   } finally { await d.close().catch(() => {}); }

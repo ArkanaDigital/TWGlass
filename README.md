@@ -25,8 +25,8 @@ or push the joystick left from the home screen. [Preview the menu and reception 
 | [Goggles 2](docs/images/screenshots/g2.png) · experimental | PC Display over stock DJI Virtual Flight | Desktop Chrome or Edge, H.264 encoding, USB data cable |
 
 On a stock N3 start with **Check stock firmware**. It reads the model and version and closes USB.
-With USB debugging already authorized, choose **Connect N3** to check for a readable SDR input
-before installation. **Install & test decoder** installs TWGlass in temporary storage and
+With USB debugging already authorized, go straight to **Connect N3**. It checks the build,
+firmware and SDR input before installation. **Install & test decoder** installs TWGlass in temporary storage and
 checks synthetic NTSC and PAL signals. You can also test a recording. These tests run without
 installing OpenN3Display. Radio reception requires a separate check.
 

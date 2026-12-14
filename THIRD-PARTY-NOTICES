@@ -505,9 +505,15 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ===================================================================
-OpenN3Display (mods/analog/n3/nv12.h)
+OpenN3Display (mods/analog/n3/nv12.h, mods/analog/web/n3.ts)
 ===================================================================
 Copyright (c) 2026 OpenN3Display Contributors
+Adapted ADB readiness polling and firmware normalization for the authorized
+WebUSB session. TWGlass also requires a matching incremental build and checks
+for conflicting DJI version properties.
+https://github.com/nitinbngowda/OpenN3Display/blob/016d653b10208eb74a65771df4c1348b0698a79f/src/openn3display/compat.py
+https://github.com/nitinbngowda/OpenN3Display/blob/016d653b10208eb74a65771df4c1348b0698a79f/src/openn3display/device.py
+
 Adapted the BT.601 matrix and NEON chroma averaging from n3_analog_disp.c
 for unscaled NV12 over USB. The MIT notice is in host/web/static/OpenN3Display-MIT.txt
 and in the standalone N3 Android executable.

@@ -1,6 +1,6 @@
 // Host adapter for the OpenN3Display SHM3 v1 frame and command interfaces.
 // The receiver owns the radio, decoder, in-goggles display and return to DJI.
-import { identify, targets } from "#core/targets.ts";
+import { platform, targets } from "#core/targets.ts";
 import { shq, sleep, type Device } from "#core/device.ts";
 
 const profile = targets.zv300;
@@ -40,10 +40,51 @@ export function header(bytes: Uint8Array) {
 
 export type Reception = ReturnType<typeof header>;
 
+// Adapted from OpenN3Display's compat.py and wait_for_adb_ready (MIT).
+// Only retry read-only identity requests on the selected, authorized session.
+const identityQuery = [
+  "ro.product.device", "ro.product.name", "ro.build.version.incremental", "ro.product.cpu.abi",
+  "dji.prop.external_version", "ro.dji.version", "ro.build.display.id",
+].map(key => `getprop ${key}`).join(" && ");
+
+async function readIdentity(dev: Pick<Device, "sh">) {
+  const { readyMs, retryMs } = profile.adb;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("N3 USB debugging timed out. Check authorization and reconnect.")), readyMs);
+  });
+  try {
+    for (;;) {
+      const r = await Promise.race([dev.sh(identityQuery), deadline]);
+      if (r.code > 0) throw new Error("Could not read N3 identity over USB debugging.");
+      if (r.code === 0 && r.out.trim()) return r.out.split(/\r?\n/).map(s => s.trim());
+      await Promise.race([sleep(retryMs), deadline]);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function firmwareVersions(raw: string) {
+  return Array.from(raw.matchAll(/(?<![\w.])(\d{2}\.\d{2}\.\d{2})\.?(\d{2})(?![\w.])/g), m => m[1] + m[2]);
+}
+
 export async function checkModel(dev: Pick<Device, "sh">) {
-  const id = await identify(dev);
-  if (id.model !== "zv300" || id.incremental !== profile.incremental)
+  const [model, name, build, abi, external, dji, display] = await readIdentity(dev);
+  const other = platform(name ?? "");
+  if (platform(model) !== "zv300" || (other && other !== "zv300") || build !== profile.incremental)
     throw new Error(`N3 Analog requires Goggles N3 ${profile.firmware} (build ${profile.incremental}).`);
+  if (display === undefined) throw new Error("Incomplete N3 identity. Reconnect and try again.");
+  const versions = [external, dji].flatMap(value => {
+    const matches = firmwareVersions(value);
+    if (value && !matches.length) throw new Error("Unrecognized N3 firmware version. Check stock firmware.");
+    return matches;
+  });
+  // The Android display ID is a fallback. It can describe a different component.
+  if (!versions.length) versions.push(...firmwareVersions(display));
+  if (versions.some(v => v !== profile.firmware))
+    throw new Error(`Firmware mismatch. N3 Analog requires ${profile.firmware}.`);
+  return { abi, firmware: versions[0] ?? null };
 }
 
 export function unpackField(data: Uint8Array, rows: number) {

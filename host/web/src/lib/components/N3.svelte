@@ -5,7 +5,7 @@
   import { targets } from "#core/targets.ts";
   import { device } from "#core/contract.ts";
   import { stockIdentity } from "#core/usb.ts";
-  import { antennas, channels, connectReceiver, modes, type Receiver, type Reception } from "#mods/analog/web/n3.ts";
+  import { antennas, channels, connectReceiver, firmwareVersions, modes, type Receiver, type Reception } from "#mods/analog/web/n3.ts";
   import { n3Decoder } from "#mods/analog/web/n3install.ts";
   import { sampleBytes } from "#mods/analog/web/decoder.ts";
 
@@ -13,6 +13,7 @@
   const { captureMs, rate, timeoutMs } = targets.zv300.analog.decoder;
   let decoder = $state.raw<ReturnType<typeof n3Decoder>>();
   let installed = $state(false);
+  let firmware = $state<string | null>(null);
   let input = $state("");
   let preview = $state.raw<AbortController>();
   let receiver: Receiver | undefined;
@@ -35,6 +36,7 @@
     receiver = controller = reading = undefined;
     decoder = undefined;
     installed = false;
+    firmware = null;
     captured = false;
     message = "";
   }
@@ -121,9 +123,10 @@
         if (ended) return;
         const { model, version } = await stockIdentity(usb);
         if (model !== "zv300") throw new Error("Goggles N3 could not be verified. Check the selected device.");
-        message = version === targets.zv300.firmware
-          ? `Goggles N3 · ${version}. Firmware matches. USB debugging and radio access were not tested.`
-          : `Goggles N3 · ${version ?? "unknown firmware"}. This firmware is unverified.`;
+        const versions = firmwareVersions(version ?? "");
+        message = versions.length === 1 && versions[0] === targets.zv300.firmware
+          ? `Goggles N3 · ${versions[0]}. Firmware matches. USB debugging and radio access were not tested.`
+          : "Goggles N3 · This firmware is unverified.";
       } else if (action === "decoder" || action === "connect") {
         if (action === "decoder" && typeof VideoFrame === "undefined")
           throw new Error("This browser needs WebCodecs to display N3 video. Use a recent Chrome or Edge.");
@@ -132,7 +135,9 @@
         receiver = dev;
         if (action === "decoder") {
           const local = n3Decoder(dev, sha);
-          installed = await local.present();
+          const status = await local.status();
+          installed = status.installed;
+          firmware = status.firmware;
           input = await local.input(installed);
           if (!ended) decoder = local;
           return;
@@ -188,10 +193,11 @@
 </script>
 
 <div class="stack">
-  <span class="eyebrow">Experimental · {targets.zv300.firmware}</span>
+  <span class="eyebrow">Experimental · {decoder ? "USB debugging connected" : `Requires ${targets.zv300.firmware}`}</span>
   <h2>{controller ? "Internal analog receiver" : "Analog FPV"}</h2>
   {#if decoder}
     <strong>TWGlass decoder · {installed ? "Installed" : "Not installed"}</strong>
+    <p class="small muted">Build {targets.zv300.incremental} · {firmware ? `Firmware ${firmware}` : "Firmware version unavailable"}</p>
     {#if input === "READY"}
       <p>Compatible SDR input. Preview the current channel in this browser at up to {1000 / captureMs} fields/s. Bench use only.</p>
     {:else if input === "CANDIDATE"}

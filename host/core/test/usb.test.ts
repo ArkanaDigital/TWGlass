@@ -42,6 +42,14 @@ test("stock N3 identification closes USB after the read-only handshake", async (
   assert.deepEqual(sent, enablePlan(firmware.adb_cmd_id, []).handshake.slice(0, 1));
 });
 
+test("a debugging session is directed to Connect N3 without changing USB mode", async () => {
+  const { usb, sent } = stock("zv300");
+  Object.assign(usb, fakeDevice([bulkIf(4, 4, 5, [0xff, 0x42, 1])]));
+  await assert.rejects(stockIdentity(usb), /Connect N3/);
+  assert.equal(usb.opened, false);
+  assert.equal(sent.length, 0);
+});
+
 test("a G3 reaches the existing firmware prompt and can decline without changing USB mode", async () => {
   const { usb, sent } = stock("zv902");
   let asked = false;

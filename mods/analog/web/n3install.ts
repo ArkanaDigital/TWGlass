@@ -11,9 +11,9 @@ interface DecoderDevice extends Pick<Device, "sh" | "push"> {
 }
 
 async function checkTarget(dev: DecoderDevice) {
-  await checkModel(dev);
-  const abi = await dev.sh("getprop ro.product.cpu.abi");
-  if (abi.code || abi.out.trim() !== profile.abi) throw new Error("Cannot verify the N3 CPU architecture.");
+  const { abi, firmware } = await checkModel(dev);
+  if (abi !== profile.abi) throw new Error("Cannot verify the N3 CPU architecture.");
+  return firmware;
 }
 
 // Only the exact executable paired with this site can be run or removed.
@@ -24,12 +24,12 @@ export function n3Decoder(dev: DecoderDevice, sha: string) {
   const verify = (path: string) =>
     `test -f ${path} && test ! -L ${path} && test -x ${path} && test "$(sha256sum < ${path} | cut -c1-64)" = ${sha}`;
 
-  async function present() {
-    await checkTarget(dev);
+  async function status() {
+    const firmware = await checkTarget(dev);
     const r = await dev.sh(`if test ! -e ${file} && test ! -L ${file}; then echo absent; else ${verify(file)} && echo verified; fi`);
     if (r.code || !["absent", "verified"].includes(r.out.trim()))
       throw new Error("Could not verify the decoder on this N3. No file was replaced.");
-    return r.out.trim() === "verified";
+    return { installed: r.out.trim() === "verified", firmware };
   }
 
   async function decode(path: string, format: Format, input: Uint8Array) {
@@ -47,7 +47,7 @@ export function n3Decoder(dev: DecoderDevice, sha: string) {
   }
 
   return {
-    present,
+    status,
     async input(installed: boolean) {
       await checkTarget(dev);
       const source = shq(profile.source);
@@ -74,7 +74,7 @@ export function n3Decoder(dev: DecoderDevice, sha: string) {
     async install(binary: Uint8Array) {
       if (!binary.length || await sha256Hex(binary) !== sha)
         throw new Error("N3 decoder checksum mismatch. Reload the page.");
-      if (await present()) return test(file);
+      if ((await status()).installed) return test(file);
       // Do not publish a partial or untested executable. A hard link also refuses to overwrite.
       const tmp = profile.prefix + crypto.randomUUID() + ".part";
       const stage = shq(tmp);
@@ -83,7 +83,7 @@ export function n3Decoder(dev: DecoderDevice, sha: string) {
         const frame = await test(stage);
         await checkTarget(dev);
         const result = await dev.sh(`${verify(stage)} && ln ${stage} ${file}`);
-        if (result.code || !await present()) throw new Error("N3 decoder installation could not be confirmed.");
+        if (result.code || !(await status()).installed) throw new Error("N3 decoder installation could not be confirmed.");
         return frame;
       } finally {
         await checkTarget(dev);
@@ -96,7 +96,7 @@ export function n3Decoder(dev: DecoderDevice, sha: string) {
     async remove() {
       await checkTarget(dev);
       const result = await dev.sh(`${verify(file)} && rm ${file}`);
-      if (result.code || await present()) throw new Error("Could not confirm removal of this N3 decoder.");
+      if (result.code || (await status()).installed) throw new Error("Could not confirm removal of this N3 decoder.");
     },
   };
 }
