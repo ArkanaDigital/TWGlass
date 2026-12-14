@@ -1,6 +1,5 @@
 // A short recording goes directly to stdin. The decoder never stores it on the goggles.
 import { targets } from "#core/targets.ts";
-import { unpackField } from "./n3.ts";
 
 const { rate, captureMs } = targets.zv300.analog.decoder;
 export type Format = "phase8" | "cs16";
@@ -17,10 +16,13 @@ function fieldHeight(bytes: Uint8Array) {
   throw new Error("The N3 decoder did not return a picture.");
 }
 
+const width = 640;
+const fieldBytes = (height: number) => width * height * 3 / 2;
 export function decodedField(bytes: Uint8Array) {
   const height = fieldHeight(bytes);
   if (!height) throw new Error("No stable video sync in this recording.");
-  return { standard: height === 240 ? "NTSC" : "PAL", ...unpackField(bytes.subarray(4), height) };
+  if (bytes.length !== 4 + fieldBytes(height)) throw new Error("Incomplete frame transfer.");
+  return { standard: height === 240 ? "NTSC" : "PAL", width, height, nv12: bytes.subarray(4) };
 }
 
 // ADB can split a header or coalesce fields. Only buffer one bounded picture.
@@ -37,7 +39,7 @@ export async function* previewFields(stream: AsyncIterable<Uint8Array>) {
       if (packet === header) {
         const rows = fieldHeight(header);
         if (rows) {
-          packet = new Uint8Array(4 + 640 * rows * 4);
+          packet = new Uint8Array(4 + fieldBytes(rows));
           packet.set(header);
           continue;
         }
@@ -76,7 +78,7 @@ export function pattern(pal: boolean) {
 
 export function verifyPattern(frame: ReturnType<typeof decodedField>, pal: boolean) {
   const mid = frame.width * frame.height / 2;
-  const pixel = (x: number) => frame.rgba[(mid + x) * 4];
+  const pixel = (x: number) => frame.nv12[mid + x];
   if (frame.standard !== (pal ? "PAL" : "NTSC") || pixel(160) < 180 || pixel(480) > 70)
     throw new Error("The decoder returned an unexpected test picture.");
 }

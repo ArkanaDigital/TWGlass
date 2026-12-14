@@ -27,11 +27,11 @@ or push the joystick left from the home screen. [Preview the menu and reception 
 On a stock N3 start with **Check stock firmware**. It reads the model and version and closes USB.
 With USB debugging already authorized, choose **Connect N3** to check for a readable SDR input
 before installation. **Install & test decoder** installs TWGlass in temporary storage and
-checks synthetic NTSC and PAL signals. You can also test a recording. These tests work without
-OpenN3Display and say nothing about radio reception.
+checks synthetic NTSC and PAL signals. You can also test a recording. These tests run without
+installing OpenN3Display. Radio reception requires a separate check.
 
 **Start preview** appears only if a preconfigured V4L2 SDR passes the decoder's checks.
-The bench preview runs in the browser. TWGlass cannot tune the N3 radio or put video on
+The bench preview uses WebCodecs in Chrome or Edge. TWGlass cannot tune the N3 radio or put video on
 the goggles display on its own. [Bench limits and removal](docs/safety.md#n3-decoder).
 
 **Connect receiver** is a separate option for an active [OpenN3Display](https://github.com/nitinbngowda/OpenN3Display) SHM3 session.

@@ -3,6 +3,7 @@
  * platform V4L2 SDR. Never set the radio's format, sample rate or channel. */
 #include "../view/fm_cvbs_demod.h"
 #include "../view/video.h"
+#include "nv12.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/videodev2.h>
@@ -16,7 +17,11 @@
 #define WINDOW ((N3_RATE / 1000u) * N3_CAPTURE_MS)
 static fm_cvbs_demod_t demod;
 static int16_t samples[CVBS_PIECE * 2];
-static uint32_t picture[CVBS_OUT_W * CVBS_OUT_H_MAX];
+#ifdef N3_NOTICES
+static const char notices[] __attribute__((used)) = N3_NOTICES;
+#endif
+_Static_assert(CVBS_OUT_W % 16 == 0 && CVBS_OUT_H_MAX % 2 == 0, "NV12 field dimensions");
+static uint8_t picture[CVBS_OUT_W * CVBS_OUT_H_MAX * 3 / 2];
 static unsigned pos, lines, good, locked, height;
 
 /* Keep the PLL running between pictures. Only publish a recent, completed
@@ -34,7 +39,7 @@ static int process(unsigned n, int iq) {
         if (pos + N3_RATE / 40u >= WINDOW && locked >= 2 &&
             (demod.out_h == 240 || demod.out_h == 288)) {
             height = demod.out_h;
-            memcpy(picture, demod.fb, CVBS_OUT_W * height * sizeof(*picture));
+            n3_nv12(demod.fb, picture, CVBS_OUT_W, height);
         }
     }
     if (pos < WINDOW) return 0;
@@ -44,9 +49,9 @@ static int process(unsigned n, int iq) {
         lines = good = locked = 0;
         if (fwrite("NONE", 1, 4, stdout) != 4) return 4;
     } else {
-        size_t pixels = CVBS_OUT_W * height;
+        size_t bytes = CVBS_OUT_W * height * 3 / 2;
         if (fwrite(height == 240 ? "NTSC" : "PAL ", 1, 4, stdout) != 4 ||
-            fwrite(picture, sizeof(*picture), pixels, stdout) != pixels) return 4;
+            fwrite(picture, 1, bytes, stdout) != bytes) return 4;
     }
     pos = height = 0;
     return fflush(stdout) ? 4 : 0;

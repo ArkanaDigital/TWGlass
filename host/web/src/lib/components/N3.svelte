@@ -57,14 +57,23 @@
     if (controller === active) timer = setTimeout(refresh, 1200);
   }
 
-  function show(frame: { width: number; height: number; rgba: Uint8ClampedArray }) {
+  function show(frame: { width: number; height: number } & ({ rgba: Uint8ClampedArray } | { nv12: Uint8Array })) {
     if (ended || !picture) return;
     if (picture.width !== frame.width) picture.width = frame.width;
     if (picture.height !== frame.height) picture.height = frame.height;
     const ctx = picture.getContext("2d")!;
-    const image = ctx.createImageData(frame.width, frame.height);
-    image.data.set(frame.rgba);
-    ctx.putImageData(image, 0, 0);
+    if ("nv12" in frame) {
+      const video = new VideoFrame(frame.nv12, {
+        format: "NV12", codedWidth: frame.width, codedHeight: frame.height,
+        timestamp: Math.round(performance.now() * 1000),
+        colorSpace: { matrix: "smpte170m", fullRange: false },
+      });
+      try { ctx.drawImage(video, 0, 0); } finally { video.close(); }
+    } else {
+      const image = ctx.createImageData(frame.width, frame.height);
+      image.data.set(frame.rgba);
+      ctx.putImageData(image, 0, 0);
+    }
     captured = true;
   }
 
@@ -116,6 +125,8 @@
           ? `Goggles N3 · ${version}. Firmware matches. USB debugging and radio access were not tested.`
           : `Goggles N3 · ${version ?? "unknown firmware"}. This firmware is unverified.`;
       } else if (action === "decoder" || action === "connect") {
+        if (action === "decoder" && typeof VideoFrame === "undefined")
+          throw new Error("This browser needs WebCodecs to display N3 video. Use a recent Chrome or Edge.");
         const dev = await WebAdbDevice.pickReceiver();
         if (ended) { await dev.close(); return; }
         receiver = dev;
@@ -139,8 +150,9 @@
           if (!response.ok) throw new Error("N3 decoder unavailable. Reload this site.");
           const binary = new Uint8Array(await response.arrayBuffer());
           if (ended || local !== decoder) return;
-          show(await local.install(binary));
+          const frame = await local.install(binary);
           installed = true;
+          show(frame);
         } else show(await local.test());
         input = await local.input(true);
         message = "NTSC and PAL tests passed. Showing the synthetic PAL field.";

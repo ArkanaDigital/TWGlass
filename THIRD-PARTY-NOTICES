@@ -504,6 +504,15 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+===================================================================
+OpenN3Display (mods/analog/n3/nv12.h)
+===================================================================
+Copyright (c) 2026 OpenN3Display Contributors
+Adapted the BT.601 matrix and NEON chroma averaging from n3_analog_disp.c
+for unscaled NV12 over USB. The MIT notice is in host/web/static/OpenN3Display-MIT.txt
+and in the standalone N3 Android executable.
+https://github.com/nitinbngowda/OpenN3Display/blob/016d653b10208eb74a65771df4c1348b0698a79f/device/analog-sdr/n3_analog_disp.c
+
 Manrope (host/web/src/manrope.woff2)
 Copyright 2019 The Manrope Project Authors (https://github.com/googlefonts/manrope)
 SIL Open Font License 1.1. Full text in host/web/static/manrope-OFL.txt.

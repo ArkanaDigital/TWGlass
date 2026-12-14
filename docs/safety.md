@@ -61,7 +61,11 @@ Keep USB connected throughout. An interrupted transfer can leave a temporary fil
 Recording mode reads the first 200 ms of a raw 15.36 MS/s recording. Use signed interleaved little-endian
 16-bit I/Q (`.cs16`) or unsigned 8-bit phase in turns of 1/256 (`.phase8`). The page sends
 these samples over USB to stdin and displays one field. No recording is stored by TWGlass.
-The decoder and preview run independently of OpenN3Display.
+The decoder and preview run without an OpenN3Display installation. The N3 build includes
+an adaptation of the [OpenN3Display color converter](https://github.com/nitinbngowda/OpenN3Display/blob/016d653b10208eb74a65771df4c1348b0698a79f/device/analog-sdr/n3_analog_disp.c)
+under its [MIT license](../host/web/static/OpenN3Display-MIT.txt). TWGlass sends unscaled
+BT.601 NV12 fields to WebCodecs. Video payloads are 230,400 bytes for NTSC and 276,480 for
+PAL, 62.5% smaller than the corresponding 32-bit ARGB fields.
 
 **Start preview** requires the first [Linux V4L2 SDR](https://docs.kernel.org/userspace-api/media/v4l/dev-sdr.html)
 input on the platform bus, readable with the existing session's permissions. TWGlass checks

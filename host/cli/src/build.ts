@@ -95,10 +95,13 @@ export function buildN3Decoder(root: string, ndk: string, dst: string) {
   const tc = toolchain(ndk);
   const { rate, captureMs, source, maxBuffer, timeoutMs } = targets.zv300.analog.decoder;
   const dir = join(root, "mods/analog");
+  const notices = ["mods/analog/view/LICENSE.OpenDJI", "host/web/static/OpenN3Display-MIT.txt"]
+    .map(path => readFileSync(join(root, path), "utf8")).join("\n");
   run(tc.cc, [tc.target, "-O3", "-std=gnu11", "-Wall", "-Wextra", "-fPIE", "-pie",
     "-fstack-protector-strong", "-D_FORTIFY_SOURCE=2", "-Wl,-z,relro,-z,now", "-Wl,--build-id=none",
     `-DN3_RATE=${rate}`, `-DN3_CAPTURE_MS=${captureMs}`,
     `-DN3_SOURCE=${JSON.stringify(source)}`, `-DN3_MAX_BUFFER=${maxBuffer}`, `-DN3_TIMEOUT_MS=${timeoutMs}`,
+    `-DN3_NOTICES=${JSON.stringify(notices)}`,
     join(dir, "n3/decoder.c"), join(dir, "view/fm_cvbs_demod.c"), "-o", dst]);
   run(tc.strip, ["--strip-all", dst]);
   checkElf(tc.readelf, dst, basename(dst));

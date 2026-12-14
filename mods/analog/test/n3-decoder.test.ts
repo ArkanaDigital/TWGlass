@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { targets } from "#core/targets.ts";
@@ -31,7 +31,9 @@ function run(input: Uint8Array, format: Format = "phase8") {
 for (const pal of [false, true]) {
   test(`standalone N3 decoder: ${pal ? "PAL" : "NTSC"} from phase and signed I/Q`, () => {
     const ph = pattern(pal);
-    verifyPattern(run(ph), pal);
+    const field = run(ph);
+    assert.equal(field.nv12.length, pal ? 276480 : 230400);
+    verifyPattern(field, pal);
     const sine = Int16Array.from({ length: 256 }, (_, i) => Math.round(12000 * Math.sin(i * Math.PI / 128)));
     const iq = new Int16Array(ph.length * 2);
     for (let i = 0; i < ph.length; i++) {
@@ -92,6 +94,21 @@ test("install, verify, decode and remove in an isolated shell without a receiver
   await assert.rejects(decoder.install(binary), /No file was replaced/);
   await assert.rejects(decoder.remove(), /removal/);
   assert.equal(uploads, 2);
+});
+
+const cross = ["aarch64-linux-gnu-gcc", "qemu-aarch64"].every(tool =>
+  spawnSync("sh", ["-c", `command -v ${tool}`]).status === 0);
+test("N3 BT.601 color bars and ARM64 chroma rounding", async t => {
+  const src = "mods/analog/test/n3-nv12.c", out = join(dir, "colors");
+  ccSanitized(out, src, ["-O3", "-DN3_SCALAR"]);
+  const reference = execFileSync(out);
+  assert.deepEqual([...reference.subarray(0, 10)], [16,16,235,235,82,82,144,144,41,41]);
+  const uv = 640 * 288;
+  assert.deepEqual([...reference.subarray(uv, uv + 10)], [128,128,128,128,90,240,54,34,240,110]);
+  await t.test("NEON matches every byte in a PAL field", { skip: cross ? false : "needs ARM64 cross tools" }, () => {
+    execFileSync("aarch64-linux-gnu-gcc", ["-O3", "-static", "-o", out, src]);
+    assert.ok(execFileSync("qemu-aarch64", [out]).equals(reference));
+  });
 });
 
 test("read-only N3 input probe and continuous sync, loss and recovery", async t => {
