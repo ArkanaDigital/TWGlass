@@ -1,10 +1,29 @@
 {
-  "zv902": { "name": "Goggles 3" },
+  "zv902": {
+    "name": "Goggles 3",
+    "root": { "transport": "duml", "adb_config": "acm,adb", "persist": false }
+  },
   "zv300": {
     "name": "Goggles N3",
     "firmware": "01.00.0900",
     "incremental": "29024",
     "adb": { "readyMs": 4000, "retryMs": 200 },
+    "root": {
+      "$comment": "How a stock N3 is switched to root ADB (docs/safety.md, N3 root ADB). source/destination/cmd_set/cmd_id/type are the DUML frame of the stock dji_blackbox log-export handler; dedup_prefix starts every client string so the handler's `busybox df | grep` fails before the shell runs it; adb_config is the USB configuration set afterwards; persist/script/scratch/log are the /cache/upgrade_test boot hook and where the host stages it.",
+      "transport": "blackbox",
+      "source": 10,
+      "destination": 93,
+      "cmd_set": 25,
+      "cmd_id": 49,
+      "type": 64,
+      "string_max": 254,
+      "dedup_prefix": "foo;",
+      "adb_config": "rndis,mass_storage,bulk,acm,adb",
+      "persist": true,
+      "script": "persist.sh",
+      "scratch": "/data/local/tmp/twglass-root",
+      "log": "/data/local/tmp/twglass-boot.log"
+    },
     "analog": {
       "decoder": {
         "prefix": "/data/local/tmp/twglass-n3-",

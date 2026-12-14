@@ -53,8 +53,39 @@ export function frame(body: Uint8Array | number[]): Uint8Array {
   return out;
 }
 
-export function makePkt(dst: number, cmdSet: number, cmdId: number, payload: number[], ack: number, seq: number): Uint8Array {
-  return frame([HOST, dst, seq & 0xff, (seq >> 8) & 0xff, ack, cmdSet, cmdId, ...payload]);
+export function makePkt(dst: number, cmdSet: number, cmdId: number, payload: number[], ack: number, seq: number, src = HOST): Uint8Array {
+  return frame([src, dst, seq & 0xff, (seq >> 8) & 0xff, ack, cmdSet, cmdId, ...payload]);
+}
+
+export interface DumlFrame {
+  src: number;
+  dst: number;
+  seq: number;
+  type: number;
+  cmdSet: number;
+  cmdId: number;
+  payload: Uint8Array;
+}
+
+/** Every complete DUML frame in a byte stream (a USB read may split or join them). Bytes
+ *  before a 0x55 are skipped; a frame that claims more than the buffer holds is left out
+ *  rather than guessed at. */
+export function parseFrames(blob: Uint8Array): DumlFrame[] {
+  const out: DumlFrame[] = [];
+  let i = 0;
+  while (i + 13 <= blob.length) {
+    if (blob[i] !== 0x55) { i++; continue; }
+    const len = blob[i + 1] | ((blob[i + 2] & 0x03) << 8);
+    if (len < 13 || i + len > blob.length) { i++; continue; }
+    out.push({
+      src: blob[i + 4], dst: blob[i + 5],
+      seq: blob[i + 6] | (blob[i + 7] << 8),
+      type: blob[i + 8], cmdSet: blob[i + 9], cmdId: blob[i + 10],
+      payload: blob.slice(i + 11, i + len - 2),
+    });
+    i += len;
+  }
+  return out;
 }
 
 export interface DumlPort { iface: number; epOut: number; epIn: number }

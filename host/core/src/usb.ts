@@ -4,15 +4,18 @@
 // package's WebUSB implementation in Node. Sends the firmware's known cmd_id
 // only; the 0x60–0x6F scan of unknown commands needs allowScan (Developer mode).
 import { device as contract, firmware, firmwareInfo, type FirmwareInfo } from "./contract.ts";
-import { enablePlan, parseHandshake, type DumlPort } from "./duml.ts";
+import { adbCommand, classify, clientStringPayload, prefixed, replyNote, type RootReply } from "./blackbox.ts";
+import { enablePlan, makePkt, parseFrames, parseHandshake, type DumlFrame, type DumlPort } from "./duml.ts";
 import { sleep } from "./device.ts";
-import { platform, requireInstaller } from "./targets.ts";
+import { platform, requireInstaller, rootTarget, targets, type RootTarget } from "./targets.ts";
 
 export interface EnableResult {
   alreadyEnabled: boolean;
   firmware: FirmwareInfo;
   deviceName?: string | null;
   cmdId?: number;
+  /** how the unit was switched: DJI's DUML ADB command, or the N3 log-export handler */
+  method?: "duml" | "blackbox";
 }
 
 export interface EnableOpts {
@@ -22,6 +25,9 @@ export interface EnableOpts {
   /** Called after the handshake; return false to stop before enabling. */
   confirmFirmware: (fw: FirmwareInfo) => Promise<boolean>;
   allowScan?: boolean;
+  /** Only models the mod installer supports (Goggles 3), as the generic Connect flow is:
+   *  the default refuses an N3 before any packet is sent. The N3 tools pass false. */
+  installerOnly?: boolean;
 }
 
 export class UsbClaimError extends Error {
@@ -149,6 +155,102 @@ export async function stockIdentity(d: USBDevice) {
   } finally { await d.close().catch(() => {}); }
 }
 
+/** The N3's log-export handler on the DUML interface: one command line per frame, run as
+ *  root in `dji_services` without ADB (blackbox.ts). Keeps the interface claimed so a run
+ *  of commands, as a persistence install needs, does not open and close USB each time. */
+export class N3Root {
+  readonly target: RootTarget;
+  private readonly d: USBDevice;
+  private readonly pipe: Pipe;
+  private seq = 0xe000;
+
+  private constructor(d: USBDevice, pipe: Pipe, target: RootTarget) {
+    for (const k of ["source", "destination", "cmd_set", "cmd_id", "type"] as const)
+      if (typeof target[k] !== "number")
+        throw new Error(`the contract has no ${k} for this model's log-export handler`);
+    this.d = d;
+    this.pipe = pipe;
+    this.target = target;
+  }
+
+  /** Open and claim the DUML pipe. `verify` reads the identity XML first and refuses a
+   *  unit that is not an N3: that is the stock mode, before the first command. An open
+   *  after ADB came up skips the read (same interface, ADB is one function more). */
+  static async open(d: USBDevice, target: RootTarget, opts: { verify: boolean; log?: (s: string) => void }): Promise<N3Root> {
+    if (d.opened) throw new Error("the goggles' USB connection is already open (close the other program)");
+    await d.open();
+    try {
+      if (!d.configuration) await d.selectConfiguration(1);
+      let pipe: Pipe;
+      if (opts.verify) {
+        const { live, identity } = await readIdentity(d, opts.log);
+        const model = platform(identity.device ?? "");
+        if (model !== "zv300") throw new Error(`${model ? targets[model].name : "This unit"} is not a Goggles N3; the log-export handler is the N3's way to ADB`);
+        pipe = live;
+      } else {
+        pipe = resolvePipes(d, enablePlan(firmware.adb_cmd_id, []).ports)[0];
+        await d.claimInterface(pipe.iface);
+      }
+      return new N3Root(d, pipe, target);
+    } catch (e) {
+      await d.close().catch(() => {});
+      throw e;
+    }
+  }
+
+  /** A handler on a pipe the caller already claimed (the enable path's identity read). */
+  static attach(d: USBDevice, pipe: Pipe, target: RootTarget): N3Root {
+    return new N3Root(d, pipe, target);
+  }
+
+  /** Run one command line through the handler (the contract's dedup prefix is added). */
+  async run(command: string): Promise<RootReply> {
+    const { destination: dst, cmd_set: cs, cmd_id: cid, type, source: src } = this.target;
+    const seq = this.seq++ & 0xffff;
+    const pkt = makePkt(dst!, cs!, cid!, clientStringPayload(this.target, prefixed(this.target, command)), type!, seq, src!);
+    try {
+      await this.d.transferOut(this.pipe.epOut, pkt as BufferSource);
+    } catch {
+      return "silent";
+    }
+    const frame = await this.readReply((f: DumlFrame) => f.seq === seq && f.src === dst && f.dst === src && f.cmdSet === cs && f.cmdId === cid);
+    return classify(frame?.payload ?? null);
+  }
+
+  /** Frames that arrive inside `ms`, stopping at the first that matches. */
+  private async readReply(match: (f: DumlFrame) => boolean, ms = 5000): Promise<DumlFrame | null> {
+    const chunks: Uint8Array[] = [];
+    let reading = true;
+    const reader = (async () => {
+      while (reading) {
+        try {
+          const r = await this.d.transferIn(this.pipe.epIn, 1024);
+          if (r.data?.byteLength) chunks.push(new Uint8Array(r.data.buffer.slice(r.data.byteOffset, r.data.byteOffset + r.data.byteLength)));
+        } catch { break; }
+        // a transport that answers at once (a fake, or a device with a backlog) must not
+        // turn this into a busy loop while the caller waits for its deadline
+        await sleep(5);
+      }
+    })();
+    const end = Date.now() + ms;
+    let found: DumlFrame | null = null;
+    while (!found && Date.now() < end) {
+      await sleep(50);
+      found = parseFrames(concat(chunks)).find(match) ?? null;
+    }
+    reading = false;
+    void reader;
+    return found;
+  }
+
+  async close(): Promise<void> {
+    try { await this.d.close(); } catch { /* re-enumerating */ }
+  }
+}
+
+/** Switch a stock unit to root ADB: DJI's own DUML command on Goggles 3, the log-export
+ *  handler on the N3 (the contract's `root` entry says which). Neither writes a partition;
+ *  a power-cycle returns the unit to how it booted. */
 export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResult> {
   const { log } = opts;
   const d = opts.pick ? await opts.pick() : await usb.requestDevice({ filters: [{ vendorId: contract.usb.vid }] });
@@ -163,14 +265,43 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
   let live: Pipe, identity: ReturnType<typeof parseHandshake>;
   try {
     ({ identity, live } = await readIdentity(d, log));
-    requireInstaller(platform(identity.device ?? ""));
   }
   catch (e) { await d.close().catch(() => {}); throw e; }
+  const model = platform(identity.device ?? "");
+  const root = rootTarget(model);
+  if (!root) {
+    await d.close().catch(() => {});
+    throw new Error(`${model ?? "Unrecognized goggles"}: the contract has no way to enable ADB on this model`);
+  }
+  // The generic Connect flow is the mod installer's: it only knows Goggles 3, and refuses
+  // anything else here, before a packet is sent (unchanged from before the N3 path).
+  if (opts.installerOnly !== false) {
+    try { requireInstaller(model); } catch (e) { await d.close().catch(() => {}); throw e; }
+  }
   const fw = firmwareInfo(identity.firmware ?? null);
   log(`firmware ${fw.version ?? "unknown"} (${fw.status})`);
-  if (!(await opts.confirmFirmware(fw))) {
+  let ok = false;
+  try { ok = await opts.confirmFirmware(fw); }
+  catch (e) { await d.close().catch(() => {}); throw e; }
+  if (!ok) {
     try { await d.close(); } catch { /* ignore */ }
     throw new Error("stopped before enabling ADB");
+  }
+
+  if (root.transport === "blackbox") {
+    log("enabling ADB through the N3 log-export handler…");
+    const reply = await N3Root.attach(d, live, root).run(adbCommand(root)).catch((e: unknown) => {
+      throw new Error(`the log-export handler: ${e instanceof Error ? e.message : String(e)}`);
+    });
+    try { await d.close(); } catch { /* re-enumerating */ }
+    if (reply !== "ran" && reply !== "silent")
+      throw new Error(`ADB was not enabled: ${replyNote(reply)}`);
+    // `sys.usb.config none` tears the gadget down before the handler can answer, so a lost
+    // reply is the expected case here; the caller checks that ADB actually came up.
+    log(reply === "silent"
+      ? "the USB configuration changed before the handler answered; the goggles reconnect in about 5 s"
+      : "ADB enabled; the goggles reconnect in about 5 s");
+    return { alreadyEnabled: false, firmware: fw, deviceName: d.productName, method: "blackbox" };
   }
 
   const plan = enablePlan(fw.adbCmdId, opts.allowScan ? firmware.scan_cmd_ids : []);
@@ -183,5 +314,5 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
   try { await d.close(); } catch { /* re-enumerating */ }
   if (cmdId === null) throw new Error("the goggles did not switch to ADB");
   log(`ADB enabled (cmd_id 0x${cmdId.toString(16)}); the goggles reconnect in about 5 s`);
-  return { alreadyEnabled: false, firmware: fw, deviceName: d.productName, cmdId };
+  return { alreadyEnabled: false, firmware: fw, deviceName: d.productName, cmdId, method: "duml" };
 }

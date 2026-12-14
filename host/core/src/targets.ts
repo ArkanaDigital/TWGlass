@@ -5,6 +5,33 @@ import type { Device } from "./device.ts";
 export { targets };
 export type Platform = keyof typeof targets;
 
+/** How a stock unit of this model gets root ADB before any install (contract `root`).
+ *  Goggles 3: the firmware's DUML ADB command. N3: the `dji_blackbox` log-export
+ *  handler, whose frame values and boot-ADB script this carries. */
+export interface RootTarget {
+  transport: "duml" | "blackbox";
+  /** the USB configuration the unit is switched to once ADB is enabled */
+  adb_config: string;
+  /** the N3 can keep ADB at every boot through /cache/upgrade_test */
+  persist: boolean;
+  source?: number;
+  destination?: number;
+  cmd_set?: number;
+  cmd_id?: number;
+  type?: number;
+  string_max?: number;
+  dedup_prefix?: string;
+  /** boot-ADB script file name in the cache trigger dir */
+  script?: string;
+  /** /data/local/tmp dir the host stages the script in */
+  scratch?: string;
+  log?: string;
+}
+
+export function rootTarget(model: Platform | null): RootTarget | null {
+  return model ? ((targets[model] as { root?: RootTarget }).root ?? null) : null;
+}
+
 // The three products can share USB IDs. Accept only a whole model ID.
 export function platform(id: string): Platform | null {
   const key = id.trim().toLowerCase().replace(/^e3t[ _-]/, "");

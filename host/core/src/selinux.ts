@@ -36,9 +36,12 @@ export const stayedEnforcing = (fw: FirmwareInfo | undefined) =>
 
 /** Once per ADB connection: records the firmware and makes SELinux permissive until the next
  *  reboot; `dev.permissive` is false when the switch did not take. Both are set only once it
- *  finished, so a transport can mark the mode unknown (`permissive` false, no `firmware`). */
-export async function connected(dev: Device): Promise<void> {
-  requireInstaller((await identify(dev)).model);
+ *  finished, so a transport can mark the mode unknown (`permissive` false, no `firmware`).
+ *  `requireInstaller: false` lets the root commands connect to an N3, which the mod installer
+ *  does not support (targets.ts `requireInstaller`). */
+export async function connected(dev: Device, opts: { requireInstaller?: boolean } = {}): Promise<void> {
+  const { model } = await identify(dev);
+  if (opts.requireInstaller !== false) requireInstaller(model);
   const fw = firmwareInfo(firmwareFromBuild((await dev.sh("getprop ro.dji.build.version")).out.trim()));
   let permissive = (await selinuxMode(dev)) === "Permissive";
   if (!permissive) {

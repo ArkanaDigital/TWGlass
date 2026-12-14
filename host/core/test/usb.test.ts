@@ -2,7 +2,7 @@
 // The DUML pipe follows interface 4's own endpoints in every USB mode.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { enablePlan } from "../src/duml.ts";
+import { enablePlan, frame } from "../src/duml.ts";
 import { device, firmware } from "../src/contract.ts";
 import { enableAdb, resolvePipes, stockIdentity } from "../src/usb.ts";
 
@@ -62,16 +62,87 @@ test("a G3 reaches the existing firmware prompt and can decline without changing
   assert.equal(usb.opened, false);
 });
 
-test("a non-G3 or unknown model never reaches G3 setup, even with developer options", async () => {
-  for (const id of ["zv300", "zv900", "zv902x", ""]) {
+test("an N3 reaches the firmware prompt only for the N3 tools (installerOnly: false)", async () => {
+  const { usb, sent } = stock("zv300");
+  let asked = false;
+  await assert.rejects(enableAdb({} as USB, {
+    pick: async () => usb, allowScan: true, log: () => {}, installerOnly: false,
+    confirmFirmware: async fw => { asked = true; assert.equal(fw.version, "01.00.0900"); return false; },
+  }), /stopped before/);
+  assert.equal(asked, true);
+  assert.equal(sent.length, 1);
+  assert.equal(usb.opened, false);
+});
+
+test("the generic Connect flow still stops an N3 before any packet, as it always did", async () => {
+  const { usb, sent } = stock("zv300");
+  await assert.rejects(enableAdb({} as USB, {
+    pick: async () => usb, allowScan: true, log: () => {},
+    confirmFirmware: async () => assert.fail("must stop before confirmation"),
+  }), /Goggles 3 only/);
+  assert.equal(sent.length, 1);
+  assert.equal(usb.opened, false);
+});
+
+test("Goggles 2 and an unknown model have no host-side ADB enable", async () => {
+  for (const id of ["zv900", "zv902x", ""]) {
     const { usb, sent } = stock(id);
     await assert.rejects(enableAdb({} as USB, {
       pick: async () => usb, allowScan: true, log: () => {},
       confirmFirmware: async () => assert.fail("must stop before confirmation"),
-    }), /Goggles 3 only/);
+    }), /no way to enable ADB/);
     assert.equal(sent.length, 1);
     assert.equal(usb.opened, false);
   }
+});
+
+/** An N3 that answers the identity read and then the log-export handler (`null`: the reply
+ *  is lost, as the USB switch makes it). */
+function n3(reply: number | null) {
+  const identity = new TextEncoder().encode(`<dji><device id="zv300" formal="01.00.0900"/></dji>`);
+  const sent: Uint8Array[] = [];
+  let answer: Uint8Array | null = null;
+  const usb = Object.assign(fakeDevice([bulkIf(4, 4, 5)]), {
+    vendorId: device.usb.vid, opened: false,
+    async open() { this.opened = true; },
+    async close() { this.opened = false; },
+    async claimInterface() {},
+    async transferIn() { const b = answer ?? identity; return { data: new DataView(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)) }; },
+    async transferOut(_: number, b: Uint8Array) {
+      sent.push(b);
+      if (b[9] === 0x19 && b[10] === 0x31 && reply !== null) answer = frame([0x5d, 0x0a, b[6], b[7], 0x40, 0x19, 0x31, reply]);
+    },
+  });
+  return { usb, sent };
+}
+
+test("an N3 is switched to ADB through the log-export handler", async () => {
+  const { usb, sent } = n3(0xe8);
+  const r = await enableAdb({} as USB, { pick: async () => usb, log: () => {}, installerOnly: false, confirmFirmware: async () => true });
+  assert.equal(r.method, "blackbox");
+  assert.equal(r.alreadyEnabled, false);
+  assert.equal(usb.opened, false);
+  const rce = sent.find((b) => b[9] === 0x19 && b[10] === 0x31);
+  assert.ok(rce, "the handler's frame was sent");
+  assert.equal(rce[4], 0x0a);                      // only sender 0x0a is answered
+  assert.equal(rce[5], 0x5d);                      // dji_blackbox
+  const text = new TextDecoder("latin1").decode(rce);
+  assert.match(text, /foo;setprop service\.adb\.root 1/);
+  assert.match(text, /rndis,mass_storage,bulk,acm,adb/);
+});
+
+test("an absent N3 handler is reported, not retried as a success", async () => {
+  const { usb } = n3(0xe0);
+  await assert.rejects(enableAdb({} as USB, { pick: async () => usb, log: () => {}, installerOnly: false, confirmFirmware: async () => true }),
+    /no log-export handler at that command/);
+  assert.equal(usb.opened, false);
+});
+
+test("a reply lost to the USB switch is not a failure; the caller checks ADB", async () => {
+  const { usb } = n3(null);
+  const r = await enableAdb({} as USB, { pick: async () => usb, log: () => {}, installerOnly: false, confirmFirmware: async () => true });
+  assert.equal(r.method, "blackbox");
+  assert.equal(usb.opened, false);
 });
 
 test("stock mode: interface 4 with endpoints 4 OUT / 5 IN", () => {

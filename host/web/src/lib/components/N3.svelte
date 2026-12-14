@@ -4,7 +4,7 @@
   import { WebAdbDevice } from "#web/webadb.ts";
   import { targets } from "#core/targets.ts";
   import { device } from "#core/contract.ts";
-  import { stockIdentity } from "#core/usb.ts";
+  import { stockIdentity, enableAdb } from "#core/usb.ts";
   import { antennas, channels, connectReceiver, firmwareVersions, modes, type Receiver, type Reception } from "#mods/analog/web/n3.ts";
   import { n3Decoder } from "#mods/analog/web/n3install.ts";
   import { sampleBytes } from "#mods/analog/web/decoder.ts";
@@ -112,7 +112,7 @@
     }
   }
 
-  async function run(action: "check" | "connect" | "apply" | "capture" | "decoder" | "install" | "test" | "recording" | "remove", file?: File) {
+  async function run(action: "check" | "enable" | "connect" | "apply" | "capture" | "decoder" | "install" | "test" | "recording" | "remove", file?: File) {
     if (busy) return;
     error = message = "";
     busy = true;
@@ -127,6 +127,22 @@
         message = versions.length === 1 && versions[0] === targets.zv300.firmware
           ? `Goggles N3 · ${versions[0]}. Firmware matches. USB debugging and radio access were not tested.`
           : "Goggles N3 · This firmware is unverified.";
+      } else if (action === "enable") {
+        const usb = await navigator.usb.requestDevice({ filters: [{ vendorId: device.usb.vid }] });
+        if (ended) return;
+        const r = await enableAdb(navigator.usb, {
+          log: (s) => { if (!ended) message = s; },
+          pick: async () => usb,
+          installerOnly: false,
+          confirmFirmware: async (fw) => {
+            if (fw.version === targets.zv300.firmware) return true;
+            throw new Error(`Firmware ${fw.version ?? "unknown"} is not the tested ${targets.zv300.firmware}; USB was not changed.`);
+          },
+        });
+        if (ended) return;
+        message = r.alreadyEnabled
+          ? "USB debugging is already on. Choose Connect N3."
+          : "USB debugging enabled for this session; it ends at power-off. Choose Connect N3.";
       } else if (action === "decoder" || action === "connect") {
         if (action === "decoder" && typeof VideoFrame === "undefined")
           throw new Error("This browser needs WebCodecs to display N3 video. Use a recent Chrome or Edge.");
@@ -270,8 +286,10 @@
     {/if}
     <div class="row">
       {#if sha}<button class="primary" disabled={busy} onclick={() => run("decoder")}>Connect N3</button>{/if}
+      <button disabled={busy} onclick={() => run("enable")}>Enable USB debugging</button>
       <button disabled={busy} onclick={() => run("check")}>Check stock firmware</button>
     </div>
+    <p class="small muted">Enable USB debugging switches a stock N3 to root ADB for this session (until power-off) and changes nothing on the card. Keep it with <code>tg adb --persist</code>.</p>
     <details>
       <summary>Already running OpenN3Display?</summary>
       <p class="small muted">Use its receiver to tune channels and take snapshots.</p>

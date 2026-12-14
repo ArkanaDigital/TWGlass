@@ -14,6 +14,8 @@ import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import { detectLegacy } from "../../core/src/legacy.ts";
 import { hiddenSettings, type Manifest } from "../../core/src/mod/manifest.ts";
 import { defaultSelection } from "../../core/src/plan.ts";
+import { installPersist, persistState, removePersist } from "../../core/src/persist.ts";
+import { identify, rootTarget, targets } from "../../core/src/targets.ts";
 import { encodePng } from "../../core/src/png.ts";
 import { collectReport } from "../../core/src/report.ts";
 import { panelShot, screenshot, type Shot } from "../../core/src/screen.ts";
@@ -637,43 +639,101 @@ async function stdoutErrors(a: Args, run: () => Promise<number>): Promise<number
 }
 
 register("adb", {
-  summary: "enable root ADB over USB (DUML); --scan: also try unknown cmd_ids (risky)",
-  usage: "tg adb [--serial=S] [--scan] [--yes]",
+  summary: "enable root ADB over USB (DJI's DUML command, or the N3's log-export handler); --persist keeps it after every boot on the N3; --remove/--status manage that boot hook",
+  usage: "tg adb [--serial=S] [--scan] [--yes] [--persist|--remove|--status]",
   run: async (a, out) => {
     const ser = serial(a) ?? process.env.ANDROID_SERIAL;
+    const picked = ["persist", "remove", "status"].filter((k) => shows(a, k));
+    if (picked.length > 1) throw new Error(`choose one of --persist, --remove, --status (got --${picked.join(", --")})`);
+    const mode = picked[0];
     let usbMod: UsbModule;
     try {
       usbMod = (await import("usb")) as unknown as UsbModule;
     } catch {
       throw new Error("the 'usb' package is not installed (pnpm install; it needs libusb on Linux)");
     }
-    const { enableAdb } = await import("../../core/src/usb.ts");
+    const { enableAdb, N3Root } = await import("../../core/src/usb.ts");
     const usb = new usbMod.WebUSB({ allowAllDevices: true });
-    const devs = await usb.getDevices();
-    const dji = devs.filter((x) => x.vendorId === device.usb.vid);
-    const matches = ser ? dji.filter((x) => x.serialNumber === ser) : dji;
-    if (ser && !matches.length) throw new Error("no DJI USB device matches the requested serial; no device was switched");
-    if (ser && matches.length > 1) throw new Error("several DJI USB devices match the requested serial; no device was switched");
-    const d = matches.find((x) => /goggle/i.test(x.productName ?? "")) ?? matches[0];
+
+    const findDji = async (): Promise<USBDevice | undefined> => {
+      const devs = await usb.getDevices();
+      const dji = devs.filter((x) => x.vendorId === device.usb.vid);
+      const matches = ser ? dji.filter((x) => x.serialNumber === ser) : dji;
+      if (ser && !matches.length) throw new Error("no DJI USB device matches the requested serial; no device was switched");
+      if (ser && matches.length > 1) throw new Error("several DJI USB devices match the requested serial; no device was switched");
+      return matches.find((x) => /goggle/i.test(x.productName ?? "")) ?? matches[0];
+    };
+    /** The model's contract root entry, or a sentence saying why there is none. */
+    const modelRoot = async (dev: AdbDevice) => {
+      const { model } = await identify(dev);
+      const root = rootTarget(model);
+      if (!root) throw new Error(`${model ? targets[model].name : "This goggles model"} has no known way to enable ADB from the host`);
+      return { model, root };
+    };
+    const handler = async (root: Awaited<ReturnType<typeof modelRoot>>["root"], d: USBDevice) => {
+      if (root.transport !== "blackbox") throw new Error("this model's ADB is enabled by DJI's DUML command, not the log-export handler");
+      return N3Root.open(d, root, { verify: false, log: progress(a, out) });
+    };
+
+    if (mode === "status" || mode === "remove") {
+      const dev = await connectDevice(ser, { requireInstaller: false });
+      const { model, root } = await modelRoot(dev);
+      if (!root.persist)
+        throw new Error(`${targets[model].name} has no separate boot-ADB trigger (it keeps its mods with \`tg boot on\`)`);
+      if (mode === "status") {
+        const s = await persistState(dev, root);
+        const text = s.trigger ? "boot ADB is armed" : s.script ? "the script is installed but the trigger is missing" : "boot ADB is not installed";
+        out(`${text}${s.foreign ? " (a saved command that is not ours is pending)" : ""}${s.log ? `\nlast boot: ${s.log.split("\n").join(" | ")}` : ""}`,
+          { ok: true, ...s });
+        return 0;
+      }
+      const d = await findDji();
+      if (!d) throw new Error(unopenedReason(usbMod));
+      const h = await handler(root, d);
+      try {
+        const s = await removePersist({ dev, run: (c) => h.run(c), log: progress(a, out) }, root);
+        out("boot ADB removed", { ok: true, ...s });
+        return 0;
+      } finally { await h.close(); }
+    }
+
+    const d = await findDji();
     if (!d) throw new Error(unopenedReason(usbMod));
     const r = await enableAdb(usb, {
       log: progress(a, out),
       pick: async () => d,
       allowScan: a.flags.has("scan"),
+      installerOnly: false,
       confirmFirmware: async (fw) => {
         if (fw.status === "supported") return true;
         out(`firmware ${fw.version ?? "unknown"} is not supported (latest supported: ${fw.latest})`);
         return a.flags.has("yes");
       },
     });
-    // wait until the goggles are back in ADB mode
-    let up = false, last: Error | null = null;
-    for (let i = 0; i < 20 && !up; i++) {
-      try { await connectDevice(ser); up = true; } catch (e) { last = e as Error; await sleep(1000); }
+    // wait until the goggles are back in ADB mode (the N3 is not a mod-install target)
+    let dev: AdbDevice | null = null, last: Error | null = null;
+    for (let i = 0; i < 20 && !dev; i++) {
+      try { dev = await connectDevice(ser, { requireInstaller: false }); }
+      catch (e) { last = e as Error; await sleep(1000); }
     }
-    if (!up) throw new Error(`ADB did not come up${last ? `: ${last.message}` : " (adb devices)"}`);
-    out(r.alreadyEnabled ? "ADB already enabled" : `ADB enabled; firmware ${r.firmware.version}`, { ok: true, ...r });
-    return 0;
+    if (!dev) throw new Error(`ADB did not come up${last ? `: ${last.message}` : " (adb devices)"}`);
+    if (mode !== "persist") {
+      out(r.alreadyEnabled ? "ADB already enabled" : `ADB enabled; firmware ${r.firmware.version}`, { ok: true, ...r });
+      return 0;
+    }
+
+    const { model, root } = await modelRoot(dev);
+    if (!root.persist)
+      throw new Error(`${targets[model].name} has no boot-ADB trigger to keep (it keeps its mods with \`tg boot on\`)`);
+    const usbDev = await findDji();
+    if (!usbDev) throw new Error(unopenedReason(usbMod));
+    const h = await handler(root, usbDev);
+    try {
+      const s = await installPersist({ dev, run: (c) => h.run(c), log: progress(a, out) }, root);
+      out("ADB enabled and armed for every boot; power-cycle once and run `tg adb --status` to confirm",
+        { ok: true, ...r, persist: s });
+      return 0;
+    } finally { await h.close(); }
   },
 });
 
