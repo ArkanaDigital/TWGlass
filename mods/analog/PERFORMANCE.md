@@ -63,7 +63,7 @@ Use the same goggles, camera/VTX, channel, firmware, display brightness, DVR sta
 | Strong/weak signal, fades and transmitter restart | repeated short tests | recovery, no new blackout, sync, late lines, restart count |
 | DVR off/on, album, O4 return | repeated short tests | recording integrity, UI and pairing recovery |
 
-Stop on any thermal warning, unexpected overheating, black screen or loss of control; do not bypass protection. Use the read-only stock blackbox temperatures if available. Upstream [#135](https://github.com/tinkerglass-org/tinkerglass/pull/135) proposes a read-only Home display; it was still open when reviewed and is not bundled. Do not run DJI self-test scripts, write sensor registers or alter fans.
+Stop on any thermal warning, unexpected overheating, black screen or loss of control. Use the read-only stock blackbox temperatures if available. The [TWGlass Home and HUD readings](../../docs/safety.md#goggles-3-temperature-advisories) follow the log format in upstream [#135](https://github.com/tinkerglass-org/tinkerglass/pull/135). Do not run DJI self-test scripts, write sensor registers or alter fans.
 
 External camera-to-eye latency: film a repeatable flashing source and the goggles with the same high-speed camera, collect at least 100 paired samples per configuration, report median, p95, p99, maximum, sample count and measurement resolution. Measure power with a suitable inline meter or comparable battery discharge; temperature by sensor and ambient. No claimed improvement until matched measurements. Accept only if sample loss, image, sync, tail latency and recovery are no worse than main within measurement uncertainty.
 

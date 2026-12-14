@@ -13,6 +13,7 @@
 
 #include "tg_request.h"
 #include "tg_status.h"
+#include "tg_temperature.h"
 #include "tg_ui.h"
 #include "tgc.h"
 
@@ -542,6 +543,32 @@ static const char *mod_preview(modset_t *m) {
     return strf("%s %s  ·  %s %s", f[0]->label, field_value(f[0]), f[1]->label, field_value(f[1]));
 }
 
+static tg_temperatures g_temps;
+static const uint32_t TEMP_COLOR[] = { 0xff54d9ff, TG_UI_DOT_AMBER, TG_UI_DOT_RED };
+
+static const char *temp_label(int id) {
+    static const char *const names[] = { "CPU", "Radio", "RF", "Panel L", "Panel R", "Batt" };
+    int c10 = g_temps.sensor[id].c10;
+    return c10 ? strf("%s %d°C", names[id], c10 / 10) : strf("%s —", names[id]);
+}
+
+static void thermal_rows(frame_t *f) {
+    if (g_temps.inode && tg_temp_primary(&g_temps) < 0) {
+        add(f, (tg_ui_item){ .kind = TG_ITEM_LIVE, .label = "Temperature", .value = "Awaiting data",
+            .icon = TG_ICON_THERMOMETER, .dot = TG_UI_DOT_GREY });
+    }
+    for (int i = 0; i < TEMP_COUNT; i += 3) {
+        const tg_temp *a = g_temps.sensor + i;
+        if (!(a[0].c10 || a[1].c10 || a[2].c10)) continue;
+        int level = a[0].level;
+        for (int k = 1; k < 3; k++) if (a[k].level > level) level = a[k].level;
+        add(f, (tg_ui_item){ .kind = TG_ITEM_LIVE, .label = temp_label(i),
+            .icon = i == TEMP_CPU ? TG_ICON_THERMOMETER : TG_ICON_DISPLAY,
+            .dot = TEMP_COLOR[level], .level = 2 * level,
+            .value = strf("%s   ·   %s", temp_label(i + 1), temp_label(i + 2)) });
+    }
+}
+
 static const char *home_value(const home_t *h) {
     const char *value = h->live ? h->st.value : h->idle;
     const char *detail = h->live ? h->st.detail : h->hint;
@@ -565,6 +592,7 @@ static void build_home(frame_t *f) {
                                        .level = h->live ? h->st.level : 0 });
     }
 
+    thermal_rows(f);
     int rows = g_nhome - cards, shown = 0;
     if (rows || !g_nhome) add(f, (tg_ui_item){ .label = "STATUS", .kind = TG_ITEM_HEADER });
     for (int i = 0; i < g_nhome && shown < TG_HOME_MODS; i++) {
@@ -845,6 +873,8 @@ static void build_logs(frame_t *f) {
 
 static void build_tabs(tg_ui_tab *tabs) {
     tabs[TAB_HOME] = (tg_ui_tab){ .label = "Home", .icon = TG_ICON_HOME };
+    int id = tg_temp_primary(&g_temps);
+    if (id >= 0 && g_temps.sensor[id].level) tabs[TAB_HOME].dot = TEMP_COLOR[g_temps.sensor[id].level];
     tabs[TAB_MODS] = (tg_ui_tab){ .label = "Mods", .icon = TG_ICON_APPS, .value = g_nmods ? strf("%d", g_nmods) : NULL };
     tabs[TAB_LOGS] = (tg_ui_tab){ .label = "Logs", .icon = TG_ICON_LOGS, .dot = g_error_total ? TG_UI_DOT_RED : 0,
                                   .value = g_error_total ? strf("%d", g_error_total) : NULL };
@@ -931,6 +961,13 @@ static int refresh_interval(void) {
 
 static int refresh(console_t *c) {
     int changed = refresh_home();
+    char path[TGC_PATH_MAX];
+    tg_temperatures old = g_temps;
+    tg_temp_poll(&g_temps, tgc_path(path, sizeof path, TG_PATH_BLACKBOX_LOG), tgc_mono_ms());
+    changed |= !!old.inode != !!g_temps.inode;
+    for (int i = 0; i < TEMP_COUNT; i++)
+        changed |= old.sensor[i].level != g_temps.sensor[i].level ||
+                   (c->tab == TAB_HOME && old.sensor[i].c10 / 10 != g_temps.sensor[i].c10 / 10);
     changed |= refresh_logs();
     for (int i = 0; i < g_napps; i++) {
         app_t *a = &g_apps[i];
@@ -1037,6 +1074,11 @@ static tg_ui *render(tg_ui *ui, console_t *c, frame_t *f) {
     case TAB_HOME:
         build_home(f);
         head.status = *c->uptime && *c->storage ? strf("%s  ·  %s", c->uptime, c->storage) : *c->uptime ? c->uptime : c->storage;
+        if (!head.note && tabs[TAB_HOME].dot) {
+            int id = tg_temp_primary(&g_temps);
+            head.note_failed = g_temps.sensor[id].level == TEMP_HOT;
+            head.note = strf("%s  ·  %s", head.note_failed ? "HOT" : "WARM", temp_label(id));
+        }
         break;
     case TAB_MODS: build_mods(f); break;
     case TAB_LOGS: build_logs(f); break;

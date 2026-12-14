@@ -25,7 +25,7 @@ before(() => {
     "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
   ];
   for (const [bin, src] of [[BIN, "settings.c"], [join(TMP, "refresh"), "test/refresh_driver.c"], [join(TMP, "render"), "test/render_driver.c"],
-    [join(TMP, "pane"), "test/pane_driver.c"]]) {
+    [join(TMP, "pane"), "test/pane_driver.c"], [join(TMP, "temperatures"), "test/temperature_driver.c"]]) {
     execFileSync("cc", [...common, "-o", bin, join(REPO, "device/core/settings", src), join(REPO, "device/lib/ui/ui.c"),
       join(REPO, "device/lib/ui/draw.c"), join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread"], { stdio: "inherit" });
   }
@@ -64,6 +64,21 @@ function root(conf?: string, mods = bundle(background)) {
 }
 
 const remember = (r: string) => join(r, "data/tinkerglass/run/settings.remember");
+
+test("Home reports fresh temperatures and prioritizes thermal advisories without stealing focus", () => {
+  const r = root(), text = join(r, "home.txt");
+  mkdirSync(dirname(join(r, device.paths.blackbox_log)), { recursive: true });
+  execFileSync(join(TMP, "temperatures"), [], {
+    env: { ...process.env, TG_ROOT: r, TG_UI_FONTS: join(REPO, "device/lib/ui/font"), TG_UI_TEXT: text },
+  });
+  const frames = readFileSync(text, "utf8").split("screen\tHome\t").slice(1);
+  assert.match(frames[0], /CPU 58°C\tRadio 53°C   ·   RF 48°C/);
+  assert.match(frames[0], /Panel L 35°C\tPanel R 36°C   ·   Batt 32°C/);
+  assert.match(frames[1], /^WARM  ·  CPU 70°C/);
+  assert.match(frames[2], /^HOT  ·  Batt 45°C/);
+  assert.doesNotMatch(frames[3], /°C|WARM|HOT/);
+  assert.match(frames[3], /Awaiting data/);
+});
 function run(r: string, keys: string, dump?: string, keepFocus = false, text?: string) {
   if (!keepFocus) rmSync(remember(r), { force: true });
   const p = spawnSync(BIN, [], {

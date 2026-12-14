@@ -276,6 +276,10 @@ The signal bars use the same scale on a 4:3 or widescreen picture. On the right 
 a 4:3 picture the glyph lines up beneath the recorder icon. The four size choices
 keep their original names and the saved selection is unchanged.
 
+The thermometer uses new system log entries on the HUD thread. It displays one sensor,
+preferring the CPU unless another sensor has a stronger advisory. Turning off the HUD
+also stops its temperature polling. See [advisory levels and limitations](../../docs/safety.md#goggles-3-temperature-advisories).
+
 - Place: in the black bar beside a 4:3 picture, clear of the flight controller's OSD and, on the right, of DJI's
   recording time, messages and battery. A picture as wide as the screen has no such bar: there it is a strip over the picture.
 - Antennas: those in use are lit. With all four combined each has the bars of its own power; with two, both have the

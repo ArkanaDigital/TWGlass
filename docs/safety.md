@@ -1,5 +1,32 @@
 # Safety
 
+## Goggles 3 temperature advisories
+
+The console and analog HUD read new, complete records in the goggles' system log.
+Sensor names and units follow [Tinkerglass PR #135](https://github.com/tinkerglass-org/tinkerglass/pull/135).
+Each reader starts at the end of the log and takes at most 64 KiB per poll. The first
+reading appears after the next report. Missing readings expire independently after
+15 seconds. Log rotation clears the old file's readings. The console keeps uptime and
+storage in the header until an advisory needs the space.
+
+| Sensor | WARM (amber) | HOT (red) |
+|---|---:|---:|
+| CPU, radio or RF | 70 °C | 80 °C |
+| Left or right display | 45 °C | 50 °C |
+| Battery | 40 °C | 45 °C |
+
+These are provisional TWGlass display thresholds. DJI's [published specifications](https://www.dji.com/goggles-3/specs)
+describe operating and charging conditions. Internal sensor limits are unverified.
+A level clears when the reading is more than 2 °C below its threshold. The highest
+level takes precedence on the analog HUD, including when video sync is lost.
+An absent or blue indicator cannot confirm safe operation. The display depends on log
+availability and can lag. Follow DJI warnings. TWGlass adds no audio, fan control or
+automatic shutdown. No sensor registers or diagnostic scripts are used.
+
+Host tests cover simulated sensor records, stale and partial lines, alert transitions,
+navigation and HUD placement. Live sensor values, update cadence, alert thresholds and
+the new layout have not been tested on physical goggles.
+
 ## Multi-device web preview
 
 Only Goggles 3 uses the mod installer. The host checks model identity on the stock USB

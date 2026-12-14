@@ -213,6 +213,27 @@
 #define TG_SCREEN_W 1920
 #define TG_SCREEN_H 1080
 
+#define TG_TEMP_INTERVAL_MS 2000
+#define TG_TEMP_EXPIRE_MS 15000
+#define TG_TEMP_READ_MAX 65536
+#define TG_TEMP_VALUE_WINDOW 200
+#define TG_TEMP_MAX_C 150
+#define TG_TEMP_CPU "e3t_temperature_group,"
+#define TG_TEMP_RADIO "s2_temperature_group,"
+#define TG_TEMP_RF "rf_temperature_group,"
+#define TG_TEMP_GROUP_KEY "<->"
+#define TG_TEMP_PANEL "panel_temperature:"
+#define TG_TEMP_LEFT "left:"
+#define TG_TEMP_RIGHT "right:"
+#define TG_TEMP_PACK "real_soc:"
+#define TG_TEMP_PACK_KEY "temperature:"
+#define TG_TEMP_CHIP_WARM 70
+#define TG_TEMP_CHIP_HOT 80
+#define TG_TEMP_PANEL_WARM 45
+#define TG_TEMP_PANEL_HOT 50
+#define TG_TEMP_PACK_WARM 40
+#define TG_TEMP_PACK_HOT 45
+#define TG_TEMP_HYSTERESIS 2
 #define TG_HOME_GLYPHS_COUNT 10
 #define TG_HOME_GLYPHS { "signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings" }
 #define TG_HOME_STATUS "status"
