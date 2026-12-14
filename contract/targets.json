@@ -47,6 +47,35 @@
   },
   "zv900": {
     "name": "Goggles 2",
+    "root": {
+      "$comment": "How a stock Goggles 2 is switched to root ADB (docs/safety.md, Goggles 2 root ADB). transport ssid: the wireless module runs the network name it is given without quoting, so a name carrying a shell line writes marker; the marker's presence at boot picks the diagnostic USB mode, so a power-cycle is needed. modules/cmd_version/cmd_get_ssid/cmd_set_ssid are the DUML addresses; firmware_minor is the reply byte that names the build; works_on_minor lists the builds the procedure is reported on; product_stock/product_diagnostic are the USB product ids of the two modes.",
+      "transport": "ssid",
+      "adb_config": "",
+      "persist": true,
+      "marker": "/data/enable_uvc",
+      "host": 42,
+      "camera": 188,
+      "wireless": 27,
+      "cmd_version": [0, 1],
+      "cmd_get_ssid": [7, 7],
+      "cmd_set_ssid": [7, 8],
+      "firmware_minor": 19,
+      "works_on_minor": [70],
+      "firmware_builds": {
+        "70": { "name": "V01.05", "build": "10.00.70.96" },
+        "81": { "name": "V01.14", "build": "10.00.81.97" }
+      },
+      "ssid_max": 32,
+      "product_stock": 32,
+      "product_diagnostic": 33
+    },
+    "analog": {
+      "source": "/dev/swradio0",
+      "rates": [7680000, 15360000, 20000000],
+      "maxBuffer": 1048576,
+      "signalTimeoutMs": 100,
+      "inputTimeoutMs": 2000
+    },
     "virtualFlight": {
       "interface": 4, "out": 4, "in": 5, "subclass": 67, "protocol": 1,
       "packet": 512, "maxFrame": 56000, "batch": 16384, "heartbeatMs": 500

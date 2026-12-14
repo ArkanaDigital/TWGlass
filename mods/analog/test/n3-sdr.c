@@ -60,7 +60,9 @@ int __wrap_ioctl(int fd, unsigned long cmd, ...) {
     case VIDIOC_G_FREQUENCY: {
         struct v4l2_frequency *f = arg;
         assert(!f->tuner && f->type == V4L2_TUNER_SDR);
-        f->frequency = scenario("low") ? N3_RATE * 2 / 125 : scenario("bad-rate") ? 0 : N3_RATE;
+        const char *hz = getenv("TEST_SDR_HZ");
+        unsigned rate = hz ? (unsigned)strtoul(hz, NULL, 10) : N3_RATE;
+        f->frequency = scenario("low") ? rate * 2 / 125 : scenario("bad-rate") ? 0 : rate;
         break;
     }
     default: abort();

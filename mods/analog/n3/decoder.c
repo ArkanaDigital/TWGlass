@@ -6,12 +6,10 @@
 #include "nv12.h"
 #include <errno.h>
 #include <fcntl.h>
-#include <linux/videodev2.h>
+#include "../view/sdr_read.h"
 #include <poll.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/ioctl.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 #define WINDOW ((N3_RATE / 1000u) * N3_CAPTURE_MS)
@@ -57,32 +55,6 @@ static int process(unsigned n, int iq) {
     return fflush(stdout) ? 4 : 0;
 }
 
-static const char *check_input(int fd, struct v4l2_sdr_format *fmt) {
-    struct stat st;
-    struct v4l2_capability cap = {0};
-    if (fd < 0 || fstat(fd, &st) || !S_ISCHR(st.st_mode)) return "UNAVAILABLE";
-    if (ioctl(fd, VIDIOC_QUERYCAP, &cap)) return "UNSUPPORTED";
-    unsigned caps = cap.capabilities & V4L2_CAP_DEVICE_CAPS ? cap.device_caps : cap.capabilities;
-    unsigned need = V4L2_CAP_SDR_CAPTURE | V4L2_CAP_TUNER | V4L2_CAP_READWRITE;
-    if ((caps & need) != need || memcmp(cap.bus_info, "platform:", 9)) return "UNSUPPORTED";
-
-    struct v4l2_format f = { .type = V4L2_BUF_TYPE_SDR_CAPTURE };
-    if (ioctl(fd, VIDIOC_G_FMT, &f)) return "UNSUPPORTED";
-    *fmt = f.fmt.sdr;
-    if (!fmt->buffersize || fmt->buffersize > N3_MAX_BUFFER ||
-        (fmt->pixelformat != V4L2_SDR_FMT_CS8 && fmt->pixelformat != V4L2_SDR_FMT_CU8 &&
-         fmt->pixelformat != V4L2_SDR_FMT_CU16LE)) return "FORMAT";
-
-    struct v4l2_tuner tuner = {0};
-    struct v4l2_frequency freq = { .type = V4L2_TUNER_SDR };
-    if (ioctl(fd, VIDIOC_G_TUNER, &tuner) || tuner.type != V4L2_TUNER_SDR ||
-        ioctl(fd, VIDIOC_G_FREQUENCY, &freq)) return "UNSUPPORTED";
-    /* Twice the Hz per unit: LOW uses 62.5 Hz. */
-    uint64_t unit = tuner.capability & V4L2_TUNER_CAP_1HZ ? 2 :
-                    tuner.capability & V4L2_TUNER_CAP_LOW ? 125 : 125000;
-    return freq.frequency * unit == 2ull * N3_RATE ? "READY" : "RATE";
-}
-
 static int preview(int fd, const struct v4l2_sdr_format *fmt) {
     static uint8_t buf[N3_MAX_BUFFER];
     const int wide = fmt->pixelformat == V4L2_SDR_FMT_CU16LE;
@@ -98,14 +70,7 @@ static int preview(int fd, const struct v4l2_sdr_format *fmt) {
             if (n > CVBS_PIECE) n = CVBS_PIECE;
             if (n > WINDOW - pos) n = WINDOW - pos;
             const uint8_t *src = buf + offset;
-            if (wide) {
-                for (unsigned i = 0; i < 2*n; i++)
-                    samples[i] = (src[2*i] + 256 * src[2*i+1] - 32768) / 2;
-            } else {
-                int bias = fmt->pixelformat == V4L2_SDR_FMT_CU8 ? 128 : 0;
-                for (unsigned i = 0; i < 2*n; i++)
-                    samples[i] = 128 * (bias ? src[i] - bias : (int8_t)src[i]);
-            }
+            sdr_unpack(samples, src, n, fmt->pixelformat);
             if (process(n, 1)) return 4;
             offset += n * stride;
         }
@@ -119,7 +84,9 @@ int main(int argc, char **argv) {
     if (probe || !strcmp(argv[1], "preview")) {
         int fd = open(N3_SOURCE, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
         struct v4l2_sdr_format fmt = {0};
-        const char *status = check_input(fd, &fmt);
+        unsigned rate = 0;
+        const char *status = sdr_check(fd, &fmt, N3_MAX_BUFFER, &rate);
+        if (rate && rate != N3_RATE) status = "RATE";
         int rc = probe ? puts(status) < 0 : strcmp(status, "READY") ? 3 : preview(fd, &fmt);
         if (fd >= 0) close(fd);
         return rc;

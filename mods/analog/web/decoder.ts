@@ -56,20 +56,21 @@ export async function* previewFields(stream: AsyncIterable<Uint8Array>) {
 
 // Synthetic FM CVBS, two luminance levels, interlaced half-lines as in video_test.c.
 // A full turn is 65536. The test verifies both sync and the decoded pixel levels.
-export function pattern(pal: boolean) {
-  const data = new Uint8Array(sampleBytes("phase8"));
-  const half = rate / (pal ? 15625 : 15734.2657) / 2;
+export function pattern(pal: boolean, hz = rate, ms = captureMs) {
+  const data = new Uint8Array(hz * ms / 1000);
+  const half = hz / (pal ? 15625 : 15734.2657) / 2;
+  const scale = rate / hz;
   let phase = 0;
   for (let h = 0; h * half < data.length; h++) {
     const f = h % (pal ? 625 : 525);
     const pulse = f >= 18 ? (h % 2 ? 0 : 4.7) : f >= 6 && f < 12 ? 27.1 : 2.3;
     const start = h * half;
-    const sync = start + pulse * rate / 1e6;
+    const sync = start + pulse * hz / 1e6;
     const line = start - (h % 2) * half;
     const end = Math.min(data.length, Math.ceil(start + half));
     for (let i = Math.ceil(start); i < end; i++) {
-      const white = f >= 42 && i > line + 11 * rate / 1e6 && i < line + 36 * rate / 1e6;
-      phase += i < sync ? -11474 : white ? 4694 : -6780;
+      const white = f >= 42 && i > line + 11 * hz / 1e6 && i < line + 36 * hz / 1e6;
+      phase += (i < sync ? -11474 : white ? 4694 : -6780) * scale;
       data[i] = phase >> 8;
     }
   }

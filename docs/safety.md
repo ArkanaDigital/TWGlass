@@ -48,6 +48,14 @@ synthetic screen share. Reassembled packets decoded to 1280 × 720. No physical 
 display, latency, RF performance, or new G3 identity check has been verified on hardware.
 The historical G3 results below apply to their respective builds.
 
+### Goggles 2 analog bench
+
+The [standalone G2 tools](../mods/analog/g2/README.md) use an already configured Linux
+SDR input in read-only mode. A successful probe checks the driver interface only. The
+tools do not select a channel, replace the stock display, install firmware or start on boot.
+There is no verified G2 firmware version for internal analog reception. The tests used
+synthetic samples, a simulated driver and an SDL surface. Keep this build on the bench.
+
 ### N3 decoder
 
 With an Android NDK, `./tg web` builds a separate ARM64 decoder from the TWGlass FM/CVBS
@@ -151,14 +159,14 @@ menu.
 
 | # | Invariant | Enforced by |
 |---|---|---|
-| I1 | We write only `/vendor/tinkerglass/**` (including the fixed `boot.rc`), `/data/tinkerglass/**` (and the removal of `/data/vendor/tinkerglass/**`, where versions up to 0.3.0 kept it), and the boot-trigger files in `/cache/upgrade_test/`. On Goggles 3 that is exactly the two trigger files, written by `tgd`. On the N3, where TWGlass installs no runtime, `tg adb --persist` writes a third file there (`persist.sh`) and its own log under `/data/local/tmp/`; `tg adb --remove` deletes all four. No stock file is changed, so there is nothing to back up or restore. One bounded exception: the network mod creates `/data/misc/wifi/wifi_board_config.ini`, the file the Wi-Fi driver reads at load, only when it is missing (DJI's `dji_network` has not created it yet), as a copy of the stock `/vendor/firmware/wifi_board_ww.ini` (what `dji_network` copies there itself); an existing file is never replaced or changed. | `tgd commit` writes only below the version dir plus `boot.rc`; index paths are validated; `boot.c` writes only the trigger pair; `host/core/src/persist.ts`; `mods/network` `board_ini()` (create-if-missing with `link()`, never over an existing file, never the directory); tests |
+| I1 | We write only `/vendor/tinkerglass/**` (including the fixed `boot.rc`), `/data/tinkerglass/**` (and the removal of `/data/vendor/tinkerglass/**`, where versions up to 0.3.0 kept it), the boot-trigger files in `/cache/upgrade_test/`, and — only on a Goggles 2, only when `tg adb` or the site's root ADB button is asked — the single marker file `/data/enable_uvc` that its boot reads for the USB mode (plus the network name it writes and immediately puts back). On Goggles 3 the trigger is exactly the two files `tgd` writes. On the N3, where TWGlass installs no runtime, `tg adb --persist` writes a third file there (`persist.sh`) and its own log under `/data/local/tmp/`; `tg adb --remove` deletes all four. No stock file is changed, so there is nothing to back up or restore. One bounded exception: the network mod creates `/data/misc/wifi/wifi_board_config.ini`, the file the Wi-Fi driver reads at load, only when it is missing (DJI's `dji_network` has not created it yet), as a copy of the stock `/vendor/firmware/wifi_board_ww.ini` (what `dji_network` copies there itself); an existing file is never replaced or changed. | `tgd commit` writes only below the version dir plus `boot.rc`; index paths are validated; `boot.c` writes only the trigger pair; `host/core/src/persist.ts`; `host/core/src/g2root.ts` (the marker path from the contract, the name read back); `mods/network` `board_ini()` (create-if-missing with `link()`, never over an existing file, never the directory); tests |
 | I2 | No code of ours runs in `init`, `dji_sys`, `dji_network`, `adbd`, `dji_upgrade`. | the loader does nothing outside `dji_glasses`; only `tgd` sets `LD_PRELOAD`, only for `dji_glasses`; apps get none; `core.display`'s `read`/`ioctl` interposers are inactive in any process where it was not initialised (`dji_glasses`' children may inherit `LD_PRELOAD`); the boot trigger is one fixed command line that runs in `start_dji_system`'s domain and only calls `setprop` |
 | I3 | Every failure of our code ends with the stock `dji_glasses` running. | `tgd` supervisor; tests |
 | I4 | Missing or unreadable state means "not armed" / "paused". | `tgd boot`; tests |
 | I5 | Only commit, cleanup (`finalize`/`settle`), rollback (`rollback`/`revert`) and uninstall remount `/vendor` read-write. They check the read-only remount on exit. | `vendor_ro()`; tests |
 | I6 | State files are written atomically (tmp, fsync, rename, fsync dir). | `tgc_write_atomic` |
 | I7 | Bounded flash writes: ring log of 2 × 256 KiB, rate-limited; no per-frame files. | `tgc_log` |
-| I8 | One kernel-memory write per boot, only after every boot gate of `tgd boot` has passed (kill switch, boot mode, firmware build unchanged since install, BACK bypass, attempt ladder): it clears the enforce byte of `selinux_state` through `/dev/mem`, only at a firmware-matrix address whose word has the expected signature. A bypassed or skipped boot writes nothing. A failed switch (no address matches, `/dev/mem` not openable or mappable) starts no session, keeps the stock UI and counts as a failed start, so the attempt ladder pauses boot start after repeated failures (`last_boot`: "skipped: SELinux switch failed"). A host switches a stock-booted unit the same way (busybox `devmem`) once, when its ADB connection opens, independent of those gates (a BACK-bypassed unit is switched when a host connects); a reboot resets it. Where no address matches, the host writes nothing and refuses what needs permissive; the kill switch (`never`, a state file) is still tried (host-tested only). | `tgd` `selinux.c`, called once in `session.c` after the gates; addresses from `contract/firmware.json`; tests |
+| I8 | One kernel-memory write per boot, only after every boot gate of `tgd boot` has passed (kill switch, boot mode, firmware build unchanged since install, BACK bypass, attempt ladder): it clears the enforce byte of `selinux_state` through `/dev/mem`, only at a firmware-matrix address whose word has the expected signature. A bypassed or skipped boot writes nothing. A failed switch (no address matches, `/dev/mem` not openable or mappable) starts no session, keeps the stock UI and counts as a failed start, so the attempt ladder pauses boot start after repeated failures (`last_boot`: "skipped: SELinux switch failed"). A host switches a stock-booted Goggles 3 the same way (busybox `devmem`) once, when its ADB connection opens, independent of those gates (a BACK-bypassed unit is switched when a host connects); a reboot resets it. The root tools' connections (the N3, a Goggles 2) skip the switch: the addresses are the Goggles 3's, those models never install or run the mods, and their root shell answers under enforcing. Where no address matches, the host writes nothing and refuses what needs permissive; the kill switch (`never`, a state file) is still tried (host-tested only). | `tgd` `selinux.c`, called once in `session.c` after the gates; addresses from `contract/firmware.json`; tests |
 | I9 | Every directory has the mode and label the contract gives it (`contract/device.json` `tree`), however it was created first. tgd creates and repairs them at commit and at every start, with umask 022; host code creates only the upload stage (with the same mode). Symlinks in the tree are refused, never followed. | `device/runtime/tgd/tree.c`; tests |
 | I11 | The USB mode changes the gadget only through init (`boot.rc` actions on `dji.tinkerglass.usb` and `sys.usb.config`), only in a boot session after every boot gate (BACK bypass included), and only once `tg-usbd`'s endpoints exist; if it does not bind, the previous mode comes back. DJI's functions are linked unchanged and never opened (no `ep0` of theirs, no `bulk4` access); our extra `none` action removes our links, so DJI's own modes come back clean. | `tgd` `usb.c`, `boot.rc`, `tg dev build`'s check of `boot.rc` against the contract; validated on hardware |
 | I10 | The MCU head-attitude stream is switched only by the hub's IMU helper and stopper, with only the two fixed payloads, and every way the stream ends sends the stop (a forgotten stop writes a router error per packet into `/blackbox`: unbounded flash writes). | `core.hub` (`mcu.h` has no other command; the helper stops on unsubscribe, hub exit and hub death; the hub's stopper after a helper death; the `run/hub/imu_on` marker checked at every hub start and by `tgd` at the end of a session); tests |
@@ -219,6 +227,35 @@ on that release ([OpenDJI](https://github.com/LAP87/OpenDJI) `tools/duml/exp_bla
 [OpenN3Display](https://github.com/nitinbngowda/OpenN3Display) `enable_adb_session` and
 `install_persistent_root`, and the E420Z finding cited there). Test on a unit you can
 power-cycle and, if a boot goes wrong, plug into a computer to clear `/cache/upgrade_test`.
+
+## Goggles 2 root ADB (host only)
+
+The Goggles 2 picks its USB mode at boot from a marker file, `/data/enable_uvc`: with it the
+unit starts in the diagnostic mode that carries an ADB interface, without it in the normal mode
+with the vendor interfaces. **Enable root ADB** in the site and `tg adb` write that marker, and
+`tg adb --remove` deletes it and restarts the goggles. There is no session-only form on this
+model: the marker is permanent until it is removed.
+
+The writer is the wireless module's network-name command (`cmd_set 0x07`, ids `0x07`/`0x08`,
+module `0x1b` in `contract/targets.json`): the module passes the name it is given to a shell line
+without quoting it, so a name that carries `touch /data/enable_uvc` and `sync` runs them. This is
+the same kind of vendor plumbing as the N3's log-export handler, and the procedure is the one
+[Twotoz/GxVRX](https://github.com/Twotoz/GxVRX) documents and ships for Goggles 2. TWGlass writes
+its own frames and script from the contract; no GxVRX code is included.
+
+The firmware gate is hard: the version reply's byte 19 (`firmware_minor`) names the build, and
+only `V01.05` (`10.00.70.96`) is listed as taking the procedure (`V01.14` is not). A reply that
+names a build the contract does not list at all is refused as "not a Goggles 2 build", so another
+model that happens to answer the same request is never written to. Anything else is refused
+before a single write. The network name is read first and must have no quote or line
+break (otherwise it could not be put back); after the two command lines the original name is
+written again and read back, and a failed restore is an error that says the name is still the
+command line. **DJI's updater does not see the goggles while root ADB is on**: remove the marker
+and reboot before updating the firmware.
+
+**Host-tested only.** No physical Goggles 2 has run this from TWGlass; the version gate, the
+write order and the restore are covered by `host/core/test/g2root.test.ts` with a simulated USB
+device. Test on a unit you can power-cycle and whose network name you can set again by hand.
 
 ## Boot start (opt-in)
 

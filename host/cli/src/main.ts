@@ -2,7 +2,7 @@
 // Commands live here (build, proto: build.ts, gen.ts, genproto.ts), commands.ts (device), web.ts
 // (web) and devtest.ts (tests). Those for developing TWGlass itself are `tg dev <command>`
 // (registered as "dev <command>"); the old top-level names of the moved ones still work, unlisted.
-import { build, buildVersion } from "./build.ts";
+import { build, buildG2Analog, buildVersion } from "./build.ts";
 import "./commands.ts";
 import "./devtest.ts";
 import "./mod-proxy.ts";
@@ -47,6 +47,18 @@ register(`${DEV}build`, {
     const r = await build(ROOT, { only, experimental: a.flags.has("experimental"), noCache: a.flags.has("no-cache"), log: a.json ? undefined : (s) => out(s) });
     for (const w of r.warnings) out(`warning: ${w}`);
     out(`${r.zip}: ${r.mods.length} module(s), ${r.files.length} files, ${(r.bytes / 1024).toFixed(0)} KB code`, { ok: true, ...r });
+    return 0;
+  },
+});
+
+register(`${DEV}g2`, {
+  summary: "build the experimental Linux G2 radio check or local SDL2 viewer, without installing",
+  usage: "tg dev g2 [--viewer]",
+  run: (a, out) => {
+    for (const flag of a.flags.keys())
+      if (!["viewer", "json"].includes(flag)) throw new Error(`unknown G2 option --${flag}`);
+    const path = buildG2Analog(ROOT, a.flags.has("viewer"));
+    out(path, { ok: true, path });
     return 0;
   },
 });

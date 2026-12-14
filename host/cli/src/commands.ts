@@ -15,6 +15,7 @@ import { detectLegacy } from "../../core/src/legacy.ts";
 import { hiddenSettings, type Manifest } from "../../core/src/mod/manifest.ts";
 import { defaultSelection } from "../../core/src/plan.ts";
 import { installPersist, persistState, removePersist } from "../../core/src/persist.ts";
+import { markerPath, markerPresent, removeMarker } from "../../core/src/g2root.ts";
 import { identify, rootTarget, targets } from "../../core/src/targets.ts";
 import { encodePng } from "../../core/src/png.ts";
 import { collectReport } from "../../core/src/report.ts";
@@ -639,7 +640,7 @@ async function stdoutErrors(a: Args, run: () => Promise<number>): Promise<number
 }
 
 register("adb", {
-  summary: "enable root ADB over USB (DJI's DUML command, or the N3's log-export handler); --persist keeps it after every boot on the N3; --remove/--status manage that boot hook",
+  summary: "enable root ADB over USB (G3: DJI's DUML command; N3: its log-export handler; G2: the marker the boot reads, written through the network name); --persist keeps it after every boot on the N3; --remove/--status manage it",
   usage: "tg adb [--serial=S] [--scan] [--yes] [--persist|--remove|--status]",
   run: async (a, out) => {
     const ser = serial(a) ?? process.env.ANDROID_SERIAL;
@@ -678,6 +679,22 @@ register("adb", {
     if (mode === "status" || mode === "remove") {
       const dev = await connectDevice(ser, { requireInstaller: false });
       const { model, root } = await modelRoot(dev);
+      if (root.transport === "ssid") {
+        const present = await markerPresent(dev, root);
+        if (mode === "status") {
+          out(present ? `root ADB is armed (${markerPath(root)}); the goggles start in diagnostic mode`
+            : `root ADB is off (no ${markerPath(root)})`, { ok: true, marker: present });
+          return 0;
+        }
+        if (!present) {
+          out("root ADB is already off", { ok: true, marker: false });
+          return 0;
+        }
+        await removeMarker(dev, root);
+        out(`marker removed; rebooting into the normal USB mode (power-cycle if it stays on)`, { ok: true, marker: false });
+        await dev.sh("reboot >/dev/null 2>&1 &").catch(() => null);
+        return 0;
+      }
       if (!root.persist)
         throw new Error(`${targets[model].name} has no separate boot-ADB trigger (it keeps its mods with \`tg boot on\`)`);
       if (mode === "status") {
@@ -711,6 +728,12 @@ register("adb", {
       },
     });
     // wait until the goggles are back in ADB mode (the N3 is not a mod-install target)
+    if (r.method === "ssid") {
+      const mark = rootTarget("zv900")?.marker ?? "/data/enable_uvc";
+      out(`root ADB armed (${mark}); power-cycle the goggles and they start in the diagnostic mode with ADB, until \`tg adb --remove\``,
+        { ok: true, ...r });
+      return 0;
+    }
     let dev: AdbDevice | null = null, last: Error | null = null;
     for (let i = 0; i < 20 && !dev; i++) {
       try { dev = await connectDevice(ser, { requireInstaller: false }); }
@@ -723,8 +746,10 @@ register("adb", {
     }
 
     const { model, root } = await modelRoot(dev);
-    if (!root.persist)
-      throw new Error(`${targets[model].name} has no boot-ADB trigger to keep (it keeps its mods with \`tg boot on\`)`);
+    if (root.transport !== "blackbox")
+      throw new Error(`${targets[model].name} has no boot script to install: ${root.transport === "ssid"
+        ? `its root ADB is the ${markerPath(root)} marker, already permanent`
+        : "its ADB is session only (Goggles 3 keeps its mods with `tg boot on`)"}`);
     const usbDev = await findDji();
     if (!usbDev) throw new Error(unopenedReason(usbMod));
     const h = await handler(root, usbDev);

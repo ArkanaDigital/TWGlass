@@ -112,9 +112,9 @@ export class WebAdbDevice implements Device {
 
   /** Explicit choice even if the browser already holds a grant for a different pair.
    * No G3 setup, privilege changes or automatic reconnect. */
-  static async pickReceiver() {
+  static async pickReceiver(label = "an N3") {
     const d = await manager().requestDevice({ filters });
-    if (!d) throw new Error("Select an N3 with an authorized ADB session.");
+    if (!d) throw new Error(`Select ${label} with an authorized ADB session.`);
     const adb = await open(d);
     const dev = new WebAdbDevice(adb, d.serial, d.raw);
     return {

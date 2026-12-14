@@ -90,6 +90,23 @@ function checkElf(readelf: string, dst: string, name: string) {
   if (/TEXTREL/.test(dyn)) throw new Error(`${name} has text relocations`);
 }
 
+// A separate bench executable. No G2 file belongs in a G3 or N3 install.
+export function buildG2Analog(root: string, viewer: boolean) {
+  const { source, rates, maxBuffer, inputTimeoutMs, signalTimeoutMs } = targets.zv900.analog;
+  const dir = join(root, "mods/analog");
+  const dst = join(root, "out/g2", viewer ? "twglass-g2-view" : "twglass-g2-check");
+  mkdirSync(dirname(dst), { recursive: true });
+  const flags = viewer ? execFileSync("pkg-config", ["--cflags", "--libs", "sdl2"], { encoding: "utf8" })
+    .trim().split(/\s+/) : ["-static"];
+  run(process.env.CC || "cc", ["-O3", "-std=gnu11", "-Wall", "-Wextra", "-DCVBS_OUT_YUV",
+    `-DG2_SOURCE=${JSON.stringify(source)}`, `-DG2_RATES=${rates.join(",")}`, `-DG2_MAX_BUFFER=${maxBuffer}`,
+    `-DG2_SIGNAL_MS=${signalTimeoutMs}`, `-DG2_TIMEOUT_MS=${inputTimeoutMs}`,
+    `-DG2_NOTICE=${JSON.stringify(readFileSync(join(dir, "view/LICENSE.OpenDJI"), "utf8"))}`,
+    join(dir, "g2/receiver.c"), join(dir, "view/fm_cvbs_demod.c"),
+    ...(viewer ? ["-DG2_SDL", join(dir, "g2/display.c")] : []), ...flags, "-lm", "-o", dst]);
+  return dst;
+}
+
 // Built for the web separately. Never include the N3 executable in a G3 installation.
 export function buildN3Decoder(root: string, ndk: string, dst: string) {
   const tc = toolchain(ndk);
