@@ -8,6 +8,7 @@ import { basename, dirname, join, relative } from "node:path";
 import { BUNDLE_SCHEMA, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
 import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import device from "../../../contract/device.json" with { type: "json" };
+import targets from "../../../contract/targets.json" with { type: "json" };
 import { gen, genMod, MOD_CONTRACT } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
 import { allSettledOrThrow, exec, ObjCache, toolchainId } from "./objcache.ts";
@@ -80,6 +81,30 @@ export function run(cmd: string, args: string[]): void {
     const err = e as { stderr?: Buffer; stdout?: Buffer };
     throw new Error(`${basename(cmd)} failed:\n${err.stderr?.toString() ?? ""}${err.stdout?.toString() ?? ""}`);
   }
+}
+
+function checkElf(readelf: string, dst: string, name: string) {
+  const dyn = execFileSync(readelf, ["-d", dst]).toString();
+  for (const m of dyn.matchAll(/\(NEEDED\)\s+Shared library: \[([^\]]+)\]/g))
+    if (!ALLOWED_NEEDED.has(m[1])) throw new Error(`${name} needs ${m[1]}, which is not allowed`);
+  if (/TEXTREL/.test(dyn)) throw new Error(`${name} has text relocations`);
+}
+
+// Built for the web separately. Never include the N3 executable in a G3 installation.
+export function buildN3Decoder(root: string, ndk: string, dst: string) {
+  const tc = toolchain(ndk);
+  const { rate, captureMs, source, maxBuffer, timeoutMs } = targets.zv300.analog.decoder;
+  const dir = join(root, "mods/analog");
+  const notices = ["mods/analog/view/LICENSE.OpenDJI", "host/web/static/OpenN3Display-MIT.txt"]
+    .map(path => readFileSync(join(root, path), "utf8")).join("\n");
+  run(tc.cc, [tc.target, "-O3", "-std=gnu11", "-Wall", "-Wextra", "-fPIE", "-pie",
+    "-fstack-protector-strong", "-D_FORTIFY_SOURCE=2", "-Wl,-z,relro,-z,now", "-Wl,--build-id=none",
+    `-DN3_RATE=${rate}`, `-DN3_CAPTURE_MS=${captureMs}`,
+    `-DN3_SOURCE=${JSON.stringify(source)}`, `-DN3_MAX_BUFFER=${maxBuffer}`, `-DN3_TIMEOUT_MS=${timeoutMs}`,
+    `-DN3_NOTICES=${JSON.stringify(notices)}`,
+    join(dir, "n3/decoder.c"), join(dir, "view/fm_cvbs_demod.c"), "-o", dst]);
+  run(tc.strip, ["--strip-all", dst]);
+  checkElf(tc.readelf, dst, basename(dst));
 }
 
 function expand(base: string, globs: string[]): string[] {
@@ -194,10 +219,7 @@ export async function build(
         await exec(tc.cc, [tc.target, ...COMMON, ...(unit.cflags ?? []), ...extra, ...LD, "-Qunused-arguments", "-o", dst, "-x", "none", ...objects, ...(unit.libs ?? []).map((l) => `-l${l}`)]);
         await exec(tc.strip, [kind === "lib" ? "--strip-unneeded" : "--strip-all", dst]);
       });
-      const dyn = execFileSync(tc.readelf, ["-d", dst]).toString();
-      for (const m of dyn.matchAll(/\(NEEDED\)\s+Shared library: \[([^\]]+)\]/g))
-        if (!ALLOWED_NEEDED.has(m[1])) throw new Error(`${relOut} needs ${m[1]}, which is not allowed`);
-      if (/TEXTREL/.test(dyn)) throw new Error(`${relOut} has text relocations`);
+      checkElf(tc.readelf, dst, relOut);
       return `  ${relOut} (${statSync(dst).size} bytes)`;
     })());
     jobs[jobs.length - 1].catch(() => {});   // reported after allSettled below

@@ -722,7 +722,10 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
    control link on control 0, no ADB (status, settings, uploads, logs, memory and storage, a
    restart all go over it; settings changed on the goggles or by another client show up through
    its events). Otherwise ADB: enabling it over DUML asks about an untested firmware first; the
-   goggles re-enumerate and the app picks them up (polled twice a second). Only when the browser
+   goggles re-enumerate and the app picks them up (polled twice a second). This Connect stays
+   Goggles 3 only, as before; the N3 panel has its own **Enable USB debugging**, which uses the
+   stock `dji_blackbox` log-export handler instead of a DUML command (`host/core/src/usb.ts`,
+   N3 root ADB in docs/safety.md). Only when the browser
    needs a fresh permission for the ADB device does it ask for a second click. With the link in
    use, a step that needs ADB (install, stop, start, power-on start, the report, developer mode)
    connects it, and the app releases it afterwards and opens the link again.

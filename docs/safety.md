@@ -27,6 +27,67 @@ Host tests cover simulated sensor records, stale and partial lines, alert transi
 navigation and HUD placement. Live sensor values, update cadence, alert thresholds and
 the new layout have not been tested on physical goggles.
 
+## Multi-device web preview
+
+Only Goggles 3 uses the mod installer. The host checks model identity on the stock USB
+handshake and on ADB setup, then rechecks it before staging a RAM or persistent installation.
+Shared USB IDs alone cannot identify the model. An unexpected identity stops setup.
+
+The N3 adapter reads the [OpenN3Display shared frame format](https://github.com/nitinbngowda/OpenN3Display/blob/main/device/analog-sdr/sdr/sdr_shm3.h)
+and uses its existing receiver command file. No third-party device executables ship here.
+The app checks for advancing frames and reports the frequency read back after tuning.
+Signal lock and antenna selection still need visual verification. A channel change interrupts video.
+Keep aircraft disarmed. Exit analog on the goggles before relying on DJI video.
+
+The G2 sender follows the [Goggles Bridge PC video protocol](https://github.com/Ammaar-Alam/goggles-bridge/blob/main/docs/PROTOCOL.md).
+It checks the interface, product identity and simulator acknowledgement before sending H.264.
+It rejects oversized frames and closes the link on lost heartbeats.
+
+Tests used simulated USB and receiver data. Chrome encoded the moving test pattern and a
+synthetic screen share. Reassembled packets decoded to 1280 × 720. No physical N3 or G2
+display, latency, RF performance, or new G3 identity check has been verified on hardware.
+The historical G3 results below apply to their respective builds.
+
+### N3 decoder
+
+With an Android NDK, `./tg web` builds a separate ARM64 decoder from the TWGlass FM/CVBS
+code. On a Goggles N3, **Enable USB debugging** switches a stock unit to root ADB for the
+session (see [N3 root ADB](#n3-root-adb-host-only)). **Connect N3** then
+checks the model, incremental build, ABI and access to the SDR input without writing files.
+The N3 connection adapts [OpenN3Display's compatibility check](https://github.com/nitinbngowda/OpenN3Display/blob/016d653b10208eb74a65771df4c1348b0698a79f/src/openn3display/compat.py).
+After USB authorization, TWGlass waits up to four seconds for a read-only identity reply.
+It checks both DJI version properties and falls back to the Android display ID when both
+are empty. Conflicting or unsupported DJI versions stop setup. If no version is reported,
+the page says so and still requires the N3 device ID, build `29024` and ARM64 ABI for the
+decoder. The readiness check never retries a write or changes the USB mode.
+
+**Install & test decoder** verifies the site's
+SHA-256 digest and tests two synthetic inputs before publishing the file in temporary storage.
+It has no boot entry. **Remove decoder** deletes only the verified copy for the current site build.
+Keep USB connected throughout. An interrupted transfer can leave a temporary file.
+
+Recording mode reads the first 200 ms of a raw 15.36 MS/s recording. Use signed interleaved little-endian
+16-bit I/Q (`.cs16`) or unsigned 8-bit phase in turns of 1/256 (`.phase8`). The page sends
+these samples over USB to stdin and displays one field. No recording is stored by TWGlass.
+The decoder and preview run without an OpenN3Display installation. The N3 build includes
+an adaptation of the [OpenN3Display color converter](https://github.com/nitinbngowda/OpenN3Display/blob/016d653b10208eb74a65771df4c1348b0698a79f/device/analog-sdr/n3_analog_disp.c)
+under its [MIT license](../host/web/static/OpenN3Display-MIT.txt). TWGlass sends unscaled
+BT.601 NV12 fields to WebCodecs. Video payloads are 230,400 bytes for NTSC and 276,480 for
+PAL, 62.5% smaller than the corresponding 32-bit ARGB fields.
+
+**Start preview** requires the first [Linux V4L2 SDR](https://docs.kernel.org/userspace-api/media/v4l/dev-sdr.html)
+input on the platform bus, readable with the existing session's permissions. TWGlass checks
+the capture and read capabilities, sample format (CS8, CU8 or CU16LE) and ADC rate (15.36 MS/s)
+on the device and again when starting. It uses the current channel without changing radio settings.
+The browser shows up to five fields per second and clears the picture on sync loss.
+Stop the preview before removing the decoder. Use this on the bench only.
+
+No such driver has been confirmed on a physical N3. [DJI's N3 FAQ](https://www.dji.com/goggles-n3/faq)
+lists analog video as unsupported. A missing input leaves recording and synthetic tests available.
+There is no standalone tuning or in-goggles output. Linux tests simulated the driver and signal
+loss. An ARM64 Linux build ran under QEMU and Chrome used simulated USB. The Android binary,
+radio input and N3 USB path still need hardware testing.
+
 ## TWGlass bench check · 2026-12-14
 
 On Goggles 3 running firmware `01.00.1600`, persistent upgrades to `1532c0f` and `bd82957` passed the
@@ -90,7 +151,7 @@ menu.
 
 | # | Invariant | Enforced by |
 |---|---|---|
-| I1 | We write only `/vendor/tinkerglass/**` (including the fixed `boot.rc`), `/data/tinkerglass/**` (and the removal of `/data/vendor/tinkerglass/**`, where versions up to 0.3.0 kept it), and exactly the two boot-trigger files in `/cache/upgrade_test/`. No stock file is changed, so there is nothing to back up or restore. One bounded exception: the network mod creates `/data/misc/wifi/wifi_board_config.ini`, the file the Wi-Fi driver reads at load, only when it is missing (DJI's `dji_network` has not created it yet), as a copy of the stock `/vendor/firmware/wifi_board_ww.ini` (what `dji_network` copies there itself); an existing file is never replaced or changed. | `tgd commit` writes only below the version dir plus `boot.rc`; index paths are validated; `boot.c` writes only the trigger pair; `mods/network` `board_ini()` (create-if-missing with `link()`, never over an existing file, never the directory); tests |
+| I1 | We write only `/vendor/tinkerglass/**` (including the fixed `boot.rc`), `/data/tinkerglass/**` (and the removal of `/data/vendor/tinkerglass/**`, where versions up to 0.3.0 kept it), and the boot-trigger files in `/cache/upgrade_test/`. On Goggles 3 that is exactly the two trigger files, written by `tgd`. On the N3, where TWGlass installs no runtime, `tg adb --persist` writes a third file there (`persist.sh`) and its own log under `/data/local/tmp/`; `tg adb --remove` deletes all four. No stock file is changed, so there is nothing to back up or restore. One bounded exception: the network mod creates `/data/misc/wifi/wifi_board_config.ini`, the file the Wi-Fi driver reads at load, only when it is missing (DJI's `dji_network` has not created it yet), as a copy of the stock `/vendor/firmware/wifi_board_ww.ini` (what `dji_network` copies there itself); an existing file is never replaced or changed. | `tgd commit` writes only below the version dir plus `boot.rc`; index paths are validated; `boot.c` writes only the trigger pair; `host/core/src/persist.ts`; `mods/network` `board_ini()` (create-if-missing with `link()`, never over an existing file, never the directory); tests |
 | I2 | No code of ours runs in `init`, `dji_sys`, `dji_network`, `adbd`, `dji_upgrade`. | the loader does nothing outside `dji_glasses`; only `tgd` sets `LD_PRELOAD`, only for `dji_glasses`; apps get none; `core.display`'s `read`/`ioctl` interposers are inactive in any process where it was not initialised (`dji_glasses`' children may inherit `LD_PRELOAD`); the boot trigger is one fixed command line that runs in `start_dji_system`'s domain and only calls `setprop` |
 | I3 | Every failure of our code ends with the stock `dji_glasses` running. | `tgd` supervisor; tests |
 | I4 | Missing or unreadable state means "not armed" / "paused". | `tgd boot`; tests |
@@ -125,6 +186,39 @@ tinkerglass off on the goggles (the settings menu), from the app, or with BACK a
 **Suspect** = the module whose `tg_mod_init` was running when the process died (breadcrumb), else
 the library that contains the crash address (best effort, recorded by the loader's signal
 handler).
+
+## N3 root ADB (host only)
+
+Goggles 3 gets root ADB from DJI's own DUML command (`tg adb`, the firmware's `cmd_id` in
+`contract/firmware.json`). The N3 answers no such command, so TWGlass uses the stock log-export
+handler of `dji_blackbox`: the request carries a client string, and the handler runs
+`busybox df | grep <string>` with `system()` as root in `u:r:dji_services:s0`. The string is not
+quoted, so a `;` ends the grep and the rest runs as a command line. The frame values and the
+dedup prefix are the N3's `root` entry in `contract/targets.json` (sender `0x0a` only,
+`dji_blackbox` at `0x5d`, command set `0x19`, id `0x31`); `host/core/src/blackbox.ts` builds the
+payload and reads the one-byte reply (`0x00` and `0xe8` mean the shell ran, `0xd7` busy, `0xe0`
+no handler on that build).
+
+`tg adb` and the site's **Enable USB debugging** send one frame: `setprop service.adb.root 1`,
+`setprop sys.usb.config none`, then `rndis,mass_storage,bulk,acm,adb`. That is session-only:
+the unit re-enumerates with the ADB interface and a power-cycle returns it to how it booted.
+No partition and no stock file is touched. The page refuses a firmware other than the tested
+`01.00.0900`; the CLI asks first and needs `--yes` for a version the contract marks untested.
+
+`tg adb --persist` keeps it across boots with the same `/cache/upgrade_test` hook that carries
+the G3 boot start: it writes `persist.sh` there plus the tag pair naming it, and the script
+re-arms the pair (the stock reader deletes both before running) and switches the USB gadget
+about six seconds after boot. `tg adb --remove` deletes the script, the pair and stops. A saved
+command that is not this script is left alone, as `tgd` does for DJI's own pending
+`upgrade_test` resume. Because the N3 runs no `tgd`, nothing else re-plants it: clearing
+`/cache` or updating the firmware loses it, and `tg adb --status` says what is armed.
+
+**Host-tested only.** No physical N3 has confirmed the handler on `01.00.0900` from this code,
+the ADB configuration, or a boot with the script armed. The open projects report both working
+on that release ([OpenDJI](https://github.com/LAP87/OpenDJI) `tools/duml/exp_blackbox_rce.py`,
+[OpenN3Display](https://github.com/nitinbngowda/OpenN3Display) `enable_adb_session` and
+`install_persistent_root`, and the E420Z finding cited there). Test on a unit you can
+power-cycle and, if a boot goes wrong, plug into a computer to clear `/cache/upgrade_test`.
 
 ## Boot start (opt-in)
 

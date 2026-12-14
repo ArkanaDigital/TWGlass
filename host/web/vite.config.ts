@@ -15,6 +15,8 @@ const repo = fileURLToPath(new URL("../..", import.meta.url));
 // (site.ts BUNDLE_SHA256), so a page never installs a bundle from another deploy
 const bundle = fileURLToPath(new URL("static/bundle/twglass.zip", import.meta.url));
 const bundleSha256 = existsSync(bundle) ? createHash("sha256").update(readFileSync(bundle)).digest("hex") : "";
+const n3 = fileURLToPath(new URL("static/bundle/n3-decoder", import.meta.url));
+const n3Sha256 = existsSync(n3) ? createHash("sha256").update(readFileSync(n3)).digest("hex") : "";
 
 export default defineConfig({
   plugins: [
@@ -28,6 +30,7 @@ export default defineConfig({
   ],
   define: {
     "import.meta.env.VITE_TG_BUNDLE_SHA256": JSON.stringify(bundleSha256),
+    "import.meta.env.VITE_TG_N3_SHA256": JSON.stringify(n3Sha256),
     // the mod bundle's version rule (buildVersion: -dev-/-pr- suffixes), so the footer matches it
     "import.meta.env.VITE_TG_VERSION": JSON.stringify(buildVersion(repo)),
   },

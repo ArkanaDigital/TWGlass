@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { asset } from "$app/paths";
   import { SOURCE_URL } from "#web/site.ts";
 </script>
 
@@ -17,6 +18,9 @@
   <ul>
     <li><strong>toolya</strong> — <a href="https://toolya.dev">https://toolya.dev</a>, by grom-labs (AGPL-3.0)</li>
     <li><strong>natartos</strong>, by grom-labs (AGPL-3.0)</li>
+    <li><a href="https://github.com/nitinbngowda/OpenN3Display">OpenN3Display</a> contributors
+      — USB debugging readiness, firmware checks and N3 preview color conversion
+      (<a href={asset("OpenN3Display-MIT.txt")}>MIT license</a>)</li>
   </ul>
   <p class="small muted">Their copyright notices are kept in the NOTICE file that comes with the source.
     The libraries and fonts TWGlass ships are listed in <a href="{SOURCE_URL}/blob/main/THIRD-PARTY-NOTICES">THIRD-PARTY-NOTICES</a>.</p>

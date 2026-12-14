@@ -20,6 +20,11 @@ The console accepts fresh joystick presses
 as soon as it takes input and repaints changed rows during navigation. Confirmation
 buttons and picker rows update in place. See the [Goggles 3 measurements](docs/safety.md#console-rendering-under-analog-load).
 
+A stock Goggles N3 can now be put into root ADB from TWGlass: `tg adb` and the site's
+**Enable USB debugging** use the unit's log-export handler, and `tg adb --persist` keeps ADB
+after every boot through the `/cache/upgrade_test` trigger (`--remove`, `--status` to undo and
+read it). Host-tested only; see [N3 root ADB](docs/safety.md#n3-root-adb-host-only).
+
 ### SDK 1.1.0
 
 - [tg_request.h](device/sdk/tg_request.h): launch requests, one file each.

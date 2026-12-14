@@ -16,6 +16,33 @@ TWGlass brings analog FPV controls, PC Display and personal backgrounds to the g
 Use a browser to manage the installed mods over USB. On the goggles, open **More → TWGlass**
 or push the joystick left from the home screen. [Preview the menu and reception HUD](https://twglass.arkana.app/#goggles).
 
+## Choose your goggles
+
+| Device setup | What runs | Requirements |
+|---|---|---|
+| Goggles 3 | TWGlass installer and on-device mods | Firmware `01.00.1600` |
+| [Goggles N3](docs/images/screenshots/n3.png) · experimental | Firmware check, USB debugging (session or every boot), standalone decoder, conditional USB preview | Build `29024` (`01.00.0900`). Root ADB comes from the stock log-export handler; `tg adb --persist` keeps it after every boot. Hardware support is unverified. |
+| [Goggles 2](docs/images/screenshots/g2.png) · experimental | PC Display over stock DJI Virtual Flight | Desktop Chrome or Edge, H.264 encoding, USB data cable |
+
+On a stock N3 choose **Enable USB debugging** to switch it to root ADB for the session; it ends
+at power-off. `tg adb --persist` keeps it after every boot and `tg adb --remove` undoes that.
+**Check stock firmware** only reads the model and version. With USB debugging on, **Connect N3**
+checks the build, firmware and SDR input before installation. **Install & test decoder** installs
+TWGlass in temporary storage and checks synthetic NTSC and PAL signals. You can also test a
+recording. These tests run without installing OpenN3Display. Radio reception requires a separate check.
+
+**Start preview** appears only if a preconfigured V4L2 SDR passes the decoder's checks.
+The bench preview uses WebCodecs in Chrome or Edge. TWGlass cannot tune the N3 radio or put video on
+the goggles display on its own. [Bench limits and removal](docs/safety.md#n3-decoder).
+
+**Connect receiver** is a separate option for an active [OpenN3Display](https://github.com/nitinbngowda/OpenN3Display) SHM3 session.
+**Apply** requests the selected channel, video standard and antenna for that session.
+**Snapshot** reads a single frame into the page. Disconnecting leaves the receiver running.
+
+On Goggles 2 open **More → DJI Virtual Flight**. On a Mac use USB-A to USB-C.
+Choose **Connect display → Test picture**. If the moving bar is visible, choose **Stop video → Share screen**.
+The 720p stream has no audio or head tracking. Both new paths have [simulation coverage only](docs/safety.md#multi-device-web-preview).
+
 > [!WARNING]
 > Experimental software for **DJI Goggles 3, firmware 01.00.1600**. Video can stop during setup.
 > Keep the aircraft disarmed on the bench. The runtime uses privileged device access and can

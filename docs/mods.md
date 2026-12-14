@@ -169,7 +169,9 @@ token-enabled proxy on a trusted network; do not expose it publicly if private r
   zeros (`01.00.1600` is `1.0.1600`). Installation is blocked unless the platform is listed
   and its range matches; an unknown firmware version also blocks installation. Offline
   previews warn that compatibility is unchecked.
-  For now, platform matching uses this build's target in `contract/device.json`, not device detection.
+  The planner checks this build's target in `contract/device.json`. Before installation
+  the host also checks that the connected product matches that target. N3 and Goggles 2
+  use separate web tools and never receive the G3 bundle.
   Schema 2 retains its optional `firmware` array and warning-only behavior.
 - `maturity` is `stable` (default), `alpha`, `beta` or `eol`. Beta mods are included and shown
   by default, with a warning label; the experimental opt-in controls alpha mods only. End-of-life

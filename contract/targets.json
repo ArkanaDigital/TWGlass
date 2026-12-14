@@ -1,0 +1,55 @@
+{
+  "zv902": {
+    "name": "Goggles 3",
+    "root": { "transport": "duml", "adb_config": "acm,adb", "persist": false }
+  },
+  "zv300": {
+    "name": "Goggles N3",
+    "firmware": "01.00.0900",
+    "incremental": "29024",
+    "adb": { "readyMs": 4000, "retryMs": 200 },
+    "root": {
+      "$comment": "How a stock N3 is switched to root ADB (docs/safety.md, N3 root ADB). source/destination/cmd_set/cmd_id/type are the DUML frame of the stock dji_blackbox log-export handler; dedup_prefix starts every client string so the handler's `busybox df | grep` fails before the shell runs it; adb_config is the USB configuration set afterwards; persist/script/scratch/log are the /cache/upgrade_test boot hook and where the host stages it.",
+      "transport": "blackbox",
+      "source": 10,
+      "destination": 93,
+      "cmd_set": 25,
+      "cmd_id": 49,
+      "type": 64,
+      "string_max": 254,
+      "dedup_prefix": "foo;",
+      "adb_config": "rndis,mass_storage,bulk,acm,adb",
+      "persist": true,
+      "script": "persist.sh",
+      "scratch": "/data/local/tmp/twglass-root",
+      "log": "/data/local/tmp/twglass-boot.log"
+    },
+    "analog": {
+      "decoder": {
+        "prefix": "/data/local/tmp/twglass-n3-",
+        "abi": "arm64-v8a",
+        "source": "/dev/swradio0",
+        "maxBuffer": 1048576,
+        "timeoutMs": 2000,
+        "rate": 15360000,
+        "captureMs": 200
+      },
+      "frames": "/data/local/tmp/odji/sdr-shm.bin",
+      "commands": "/data/local/tmp/odji/analog.cmd",
+      "bands": {
+        "R": [5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917],
+        "F": [5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880],
+        "E": [5705, 5685, 5665, 5645, 5885, 5905, 5925, 5945],
+        "B": [5733, 5752, 5771, 5790, 5809, 5828, 5847, 5866],
+        "A": [5865, 5845, 5825, 5805, 5785, 5765, 5745, 5725]
+      }
+    }
+  },
+  "zv900": {
+    "name": "Goggles 2",
+    "virtualFlight": {
+      "interface": 4, "out": 4, "in": 5, "subclass": 67, "protocol": 1,
+      "packet": 512, "maxFrame": 56000, "batch": 16384, "heartbeatMs": 500
+    }
+  }
+}

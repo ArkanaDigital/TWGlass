@@ -3,6 +3,12 @@
   // click is asked for only when the browser needs a fresh permission for the ADB device.
   import { app, type ConnectStage } from "#web/app.svelte.ts";
   import Icon from "./Icon.svelte";
+  import N3 from "./N3.svelte";
+  import G2 from "./G2.svelte";
+  import { targets, type Platform } from "#core/targets.ts";
+
+  const models: Platform[] = ["zv902", "zv300", "zv900"];
+  let model = $state<Platform>("zv902");
 
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
   const mobile = /iPhone|iPad|iPod|Android/.test(ua);
@@ -44,9 +50,26 @@
       </g>
       <path transform="translate(209 164) scale(.62)" fill="url(#metal)" d="M0 0H100L92 10H56V25L50 33 44 25V10H8ZM12 15H26L36 31 41 24 47 33 36 49ZM88 15H74L64 31 59 24 53 33 64 49Z"/>
     </svg>
-    <span>DJI Goggles 3 &nbsp; / &nbsp; USB-C</span>
+    <span>DJI {targets[model].name} &nbsp; / &nbsp; USB</span>
   </div>
   <div class="connect">
+  {#if !connecting && !app.needClick}
+    <div class="models" role="group" aria-label="Goggles model">
+      {#each models as id}
+        <button aria-pressed={model === id} disabled={!!app.busy}
+          onclick={() => {
+            if (id !== "zv902") app.lost = false;
+            model = id;
+            app.error = null;
+          }}>{targets[id].name}</button>
+      {/each}
+    </div>
+  {/if}
+  {#if model === "zv300"}
+    <N3 />
+  {:else if model === "zv900"}
+    <G2 />
+  {:else}
   <div class="head">
     <span class="badge"><Icon name="goggles" size={30} /></span>
     <div class="stack tight">
@@ -144,10 +167,15 @@ sudo udevadm control --reload</pre>
   {#if app.lines.length && (app.needClick || app.error)}
     <details><summary>Details</summary><pre class="log">{app.lines.join("\n")}</pre></details>
   {/if}
+  {/if}
   </div>
 </div>
 
 <style>
+  .models { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); background: var(--surface-2); padding: 4px; border-radius: 12px; gap: 4px; }
+  .models button { padding: 9px 2px; font-size: 13px; color: var(--muted); background: none; border-color: transparent; }
+  .models button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  @media (max-width: 400px) { .models { gap: 0; } .models button { font-size: 11px; } }
   .setup { border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; background: var(--surface); display: grid; grid-template-columns: 45% 1fr; max-width: 1080px; width: 100%; margin: 24px auto; }
   .art { display: grid; place-items: center; align-content: center; gap: 32px; background: radial-gradient(ellipse at 50% 42%, #263248, #0b131f 72%); border-right: 1px solid var(--line); }
   .art svg { width: 92%; }

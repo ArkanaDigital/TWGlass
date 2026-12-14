@@ -504,6 +504,36 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+===================================================================
+OpenDJI (host/core/src/blackbox.ts)
+===================================================================
+The Goggles N3 answers no DUML ADB command; the stock `dji_blackbox` log-export handler is
+how the open projects reach a root shell without one. The frame values and the one-byte
+reply codes follow this MIT tool, which re-implements the public E420Z finding. TWGlass
+writes its own payload builder and reply reader from those documented values; no DJI
+binary or extracted file is included.
+https://github.com/LAP87/OpenDJI/blob/main/tools/duml/exp_blackbox_rce.py
+
+===================================================================
+OpenN3Display (mods/analog/n3/nv12.h, mods/analog/web/n3.ts, host/core/src/persist.ts)
+===================================================================
+Copyright (c) 2026 OpenN3Display Contributors
+Adapted ADB readiness polling and firmware normalization for the authorized
+WebUSB session. TWGlass also requires a matching incremental build and checks
+for conflicting DJI version properties.
+https://github.com/nitinbngowda/OpenN3Display/blob/016d653b10208eb74a65771df4c1348b0698a79f/src/openn3display/compat.py
+https://github.com/nitinbngowda/OpenN3Display/blob/016d653b10208eb74a65771df4c1348b0698a79f/src/openn3display/device.py
+
+The N3 boot-ADB trigger (host/core/src/persist.ts) follows `enable_adb_session` and
+`install_persistent_root` in the same file: a script in /cache/upgrade_test that re-arms the
+stock `upgrade_test` trigger and sets the USB configuration after each boot. TWGlass writes
+its own script and tag from the contract; the MIT notice is in host/web/static/OpenN3Display-MIT.txt.
+
+Adapted the BT.601 matrix and NEON chroma averaging from n3_analog_disp.c
+for unscaled NV12 over USB. The MIT notice is in host/web/static/OpenN3Display-MIT.txt
+and in the standalone N3 Android executable.
+https://github.com/nitinbngowda/OpenN3Display/blob/016d653b10208eb74a65771df4c1348b0698a79f/device/analog-sdr/n3_analog_disp.c
+
 Manrope (host/web/src/manrope.woff2)
 Copyright 2019 The Manrope Project Authors (https://github.com/googlefonts/manrope)
 SIL Open Font License 1.1. Full text in host/web/static/manrope-OFL.txt.

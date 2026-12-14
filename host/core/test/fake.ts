@@ -17,11 +17,13 @@ export class FakeGoggles implements Device {
   switchable = true;
   /** the mode at each `runcon` (the switch into the boot domain is denied under enforcing) */
   readonly runconModes: string[] = [];
+  /** the model the identity properties report (an N3 needs its own, see targets.json) */
+  model = "e3t_zv902";
   constructor(readonly root: string) {}
 
-  /** /vendor/x, /data/x, /system/x → <root>/vendor/x … (not /proc, /sys, /dev). */
+  /** /vendor/x, /data/x, /system/x, /cache/x → <root>/vendor/x … (not /proc, /sys, /dev). */
   map(cmd: string): string {
-    return cmd.replace(/(^|[\s'"=(;])\/(vendor|data|system)(?=[/\s'";)]|$)/g, `$1${this.root}/$2`);
+    return cmd.replace(/(^|[\s'"=(;])\/(vendor|data|system|cache)(?=[/\s'";)]|$)/g, `$1${this.root}/$2`);
   }
 
   async sh(cmd: string): Promise<ShellResult> {
@@ -34,6 +36,7 @@ export class FakeGoggles implements Device {
       if (this.selinux === "Enforcing") return { out: "runcon: Permission denied\n", code: 1 };
       cmd = cmd.replace(rc[0], rc[1]);
     }
+    if (cmd.startsWith("getprop ro.product.device")) return { out: `${this.model}\n${this.model}\n38460\n`, code: 0 };
     if (/^getenforce/.test(cmd)) return { out: `${this.selinux}\n`, code: 0 };
     if (/busybox devmem/.test(cmd)) {
       if (this.switchable) this.selinux = "Permissive";
