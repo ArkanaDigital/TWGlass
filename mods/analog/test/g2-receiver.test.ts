@@ -19,9 +19,9 @@ const flags = [
   // Reuse the read-only Linux SDR fixture. It rejects every unexpected ioctl.
   "-DN3_SOURCE=G2_SOURCE", "-DN3_MAX_BUFFER=G2_MAX_BUFFER", `-DN3_RATE=${rates[0]}`,
   "mods/analog/test/n3-sdr.c", "-Wl,--wrap=open,--wrap=ioctl,--wrap=fstat",
-  "mods/analog/view/fm_cvbs_demod.c", "-lm",
+  "mods/analog/view/fm_cvbs_demod.c",
 ];
-before(() => ccSanitized(bin, "mods/analog/g2/receiver.c", flags));
+before(() => ccSanitized(bin, "mods/analog/g2/receiver.c", flags, ["-lm"]));
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 function run(hz: number, scenario: string, input?: Uint8Array) {
@@ -135,13 +135,14 @@ test("G2 headless snapshot emits one complete 4:3 field and no stale image on lo
 });
 
 test("G2 SDL surface shows NTSC, clears on loss, then shows PAL and exits", t => {
-  const sdl = spawnSync("pkg-config", ["--cflags", "--libs", "sdl2"], { encoding: "utf8" });
-  if (sdl.status !== 0) return t.skip("needs SDL2 development files");
+  const cflags = spawnSync("pkg-config", ["--cflags", "sdl2"], { encoding: "utf8" });
+  const ldflags = spawnSync("pkg-config", ["--libs", "sdl2"], { encoding: "utf8" });
+  if (cflags.status !== 0 || ldflags.status !== 0) return t.skip("needs SDL2 development files");
   const view = join(dir, "view"), hz = rates[1];
   ccSanitized(view, "mods/analog/g2/receiver.c", [
     ...flags, "-DG2_SDL", "mods/analog/g2/display.c", "mods/analog/test/g2-display.c",
-    "-Wl,--wrap=SDL_RenderPresent", ...sdl.stdout.trim().split(/\s+/),
-  ]);
+    "-Wl,--wrap=SDL_RenderPresent", ...cflags.stdout.trim().split(/\s+/),
+  ], [...ldflags.stdout.trim().split(/\s+/), "-lm"]);
   const r = spawnSync(view, ["view"], {
     input: Buffer.concat([samples(hz, false, 300), Buffer.alloc(hz * 2 / 5, 128), samples(hz, true, 500)]),
     env: { ...process.env, N3_TEST: "CU8", TEST_SDR_HZ: String(hz), SDL_VIDEODRIVER: "dummy", SDL_RENDER_DRIVER: "software" },

@@ -19,9 +19,11 @@ export const HAVE_LINUX_CC = HAVE_CC && process.platform === "linux";
  *  that a read or write out of bounds aborts the program. Not by default: the ASan runtime of older
  *  compilers (gcc 12, the container's) crashes at random at start-up ("AddressSanitizer:DEADLYSIGNAL"
  *  without a report) on kernels that randomise mmap with 32 bits, as the CI runners do. */
-export function ccSanitized(bin: string, src: string, flags: string[]): void {
+export function ccSanitized(bin: string, src: string, flags: string[], libs: string[] = []): void {
   const asan = process.env.TG_ASAN === "1" ? ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] : [];
-  execFileSync("cc", [...asan, ...flags, "-o", bin, src]);
+  // `libs` last: GNU ld resolves libraries left to right, so `-lm` before its objects fails
+  // the link (macOS keeps libm in libSystem and does not notice).
+  execFileSync("cc", [...asan, ...flags, "-o", bin, src, ...libs]);
 }
 
 type Gate = Pick<typeof node, "test" | "describe" | "before" | "after" | "beforeEach" | "afterEach">;
