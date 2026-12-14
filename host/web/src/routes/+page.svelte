@@ -3,6 +3,19 @@
   import Icon from "#web/components/Icon.svelte";
   import firmware from "../../../../contract/firmware.json";
 
+  const screens = [
+    { name: "Menu", image: asset("goggles/rail.png"), alt: "TWGlass category rail with Mods highlighted",
+      tip: "Push the joystick left from the home screen. Move up or down to choose a category." },
+    { name: "Mods", image: asset("goggles/mods.png"), alt: "Mods list open to the left of the category rail",
+      tip: "Push left or press the joystick to open a category. Press Back to return to the menu." },
+    { name: "Analog FPV", image: asset("goggles/analog.png"), alt: "Analog FPV settings with bandwidth highlighted",
+      tip: "Adjust a value with left or right. Settings marked live take effect immediately." },
+    { name: "HUD", image: asset("goggles/signal.png"), alt: "R1 reception with four antenna readings and a signal level of −52 dB",
+      tip: "Check the channel and antenna levels beside a 4:3 picture. A widescreen picture puts them along the bottom." },
+  ];
+  let selected = $state(1);
+  let screen = $derived(screens[selected]);
+
   const features = [
     { icon: "goggles", name: "Analog FPV", text: "Scan the band, pick a channel and tune the picture from the goggles." },
     { icon: "monitor", name: "PC Display", text: "Use your goggles as a private monitor with optional head tracking." },
@@ -41,6 +54,28 @@
       <p>{f.text}</p>
     </article>
   {/each}
+</section>
+
+<section class="wrap" id="goggles" aria-labelledby="goggles-title">
+  <div class="preview">
+    <div>
+      <span class="eyebrow">Goggles 3</span>
+      <h2 id="goggles-title">Inside the goggles</h2>
+      <div class="views" role="group" aria-label="Simulated goggles view">
+        {#each screens as choice, i}
+          <button aria-pressed={selected === i} onclick={() => selected = i}>{choice.name}</button>
+        {/each}
+      </div>
+      <p aria-live="polite">{screen.tip}</p>
+    </div>
+    <figure>
+      <div class="display" class:hud={screen.name === "HUD"}>
+        <img class="scene" src={asset("bromo.webp")} alt="" loading="lazy" />
+        <img class="osd" src={screen.image} alt={screen.alt} />
+      </div>
+      <figcaption>Simulated view · <a href={screen.image}>Open overlay at full size</a></figcaption>
+    </figure>
+  </div>
 </section>
 
 <section class="wrap">
@@ -82,6 +117,19 @@
   .title { gap: 14px; color: var(--accent); margin-bottom: 12px; }
   .title h2 { color: var(--ink); font-size: 21px; }
   article p, .guide p { color: var(--muted); max-width: 40ch; }
+  .preview { display: grid; align-items: center; grid-template-columns: 2fr 3fr; gap: 6%; padding-block: 54px; border-top: 1px solid var(--line); }
+  .preview h2 { margin: 12px 0 26px; font-size: clamp(32px, 3.2vw, 46px); letter-spacing: -.05em; line-height: 1.08; }
+  .preview p { color: var(--muted); max-width: 42ch; margin-top: 18px; min-height: 5em; }
+  .views { display: flex; gap: 6px; flex-wrap: wrap; }
+  .views button { min-height: 44px; font-size: 14px; padding: 8px 14px; }
+  .views button[aria-pressed="true"] { background: var(--grad); color: var(--accent-ink); border-color: transparent; }
+  figure { min-width: 0; margin: 0; }
+  .display { position: relative; aspect-ratio: 16/9; border-radius: 14px; overflow: hidden; background: #020407; }
+  .scene { width: 100%; height: 100%; object-fit: cover; display: block; margin-inline: auto; }
+  .osd { position: absolute; top: 8.3333%; right: 6.6667%; width: 47.1875%; }
+  .hud .scene { width: 75%; }
+  .hud .osd { top: 42.1296%; left: 89.1146%; width: 6.40625%; }
+  figcaption { text-align: right; margin-top: 10px; font-size: 13px; color: var(--muted); }
   .guide { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; border-top: 1px solid var(--line); padding-block: 64px; }
   .guide h2 { font-size: clamp(32px, 4vw, 56px); letter-spacing: -.055em; margin-top: 14px; }
   .guide p { max-width: 60ch; }
@@ -102,6 +150,10 @@
     .collection { padding-inline: 23px; }
     article { padding: 25px 0; }
     article + article { border-left: none; border-top: 1px solid var(--line); }
+    .preview { grid-template-columns: 1fr; gap: 12px; padding-block: 36px; }
+    .preview h2 { margin-bottom: 18px; }
+    .preview p { margin-top: 14px; }
+    .views button { padding-inline: 10px; }
     .guide { padding-block: 36px; }
   }
 </style>
