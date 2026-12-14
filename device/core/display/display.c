@@ -387,7 +387,7 @@ static struct {
 static int g_ew_ok = -1;
 /* The mapped frame file of one popup. The worker creates it; popup_remove (UI thread, posted
  * after every apply that uses it) unmaps and frees it. */
-typedef struct { tg_popup_hdr *map; size_t len; int fd; ino_t ino; } popmap;
+typedef struct { tg_popup_hdr *map; size_t len; int fd; ino_t ino; dev_t dev; } popmap;
 static popmap *g_pm;                         /* worker only */
 static volatile int g_pop_pending;           /* an apply is queued */
 static volatile uint32_t g_pop_have;         /* the frame the bitmap holds (0: none usable) */
@@ -579,7 +579,7 @@ static popmap *popup_map(const char *path) {
     }
     popmap *pm = malloc(sizeof *pm);
     if (!pm) { munmap(m, (size_t)st.st_size); close(fd); return NULL; }
-    *pm = (popmap){ m, (size_t)st.st_size, fd, st.st_ino };
+    *pm = (popmap){ m, (size_t)st.st_size, fd, st.st_ino, st.st_dev };
     return pm;
 }
 
@@ -588,7 +588,7 @@ static void popup_poll(void) {
     int held = lock_held(g_pop_lock, "popup");
     struct stat st;
     /* a mapping of a file that is gone (closed, or replaced by the next app's) ends */
-    if (g_pm && (!held || stat(g_pop, &st) < 0 || st.st_ino != g_pm->ino)) {
+    if (g_pm && (!held || stat(g_pop, &st) < 0 || st.st_ino != g_pm->ino || st.st_dev != g_pm->dev)) {
         if (api_ui_post(popup_remove, g_pm) < 0) return;   /* queue full: next round */
         g_pm = NULL;
     }

@@ -20,6 +20,7 @@ typedef struct {
 #define UI_FRAMES 3
 
 /* popup mode: the card the UI shows over itself (core.display), most of the screen */
+#define UI_CARD_RADIUS 40
 #define POP_X 340
 #define POP_Y 70
 #define POP_W 1240
@@ -32,11 +33,12 @@ struct tg_ui {
     /* buttons */
     int key_fd[2];
     int64_t opened_ms, back_down_ms;
+    unsigned pressed;                /* keys pressed since opening the console */
     int key_sounds, sound_fd, sound_warned;
     /* GUI-hide lease */
     int lease_fd;
     /* popup mode: shared frame file and its lock (core.display shows it) */
-    int popup, popup_fd, popup_lock;
+    int console, popup, popup_fd, popup_lock, popup_ram;
     int pop_x, pop_y, pop_w, pop_h;  /* the card's place: POP_* or tg_ui_open_popup_at's */
     tg_popup_hdr *popup_map;
     size_t popup_len;
@@ -51,7 +53,8 @@ struct tg_ui {
     uint32_t pushed;
     int dump_n;                      /* host builds */
     int row_box[4];                  /* the selected row of the last tg_ui_pane */
-    int row_box_ok;
+    int row_box_ok, pane_first, pane_bottom;
+    tg_popup_rect damage;            /* opaque part of a presented pane, in canvas coordinates */
     /* what is on screen as text, for host tools (contract files.ui_state, docs/dev.md "Driving the UI") */
     char *st_view, *st_modal, *st_last, *st_out;
     size_t st_view_n, st_modal_n, st_last_n;
@@ -60,6 +63,13 @@ struct tg_ui {
     char st_token[64], st_written[64];  /* the host's request (files.ui_state_req) and the one last written for */
     struct stat st_req;
 };
+
+static inline int ui_key_fresh(unsigned *pressed, int key, int value) {
+    unsigned bit = 1u << key;
+    if (value == 1) *pressed |= bit;
+    if (value == 0) *pressed &= ~bit;
+    return value != 2 || (*pressed & bit);
+}
 
 void ui_log(tg_ui *ui, char level, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 void ui_state_pane(tg_ui *ui, const tg_ui_screen *s);

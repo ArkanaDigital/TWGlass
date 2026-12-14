@@ -23,6 +23,7 @@
 #define TG_PATH_STATE "/data/tinkerglass/state"
 #define TG_PATH_LOG "/data/tinkerglass/log"
 #define TG_PATH_RUN "/data/tinkerglass/run"
+#define TG_PATH_POPUP_RAM "/tmp/twglass-popup"
 #define TG_PATH_STAGE "/data/tinkerglass/stage"
 #define TG_PATH_UPLOADS "/data/tinkerglass/uploads"
 #define TG_PATH_UI_BINARY "/system/bin/dji_glasses"
@@ -168,7 +169,7 @@
 #define TG_LIMIT_MENU_ENTRIES 32
 #define TG_LIMIT_SETTINGS_FIELDS 32
 #define TG_LIMIT_SETTINGS_STRINGS 6
-#define TG_LIMIT_POPUP_SLIDE_MS 220
+#define TG_LIMIT_POPUP_SLIDE_MS 90
 #define TG_LIMIT_ANALOG_SEARCH_FRESH_MIN 10
 
 #define TG_KEY_BACK_DEV "event0"

@@ -232,7 +232,7 @@ export interface UiTransport {
   /** The state, once the app answered this host's request; null when no app of ours answers. */
   read(): Promise<UiState | null>;
   /** Press keys in order. Each waits until the app handled it (its key count moved), the app closed or
-   *  `timeoutMs` ran out; a key the app dropped (the 400 ms after it opened) counts as not handled. */
+   *  `timeoutMs` ran out; a key dropped by an app’s opening guard counts as not handled. */
   press(keys: KeyName[], expect: { pid: number; keys: number; dropped: number }, timeoutMs?: number): Promise<PressResult>;
   /** Start the console (or another app) as a tap in the menu does. */
   launch(app: string): Promise<void>;

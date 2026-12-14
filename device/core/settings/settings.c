@@ -981,7 +981,8 @@ static void restore_selection(console_t *c, const frame_t *f) {
 }
 
 /* FNV-1a over what a frame shows: its strings by content, since they are rebuilt every render */
-static uint64_t g_drawn;   /* the last frame's hash; 0: draw the next one (first, or after a key's modal) */
+static uint64_t g_drawn;   /* pane content except the selection, invalidated by a modal */
+static int g_selected;
 static void hash_bytes(uint64_t *h, const void *p, size_t n) {
     for (size_t i = 0; i < n; i++) *h = (*h ^ ((const unsigned char *)p)[i]) * 0x100000001b3ull;
 }
@@ -1004,11 +1005,11 @@ static uint64_t screen_hash(const tg_ui_screen *s) {
         long long v[] = { it->kind, it->pos, it->min, it->max, it->icon, it->level, it->dot, it->danger };
         hash_bytes(&h, v, sizeof v);
     }
-    hash_int(&h, s->n); hash_int(&h, s->sel); hash_int(&h, s->pinned); hash_str(&h, s->hint);
+    hash_int(&h, s->n); hash_int(&h, s->pinned); hash_str(&h, s->hint);
     return h ? h : 1;
 }
 
-static void render(tg_ui *ui, console_t *c, frame_t *f) {
+static tg_ui *render(tg_ui *ui, console_t *c, frame_t *f) {
     g_strn = 0;
     f->n = f->first_line = f->pinned = 0;
     tg_ui_tab tabs[NTABS];
@@ -1047,12 +1048,17 @@ static void render(tg_ui *ui, console_t *c, frame_t *f) {
     restore_selection(c, f);
     tg_ui_screen sc = { .tabs = tabs, .ntabs = NTABS, .tab = c->tab, .focus = c->content, .dim_rail = c->page >= 0,
                         .head = head, .live = footer, .nlive = nfooter, .items = f->it, .n = f->n, .sel = *selection(c), .pinned = f->pinned, .hint = hint };
-    /* a log or status change often shows nowhere (an info line on Home): a full redraw costs ~0.1 s of CPU */
     uint64_t h = screen_hash(&sc);
-    if (h == g_drawn) return;
+    if (!ui) ui = tg_ui_open_pane("settings", &sc);
+    else {
+        if (h == g_drawn && sc.sel == g_selected) return ui;
+        if (h == g_drawn) tg_ui_reselect(ui, &sc, g_selected);
+        else tg_ui_pane(ui, &sc);
+        tg_ui_present(ui);
+    }
     g_drawn = h;
-    tg_ui_pane(ui, &sc);
-    tg_ui_present(ui);
+    g_selected = sc.sel;
+    return ui;
 }
 
 /* Back's save, for the ways of leaving a page: 0 when nothing is left unsaved */
@@ -1266,15 +1272,15 @@ int main(int argc, char **argv) {
     link_apps();
     sort_mods();
     sort_home();
-    tg_ui *ui = tg_ui_open_popup("settings");
-    if (!ui) return 1;
     console_t c = { .page = -1, .follow = -1, .action = ACT_NONE };
-    tg_ui_key_sounds(ui);
-    if (argc == 2 && !strcmp(argv[1], "--console-key")) tg_ui_key_sound(ui, TG_UI_OK);
     remember_load(&c);
     frame_t frame;
-    int draw = 1;
     refresh(&c);
+    tg_ui *ui = render(NULL, &c, &frame);
+    if (!ui) return 1;
+    tg_ui_key_sounds(ui);
+    if (argc == 2 && !strcmp(argv[1], "--console-key")) tg_ui_key_sound(ui, TG_UI_OK);
+    int draw = 0;
     int64_t polled = tgc_mono_ms();
     for (;;) {
         if (draw) render(ui, &c, &frame);
@@ -1289,7 +1295,7 @@ int main(int argc, char **argv) {
                 break;
             }
             draw = 1;
-            g_drawn = 0;   /* a dialog, dropdown or detail may have drawn over the canvas */
+            if (key == TG_UI_OK && c.content) g_drawn = 0;   /* a modal may have covered the pane */
         }
         if (key == TG_UI_NONE || tgc_mono_ms() - polled >= interval) {
             draw |= refresh(&c);

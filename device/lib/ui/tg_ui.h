@@ -149,9 +149,13 @@ typedef struct {
     const char *hint;     /* after the key hint, e.g. "BACK  close" */
 } tg_ui_screen;
 
+/* Open directly on a populated pane, including on the full-screen fallback. */
+tg_ui *tg_ui_open_pane(const char *app, const tg_ui_screen *s);
 /* Draw a screen: a rail of categories and the live content of the focused one. Clears the
  * canvas and draws the card. */
 void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s);
+/* As tg_ui_pane when only sel changed since the last presented pane. */
+void tg_ui_reselect(tg_ui *ui, const tg_ui_screen *s, int previous);
 /* A list under the selected row of the last tg_ui_pane; returns the chosen index, -1 on Back, -2 on exit. */
 int tg_ui_dropdown(tg_ui *ui, const char *title, const char *const *options, int n, int current);
 /* A modal with all of `text`, wrapped, under `title`; Up and Down scroll, OK or Back closes it. `level` colours the

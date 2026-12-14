@@ -8,6 +8,28 @@ read-only. Autostart, its next-boot trigger, remember-last-mode and the settings
 installed mods were retained. The console opened Mods and Analog FPV, returned to Home and
 closed. The goggles reported an NTSC picture after the update. The device screenshots in the README show the final session.
 
+### Console rendering under analog load
+
+A temporary ARM64 test program on the same Goggles 3 timed the UI library with analog
+running. The old renderer was built from `28c50d6`. These medians include rendering and
+publishing the shared frame. They exclude process launch, display acknowledgement,
+the slide animation and panel scanout. The test used scripted selections.
+
+| Operation | Samples per build | Previous | Updated |
+| --- | ---: | ---: | ---: |
+| Open a ten-row Mods pane | 7 | 834 ms | 164 ms |
+| Move between visible rows | 63 | 258 ms | 14 ms |
+| Scroll the list | 56 | 245 ms | 55 ms |
+| Open a confirmation | 5 | 269 ms | 73 ms |
+| Move between its buttons | 40 | 87 ms | 9 ms |
+| Open a ten-option picker | 5 | 270 ms | 62 ms |
+| Move through its options | 40 | 79 ms | 9 ms |
+
+A temporary console build also opened a tmpfs-backed popup over the live UI. The 13-step
+device check navigated Mods and Logs, then closed with nine acknowledged keys and none
+dropped. The host test compares incremental frames against full renders through selection,
+scrolling, wrapping and the Apply bar. The timings above do not measure physical joystick latency.
+
 The TWGlass checks did not include a cold power cycle, flight, other firmware or end-to-end
 latency measurements. The validation history below belongs to the inherited platform.
 

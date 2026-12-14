@@ -147,6 +147,7 @@ static unsigned corner_cov(int px, int py, int x, int y, int w, int h, int r) {
 }
 
 void tg_ui_rect(tg_ui *ui, int x, int y, int w, int h, int r, uint32_t argb) {
+    if (w <= 0 || h <= 0) return;
     if (r * 2 > w) r = w / 2;
     if (r * 2 > h) r = h / 2;
     int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
@@ -154,11 +155,18 @@ void tg_ui_rect(tg_ui *ui, int x, int y, int w, int h, int r, uint32_t argb) {
     for (int py = y0; py < y1; py++) {
         uint32_t *row = ui->px + (size_t)py * TG_UI_W;
         int corner_row = py < y + r || py >= y + h - r;
-        for (int px = x0; px < x1; px++) {
-            unsigned cov = 255;
-            if (corner_row && (px < x + r || px >= x + w - r)) cov = corner_cov(px, py, x, y, w, h, r);
-            if (cov) blend(&row[px], argb, cov);
+        int lo = corner_row && x0 < x + r ? x + r : x0;
+        int hi = corner_row && x1 > x + w - r ? x + w - r : x1;
+        /* Keep the solid span vectorizable. Only the two corners need coverage. */
+        for (int px = x0; px < lo && px < x1; px++)
+            blend(&row[px], argb, corner_cov(px, py, x, y, w, h, r));
+        if ((argb >> 24) == 255) {
+            for (int px = lo; px < hi; px++) row[px] = argb;
+        } else {
+            for (int px = lo; px < hi; px++) blend(&row[px], argb, 255);
         }
+        for (int px = hi > x0 ? hi : x0; px < x1; px++)
+            blend(&row[px], argb, corner_cov(px, py, x, y, w, h, r));
     }
 }
 
@@ -169,10 +177,14 @@ void tg_ui_outline(tg_ui *ui, int x, int y, int w, int h, int r, int t, uint32_t
     int ir = r > t ? r - t : 0;
     for (int py = y0; py < y1; py++) {
         uint32_t *row = ui->px + (size_t)py * TG_UI_W;
-        int edge_row = py < y + t + r || py >= y + h - t - r;
+        if (2 * t <= w && py >= y + r && py < y + h - r && py >= y + t && py < y + h - t) {
+            for (int px = x0; px < x + t && px < x1; px++) blend(&row[px], argb, 255);
+            for (int px = x + w - t > x0 ? x + w - t : x0; px < x1; px++) blend(&row[px], argb, 255);
+            continue;
+        }
         for (int px = x0; px < x1; px++) {
             int inner = px >= x + t && px < x + w - t && py >= y + t && py < y + h - t;
-            if (inner && !edge_row && px >= x + t + r && px < x + w - t - r) { px = x + w - t - r - 1; continue; }
+            if (inner && px >= x + t + ir && px < x + w - t - ir) { px = x + w - t - ir - 1; continue; }
             unsigned o = corner_cov(px, py, x, y, w, h, r);
             unsigned i = inner ? corner_cov(px, py, x + t, y + t, w - 2 * t, h - 2 * t, ir) : 0;
             unsigned cov = o > i ? o - i : 0;
@@ -855,15 +867,12 @@ static void pane_text(const tg_ui_screen *s) {
 }
 #endif
 
-void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
+static void paint_pane(tg_ui *ui, const tg_ui_screen *s, int previous) {
     pb c = cbox(ui);
     ui_state_pane(ui, s);
 #ifdef TG_HOST
     pane_text(s);
 #endif
-    memset(ui->px, 0, (size_t)TG_UI_W * TG_UI_H * 4);
-    tg_ui_rect(ui, c.x, c.y, c.w, c.h, 40, C_CARD);
-    tg_ui_outline(ui, c.x, c.y, c.w, c.h, 40, 2, C_CARD_EDGE);
     pb rail = { c.x + PAD, c.y + PAD, RAIL_W, c.h - 2 * PAD };
     int px = rail.x + rail.w + PANE_GAP;
     int pw = c.x + c.w - PAD - px;
@@ -881,19 +890,6 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
     int pin_y = foot - pin_h;
     int bottom = pin ? pin_y - 12 : foot;
 
-    tg_ui_rect(ui, rail.x, rail.y, rail.w, rail.h, 28, C_RAIL);
-    tg_ui_outline(ui, rail.x, rail.y, rail.w, rail.h, 28, 1, C_LINE);
-    int bx = rail.x + 22, by = rail.y + 18;
-    brand_mark(ui, bx, by + 1, 34);
-    tg_ui_text(ui, TG_FONT_STRONG, bx + 64, by - 2, "TWGlass", C_TEXT);
-    tg_ui_rect(ui, rail.x + 22, rail.y + 74, rail.w - 44, 1, 0, C_LINE);
-    for (int i = 0; i < s->ntabs && i < 8; i++) {
-        pb t = { rail.x + 12, rail.y + 92 + i * (TAB_H + TAB_GAP), rail.w - 24, TAB_H };
-        draw_tab(ui, &s->tabs[i], t, i == s->tab, s->focus == 0, s->dim_rail);
-    }
-    draw_live(ui, s, rail);
-
-    draw_head(ui, s, c, px, pw);
     ui->row_box_ok = 0;
     int n = rows - pin;
     int sel = s->focus ? s->sel : -1;
@@ -905,10 +901,55 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
         bottom -= mark_h;
         first = first_visible(s->items, n, target, bottom - top);
     }
+    /* The "more" marker can change the last visible row even when first stays put. */
+    int move = s->focus && previous >= 0 && previous < n && sel >= 0 && sel < n &&
+               ui->pane_first == first && ui->pane_bottom == bottom &&
+               item_h(&s->items[previous]) == P_ROW && item_h(&s->items[sel]) == P_ROW;
+    ui->pane_first = first;
+    ui->pane_bottom = bottom;
+    int y0 = bottom, y1 = top;
+    if (!move && previous >= 0 && s->focus) {
+        /* Include the Apply button's outer focus ring. */
+        tg_ui_rect(ui, px - 3, rail.y, pw + 6, rail.h, 0, C_CARD);
+        ui->damage = (tg_popup_rect){px - 3, rail.y, px + pw + 3, rail.y + rail.h};
+        draw_head(ui, s, c, px, pw);
+    } else if (!move) {
+        /* The card is opaque except at the four rounded corners. */
+        const int r = UI_CARD_RADIUS;
+        if (c.w >= 2 * r && c.h >= 2 * r) {
+            ui->damage = (tg_popup_rect){c.x, c.y, c.x + c.w, c.y + c.h};
+            for (int y = 0; y < r; y++) {
+                uint32_t *a = ui->px + (size_t)(c.y + y) * TG_UI_W + c.x;
+                uint32_t *b = ui->px + (size_t)(c.y + c.h - 1 - y) * TG_UI_W + c.x;
+                memset(a, 0, r * 4); memset(a + c.w - r, 0, r * 4);
+                memset(b, 0, r * 4); memset(b + c.w - r, 0, r * 4);
+            }
+        } else memset(ui->px, 0, (size_t)TG_UI_W * TG_UI_H * 4);
+        tg_ui_rect(ui, c.x, c.y, c.w, c.h, UI_CARD_RADIUS, C_CARD);
+        tg_ui_outline(ui, c.x, c.y, c.w, c.h, UI_CARD_RADIUS, 2, C_CARD_EDGE);
+        tg_ui_rect(ui, rail.x, rail.y, rail.w, rail.h, 28, C_RAIL);
+        tg_ui_outline(ui, rail.x, rail.y, rail.w, rail.h, 28, 1, C_LINE);
+        int bx = rail.x + 22, by = rail.y + 18;
+        brand_mark(ui, bx, by + 1, 34);
+        tg_ui_text(ui, TG_FONT_STRONG, bx + 64, by - 2, "TWGlass", C_TEXT);
+        tg_ui_rect(ui, rail.x + 22, rail.y + 74, rail.w - 44, 1, 0, C_LINE);
+        for (int i = 0; i < s->ntabs && i < 8; i++) {
+            pb t = { rail.x + 12, rail.y + 92 + i * (TAB_H + TAB_GAP), rail.w - 24, TAB_H };
+            draw_tab(ui, &s->tabs[i], t, i == s->tab, s->focus == 0, s->dim_rail);
+        }
+        draw_live(ui, s, rail);
+
+        draw_head(ui, s, c, px, pw);
+    }
     int y = top, end = top, more = 0;
     for (int i = first; i < n;) {
         const tg_ui_item *it = &s->items[i];
         int k = next_row(s->items, n, i) - i;
+        if (move && i != sel && i != previous) {
+            y += item_h(it) + item_gap(it);
+            i += k;
+            continue;
+        }
         if (it->kind == TG_ITEM_HERO) {
             int h = item_h(it);
             if (y + h > bottom) { more = n - i; break; }
@@ -934,6 +975,11 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
         int h = item_h(it);
         if (y + h > bottom) { more = n - i; break; }
         pb r = { px, y, pw, h };
+        if (move) {
+            tg_ui_rect(ui, px, y, pw, h, 0, C_CARD);
+            if (y < y0) y0 = y;
+            y1 = y + h;
+        }
         pane_row(ui, it, r, i == sel && s->focus == 1);
         if (i == sel) {
             ui->row_box[0] = r.x; ui->row_box[1] = r.y; ui->row_box[2] = r.w; ui->row_box[3] = r.h;
@@ -943,19 +989,25 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
         y += h + item_gap(it);
         i++;
     }
+    if (move) {
+        int same_hint = s->items[previous].kind == s->items[sel].kind;
+        ui->damage = (tg_popup_rect){px, y0, px + pw, same_hint ? y1 : hints_y + 37};
+        if (same_hint) return;
+        tg_ui_rect(ui, px, hints_y, pw, 37, 0, C_CARD);
+    }
     if (more) {
         char m[32];
         snprintf(m, sizeof m, "···  %d more", more);
         tg_ui_text(ui, TG_FONT_SMALL, px + (pw - tg_ui_text_width(ui, TG_FONT_SMALL, m)) / 2, end + 6, m, C_ACCENT);
     }
-    if (first > 0) tg_ui_text(ui, TG_FONT_SMALL, px + pw / 2, top - 28, "···", C_MUTED);
-    for (int i = n, py = pin_y; i < rows; i++) {
+    if (!move && first > 0) tg_ui_text(ui, TG_FONT_SMALL, px + pw / 2, top - 28, "···", C_MUTED);
+    for (int i = n, py = pin_y; !move && i < rows; i++) {
         const tg_ui_item *it = &s->items[i];
         pb r = { px, py, pw, item_h(it) };
         pane_row(ui, it, r, i == sel && s->focus == 1);
         py += r.h + item_gap(it);
     }
-    if (bar_index >= 0) {
+    if (!move && bar_index >= 0) {
         pb r = { px, bar_y, pw, P_BAR };
         draw_bar(ui, &s->items[bar_index], r, sel == bar_index && s->focus == 1);
         if (sel == bar_index) {
@@ -975,6 +1027,10 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
     hint_line(ui, px, hints_y, pw, line);
 }
 
+void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) { paint_pane(ui, s, -1); }
+
+void tg_ui_reselect(tg_ui *ui, const tg_ui_screen *s, int previous) { paint_pane(ui, s, previous); }
+
 /* ---- the overlays ------------------------------------------------------- */
 
 static void restore(tg_ui *ui, const uint32_t *save, pb r) {
@@ -984,7 +1040,30 @@ static void restore(tg_ui *ui, const uint32_t *save, pb r) {
 
 static void scrim(tg_ui *ui) {
     pb c = cbox(ui);
-    tg_ui_rect(ui, c.x, c.y, c.w, c.h, 40, C_SCRIM);
+    if (c.w < 2 * UI_CARD_RADIUS || c.h < 2 * UI_CARD_RADIUS) {
+        tg_ui_rect(ui, c.x, c.y, c.w, c.h, UI_CARD_RADIUS, C_SCRIM);
+        return;
+    }
+    /* The pane is opaque except at the rounded corners. This is blend() for
+     * black over opaque pixels, without an alpha branch in the inner loop. */
+    unsigned keep = 255 - (C_SCRIM >> 24);
+    for (int y = 0; y < c.h; y++) {
+        uint32_t *row = ui->px + (size_t)(c.y + y) * TG_UI_W + c.x;
+        int edge = y < UI_CARD_RADIUS || y >= c.h - UI_CARD_RADIUS ? UI_CARD_RADIUS : 0;
+        for (int x = 0; x < edge; x++) {
+            unsigned cov = corner_cov(x, y, 0, 0, c.w, c.h, UI_CARD_RADIUS);
+            blend(&row[x], C_SCRIM, cov);
+            blend(&row[c.w - 1 - x], C_SCRIM, cov);
+        }
+        for (int x = edge; x < c.w - edge; x++) {
+            uint32_t p = row[x];
+            unsigned r = (((p >> 16) & 255) * keep + 127) / 255;
+            unsigned g = (((p >> 8) & 255) * keep + 127) / 255;
+            unsigned b = ((p & 255) * keep + 127) / 255;
+            row[x] = 0xff000000u | r << 16 | g << 8 | b;
+        }
+    }
+    ui->damage = (tg_popup_rect){c.x, c.y, c.x + c.w, c.y + c.h};
 }
 
 static int wrap_lines(tg_ui *ui, int font, const char *text, int max_w, char out[3][160], int *n) {
@@ -1016,27 +1095,21 @@ static int wrap_lines(tg_ui *ui, int font, const char *text, int max_w, char out
 int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok, const char *alt, int danger) {
     pb c = cbox(ui);
     int w = 720, h = 410, x = c.x + (c.w - w) / 2, y = c.y + (c.h - h) / 2;
-    pb box = { x, y, w, h };
-    uint32_t *base = malloc((size_t)w * (size_t)h * 4);
-    if (!base) return -1;
     scrim(ui);
-    for (int r = 0; r < h; r++)
-        memcpy(base + (size_t)r * w, ui->px + (size_t)(y + r) * TG_UI_W + x, (size_t)w * 4);
+    tg_ui_rect(ui, x, y, w, h, 32, C_CARD);
+    tg_ui_outline(ui, x, y, w, h, 32, 2, danger ? 0x99ff6b6bu : C_CARD_EDGE);
+    tg_ui_text(ui, TG_FONT_STRONG, x + 40, y + 30, title, C_TEXT);
+    if (text) {
+        char lines[3][160];
+        int nl = 0;
+        wrap_lines(ui, TG_FONT_BODY, text, w - 80, lines, &nl);
+        for (int i = 0; i < nl; i++) tg_ui_text(ui, TG_FONT_BODY, x + 40, y + 92 + i * 48, lines[i], C_MUTED);
+    }
+    int bw = (w - 3 * 28) / 2, by = y + h - 40 - 84, bh = 84;
+    int bxx[2] = { x + 28, x + 28 + bw + 28 };
+    const char *labels[2] = { ok, alt ? alt : "Cancel" };
     int focus = danger ? 1 : 0;
     for (;;) {
-        restore(ui, base, box);
-        tg_ui_rect(ui, x, y, w, h, 32, C_CARD);
-        tg_ui_outline(ui, x, y, w, h, 32, 2, danger ? 0x99ff6b6bu : C_CARD_EDGE);
-        tg_ui_text(ui, TG_FONT_STRONG, x + 40, y + 30, title, C_TEXT);
-        if (text) {
-            char lines[3][160];
-            int nl = 0;
-            wrap_lines(ui, TG_FONT_BODY, text, w - 80, lines, &nl);
-            for (int i = 0; i < nl; i++) tg_ui_text(ui, TG_FONT_BODY, x + 40, y + 92 + i * 48, lines[i], C_MUTED);
-        }
-        int bw = (w - 3 * 28) / 2, by = y + h - 40 - 84, bh = 84;
-        int bxx[2] = { x + 28, x + 28 + bw + 28 };
-        const char *labels[2] = { ok, alt ? alt : "Cancel" };
         for (int i = 0; i < 2; i++) {
             int sel = i == focus;
             uint32_t fill = i == 0 ? (danger ? C_DANGER : C_ACCENT) : 0;
@@ -1049,14 +1122,17 @@ int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok,
         }
         ui_state_dialog(ui, title, text, ok, alt, danger, focus);
         tg_ui_present(ui);
-        int k = tg_ui_key(ui, -1);
-        if (k == TG_UI_LEFT) focus = 0;
-        if (k == TG_UI_RIGHT) focus = 1;
-        if (k == TG_UI_OK || k == TG_UI_BACK || k == TG_UI_EXIT) {
-            free(base);
-            ui_state_modal_end(ui);
-            return k == TG_UI_EXIT ? -1 : k == TG_UI_OK && focus == 0;
+        for (;;) {
+            int k = tg_ui_key(ui, -1);
+            if (k == TG_UI_OK || k == TG_UI_BACK || k == TG_UI_EXIT) {
+                ui_state_modal_end(ui);
+                return k == TG_UI_EXIT ? -1 : k == TG_UI_OK && focus == 0;
+            }
+            if ((k == TG_UI_LEFT && focus) || (k == TG_UI_RIGHT && !focus)) break;
         }
+        focus = !focus;
+        tg_ui_rect(ui, x + 28, by, w - 56, bh, 0, C_CARD);
+        ui->damage = (tg_popup_rect){x + 28, by, x + w - 28, by + bh};
     }
 }
 
@@ -1176,22 +1252,22 @@ int tg_ui_dropdown(tg_ui *ui, const char *title, const char *const *options, int
         if (y + h > c.y + c.h - PAD) y = ry - h - 8;
         if (y < c.y + PAD) y = c.y + PAD;
     }
-    pb box = { x, y, w, h };
-    uint32_t *base = malloc((size_t)w * (size_t)h * 4);
-    if (!base) return -1;
     scrim(ui);
-    for (int r = 0; r < h; r++)
-        memcpy(base + (size_t)r * w, ui->px + (size_t)(y + r) * TG_UI_W + x, (size_t)w * 4);
-    int sel = current >= 0 && current < n ? current : 0, start = 0;
+    tg_ui_rect(ui, x, y, w, h, 24, C_CARD);
+    tg_ui_outline(ui, x, y, w, h, 24, 2, C_CARD_EDGE);
+    text_fit(ui, TG_FONT_SMALL, x + 22, y + 12, title, w - 44, C_ACCENT);
+    hint_line(ui, x + 22, y + h - 42, w - 44, "UP DOWN  choose   ·   OK  pick   ·   BACK");
+    int sel = current >= 0 && current < n ? current : 0, start = 0, previous = -1;
+    int top = y + 16 + 37;
     for (;;) {
+        int old_start = start;
         if (sel < start) start = sel;
         if (sel >= start + vis) start = sel - vis + 1;
-        restore(ui, base, box);
-        tg_ui_rect(ui, x, y, w, h, 24, C_CARD);
-        tg_ui_outline(ui, x, y, w, h, 24, 2, C_CARD_EDGE);
-        text_fit(ui, TG_FONT_SMALL, x + 22, y + 12, title, w - 44, C_ACCENT);
+        int redraw_all = previous < 0 || old_start != start;
         for (int j = 0; j < vis && start + j < n; j++) {
-            int i = start + j, oy = y + 16 + 37 + j * rowh;
+            int i = start + j, oy = top + j * rowh;
+            if (!redraw_all && i != previous && i != sel) continue;
+            if (previous >= 0) tg_ui_rect(ui, x + 12, oy, w - 24, rowh, 0, C_CARD);
             if (i == sel) {
                 tg_ui_rect(ui, x + 12, oy, w - 24, rowh - 6, 14, C_PANE_SEL);
                 tg_ui_outline(ui, x + 12, oy, w - 24, rowh - 6, 14, 2, C_ACCENT);
@@ -1200,14 +1276,14 @@ int tg_ui_dropdown(tg_ui *ui, const char *title, const char *const *options, int
                      i == current ? C_ACCENT : C_TEXT);
             if (i == current) dot(ui, x + w - 40, oy + (rowh - 6 - 14) / 2, C_ACCENT);
         }
-        hint_line(ui, x + 22, y + h - 42, w - 44, "UP DOWN  choose   ·   OK  pick   ·   BACK");
+        if (previous >= 0) ui->damage = (tg_popup_rect){x + 12, top, x + w - 12, top + vis * rowh};
+        previous = sel;
         ui_state_dropdown(ui, title, options, n, current, sel);
         tg_ui_present(ui);
         int k = tg_ui_key(ui, -1);
         if (k == TG_UI_UP) sel = (sel - 1 + n) % n;
         else if (k == TG_UI_DOWN) sel = (sel + 1) % n;
         else if (k == TG_UI_OK || k == TG_UI_RIGHT || k == TG_UI_BACK || k == TG_UI_LEFT || k == TG_UI_EXIT) {
-            free(base);
             ui_state_modal_end(ui);
             return k == TG_UI_EXIT ? -2 : k == TG_UI_OK || k == TG_UI_RIGHT ? sel : -1;
         }

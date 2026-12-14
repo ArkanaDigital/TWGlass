@@ -230,8 +230,9 @@ With a session running (`./tg dev push`):
   is written when the app next waits for a key or draws, so a key that changes nothing on screen
   is acknowledged too. `tg ui` presses a key, waits on the goggles (20 ms polls in the same
   shell, no host round trip) until that count moves, and only then sends the next. No sleeps,
-  no screenshots; `--snap=file.png` on any command adds one. A key the app dropped (the 400 ms
-  after it opened) is pressed again.
+  no screenshots; `--snap=file.png` on any command adds one. The console accepts a fresh press as soon
+  as it takes the keys. Repeats from a key held across opening are ignored until a fresh press.
+  For apps with a timed opening guard, a dropped key is pressed again.
 - **Rows by label**: exact (case does not matter), else a unique part of a label, or `#<index>`.
   `go` and `tab` return to the rail first; leaving a page with Back applies its staged edits.
 - **Predicates** (`expect`, `wait [--timeout=ms]`): terms that must all hold: `open`, `closed`,

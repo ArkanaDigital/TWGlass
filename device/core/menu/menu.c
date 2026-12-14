@@ -42,6 +42,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <pthread.h>
+#include <poll.h>
+#include <sys/inotify.h>
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -301,9 +303,21 @@ static void take_requests(void) {
 
 static void *launch_worker(void *arg) {
     (void)arg;
+    /* A request is published by rename. Keep the periodic scan for missed
+     * events, batches larger than TG_REQUEST_MAX and systems without inotify. */
+    char dir[sizeof g_launch];
+    strcpy(dir, g_launch);
+    char *base = strrchr(dir, '/');
+    if (base) *base = 0;
+    int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (fd >= 0 && inotify_add_watch(fd, dir, IN_MOVED_TO) < 0) { close(fd); fd = -1; }
     for (;;) {
-        usleep(100 * 1000);
         take_requests();
+        struct pollfd p = { fd, POLLIN, 0 };
+        if (poll(&p, 1, 100) > 0) {
+            char events[4096];
+            if (read(fd, events, sizeof events) <= 0) { close(fd); fd = -1; }
+        }
     }
     return NULL;
 }

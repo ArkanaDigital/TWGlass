@@ -24,6 +24,8 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/vfs.h>
+#include <linux/magic.h>
 #include <time.h>
 #include <unistd.h>
 #ifndef TG_HOST
@@ -274,6 +276,32 @@ void ui_state_poll(tg_ui *ui) {
 
 /* ---- popup mode: frames for core.display ---------------------------------- */
 
+/* A first write to the 4.4 MiB card on flash can take hundreds of ms during
+ * analog video. Keep the reader's path and lock, but back the card with tmpfs
+ * when it has room. Reserve all pages before exposing the map (SIGBUS on ENOSPC). */
+static int popup_file(tg_ui *ui, const char *path) {
+    char ram[TGC_PATH_MAX], old[TGC_PATH_MAX];
+    tgc_path(ram, sizeof ram, TG_PATH_POPUP_RAM);
+    ssize_t n = readlink(path, old, sizeof old);
+    struct stat st;
+    if (n == (ssize_t)strlen(ram) && !memcmp(old, ram, n) && !lstat(ram, &st) &&
+        S_ISREG(st.st_mode) && st.st_uid == geteuid()) unlink(ram);
+    unlink(path);
+    int flags = O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC;
+    int fd = ui->console ? open(ram, flags, 0600) : -1;
+    if (fd >= 0) {
+        struct statfs fs;
+        if (!fstatfs(fd, &fs) && fs.f_type == TMPFS_MAGIC && !posix_fallocate(fd, 0, (off_t)ui->popup_len) &&
+            symlink(ram, path) == 0) {
+            ui->popup_ram = 1;
+            return fd;
+        }
+        close(fd);
+        unlink(ram);
+    }
+    return open(path, flags, 0644);
+}
+
 static int popup_open(tg_ui *ui) {
     char p[TGC_PATH_MAX], l[TGC_PATH_MAX];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_POPUP);
@@ -290,9 +318,8 @@ static int popup_open(tg_ui *ui) {
     char ack[TGC_PATH_MAX];
     tgc_join(ack, sizeof ack, TG_PATH_RUN, TG_FILE_POPUP ".shown");
     unlink(ack);
-    unlink(p);
-    ui->popup_fd = open(p, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
-    if (ui->popup_fd < 0 || ftruncate(ui->popup_fd, (off_t)ui->popup_len) < 0) return -1;
+    ui->popup_fd = popup_file(ui, p);
+    if (ui->popup_fd < 0 || (!ui->popup_ram && posix_fallocate(ui->popup_fd, 0, (off_t)ui->popup_len))) return -1;
     void *m = mmap(NULL, ui->popup_len, PROT_READ | PROT_WRITE, MAP_SHARED, ui->popup_fd, 0);
     if (m == MAP_FAILED) return -1;
     ui->popup_map = m;
@@ -307,6 +334,10 @@ static void popup_close(tg_ui *ui) {
     if (ui->popup_fd >= 0) {
         char p[TGC_PATH_MAX];
         tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_POPUP);
+        if (ui->popup_ram) {
+            char ram[TGC_PATH_MAX];
+            unlink(tgc_path(ram, sizeof ram, TG_PATH_POPUP_RAM));
+        }
         unlink(p);
         close(ui->popup_fd);
     }
@@ -318,7 +349,17 @@ static void popup_close(tg_ui *ui) {
 /* the card's changed pixels, premultiplied (the UI's bitmaps are), published with the changed
  * area so core.display copies and redraws only that (tg_popup.h) */
 static int popup_present(tg_ui *ui) {
-    if (tg_popup_write(ui->popup_map, ui->px, TG_UI_W) && !ui->pushed++) ui_log(ui, 'I', "first popup frame");
+    tg_popup_hdr *h = ui->popup_map;
+    tg_popup_rect r = ui->damage;
+    int inset = h->h;
+    if (r.x1 > r.x0) {
+        r.x0 -= h->x; r.x1 -= h->x;
+        r.y0 -= h->y; r.y1 -= h->y;
+        inset = UI_CARD_RADIUS;
+        ui->damage = (tg_popup_rect){0};
+    }
+    const uint32_t *card = ui->px + (size_t)h->y * TG_UI_W + h->x;
+    if (tg_popup_write_region(h, card, TG_UI_W, r, inset) && !ui->pushed++) ui_log(ui, 'I', "first popup frame");
     return 0;
 }
 
@@ -590,13 +631,16 @@ static int key_next(tg_ui *ui, int timeout_ms) {
             struct input_event ev;
             while (read(ui->key_fd[i], &ev, sizeof ev) == (ssize_t)sizeof ev) {
                 if (ev.type != EV_KEY) continue;
-                if (tgc_mono_ms() - ui->opened_ms < 400) {   /* the press that opened us */
+                if (!ui->console && tgc_mono_ms() - ui->opened_ms < 400) {   /* the press that opened us */
                     ui->st_dropped++;
                     ui_state_flush(ui);
                     continue;
                 }
                 for (size_t k = 0; k < sizeof KEYMAP / sizeof KEYMAP[0]; k++) {
                     if (strcmp(KEYMAP[k].dev, devs[i]) || KEYMAP[k].code != ev.code) continue;
+                    /* evdev starts at open. A held launch key can still repeat, but a fresh
+                     * down belongs to the visible console, even during its slide. */
+                    if (ui->console && !ui_key_fresh(&ui->pressed, KEYMAP[k].key, ev.value)) continue;
                     if (KEYMAP[k].key == TG_UI_BACK) {
                         if (ev.value == 1) ui->back_down_ms = tgc_mono_ms();
                         else if (ev.value == 0 && ui->back_down_ms) { ui->back_down_ms = 0; return TG_UI_BACK; }
@@ -723,13 +767,14 @@ void tg_ui_key_sounds(tg_ui *ui) { ui->key_sounds = 1; }
 
 /* ---- open / close -------------------------------------------------------- */
 
-static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h) {
+static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h, const tg_ui_screen *pane) {
     tg_ui *ui = calloc(1, sizeof *ui);
     if (!ui) return NULL;
     ui->pop_x = x; ui->pop_y = y; ui->pop_w = w; ui->pop_h = h;
     snprintf(ui->app, sizeof ui->app, "%s", app ? app : "ui");
     ui->lease_fd = ui->key_fd[0] = ui->key_fd[1] = ui->popup_fd = ui->popup_lock = ui->sound_fd = -1;
     pthread_mutex_init(&ui->mu, NULL);
+    ui->console = pane != NULL;
     ui->opened_ms = tgc_mono_ms();
     signal(SIGTERM, on_stop);
     signal(SIGINT, on_stop);
@@ -747,13 +792,14 @@ static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h
         if (rc == -2) goto fail;
         if (rc == 0) {
             if (popup == 2) memset(ui->px, 0, (size_t)TG_UI_W * TG_UI_H * 4);   /* a bar: nothing yet */
+            else if (pane) tg_ui_pane(ui, pane);
             else tg_ui_message(ui, "", NULL);
             tg_ui_present(ui);
 #ifdef TG_HOST
             int ok = 1;
 #else
             int ok = 0;
-            for (int i = 0; i < 50 && !(ok = popup_shown()); i++) usleep(20000);
+            for (int i = 0; i < 100 && !(ok = popup_shown()); i++) usleep(10000);
 #endif
             if (ok && keys_open(ui) == 0) {
                 ui_log(ui, 'I', "popup in front");
@@ -774,7 +820,8 @@ static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h
 #endif
     if (screen_open(ui) < 0) goto fail;
     /* our first frame goes under the GUI before the GUI hides: no flash of the video plane */
-    tg_ui_message(ui, "", NULL);
+    if (pane) tg_ui_pane(ui, pane);
+    else tg_ui_message(ui, "", NULL);
     tg_ui_present(ui);
     if (lease_take(ui) < 0 || keys_open(ui) < 0) goto fail;
     ui_log(ui, 'I', "in front");
@@ -786,12 +833,16 @@ fail:
     return NULL;
 }
 
-tg_ui *tg_ui_open(const char *app) { return open_common(app, 0, POP_X, POP_Y, POP_W, POP_H); }
-tg_ui *tg_ui_open_popup(const char *app) { return open_common(app, 1, POP_X, POP_Y, POP_W, POP_H); }
+tg_ui *tg_ui_open(const char *app) { return open_common(app, 0, POP_X, POP_Y, POP_W, POP_H, NULL); }
+tg_ui *tg_ui_open_popup(const char *app) { return open_common(app, 1, POP_X, POP_Y, POP_W, POP_H, NULL); }
+
+tg_ui *tg_ui_open_pane(const char *app, const tg_ui_screen *s) {
+    return open_common(app, 1, POP_X, POP_Y, POP_W, POP_H, s);
+}
 
 tg_ui *tg_ui_open_popup_at(const char *app, int x, int y, int w, int h) {
     if (w <= 0 || h <= 0 || x < 0 || y < 0 || x > TG_UI_W - w || y > TG_UI_H - h) return NULL;
-    return open_common(app, 2, x, y, w, h);
+    return open_common(app, 2, x, y, w, h, NULL);
 }
 
 void tg_ui_close(tg_ui *ui) {

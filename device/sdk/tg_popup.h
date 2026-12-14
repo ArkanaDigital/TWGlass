@@ -32,23 +32,38 @@ typedef struct { int x0, y0, x1, y1; } tg_popup_rect;
 static inline uint32_t *tg_popup_pixels(tg_popup_hdr *h) { return (uint32_t *)(h + 1); }
 
 /* Writer: publish the card from `card`, its first pixel, `stride` pixels per line; straight alpha
- * is premultiplied here, `premultiplied` pixels are taken as they are. Only pixels that differ
- * from the previous frame are written; a frame without changes is not published. Returns 1
- * published, 0 nothing changed. */
-static inline int tg_popup_write_card(tg_popup_hdr *h, const uint32_t *card, int stride, int premultiplied) {
+ * is premultiplied within inset rows of the top and bottom. The middle rows must be opaque
+ * or already premultiplied. Area is card-relative and must cover all changes. A first frame
+ * always covers the card. Returns 1 if published, 0 if unchanged. */
+static inline int tg_popup_write_region(tg_popup_hdr *h, const uint32_t *card, int stride, tg_popup_rect area, int inset) {
     uint32_t seq = __atomic_load_n(&h->seq, __ATOMIC_RELAXED);
     int first = seq == 0;
+    if (first || area.x0 < 0 || area.y0 < 0 || area.x1 > h->w || area.y1 > h->h ||
+        area.x0 >= area.x1 || area.y0 >= area.y1) area = (tg_popup_rect){0, 0, h->w, h->h};
     __atomic_store_n(&h->seq, seq + 1, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_RELEASE);
     int x0 = h->w, y0 = h->h, x1 = 0, y1 = 0;
     uint32_t *o = tg_popup_pixels(h);
-    for (int y = 0; y < h->h; y++) {
+    for (int y = area.y0; y < area.y1; y++) {
         const uint32_t *s = card + (size_t)y * stride;
         uint32_t *d = o + (size_t)y * h->w;
         int lo = -1, hi = -1;
-        for (int x = 0; x < h->w; x++) {
+        int direct = y >= inset && y < h->h - inset;
+        if (direct) {
+            size_t bytes = (size_t)(area.x1 - area.x0) * sizeof *d;
+            if (first) {
+                memcpy(d + area.x0, s + area.x0, bytes);
+                continue;
+            }
+            if (!memcmp(d + area.x0, s + area.x0, bytes)) continue;
+            lo = area.x0;
+            hi = area.x1 - 1;
+            while (lo < hi && d[lo] == s[lo]) lo++;
+            while (hi > lo && d[hi] == s[hi]) hi--;
+            memcpy(d + lo, s + lo, (size_t)(hi - lo + 1) * sizeof *d);
+        } else for (int x = area.x0; x < area.x1; x++) {
             uint32_t p = s[x], a = p >> 24;
-            if (a != 255 && !premultiplied) {
+            if (a != 255) {
                 uint32_t r = (((p >> 16) & 255) * a + 127) / 255, g = (((p >> 8) & 255) * a + 127) / 255,
                          b = ((p & 255) * a + 127) / 255;
                 p = a << 24 | r << 16 | g << 8 | b;
@@ -64,6 +79,7 @@ static inline int tg_popup_write_card(tg_popup_hdr *h, const uint32_t *card, int
         if (y < y0) y0 = y;
         y1 = y + 1;
     }
+    if (first) { x0 = y0 = 0; x1 = h->w; y1 = h->h; }
     if (x1 <= x0) {                  /* nothing changed: the previous frame stands */
         __atomic_store_n(&h->seq, seq, __ATOMIC_RELEASE);
         return 0;
@@ -73,6 +89,10 @@ static inline int tg_popup_write_card(tg_popup_hdr *h, const uint32_t *card, int
     if (next == 0) next = 2;         /* 0 means "no frame" */
     __atomic_store_n(&h->seq, next, __ATOMIC_RELEASE);
     return 1;
+}
+
+static inline int tg_popup_write_card(tg_popup_hdr *h, const uint32_t *card, int stride, int premultiplied) {
+    return tg_popup_write_region(h, card, stride, (tg_popup_rect){0, 0, h->w, h->h}, premultiplied ? 0 : h->h);
 }
 
 /* Writer: the card (w x h at the header's place) out of a canvas of the screen, straight alpha */

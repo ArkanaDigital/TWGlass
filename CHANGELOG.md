@@ -12,6 +12,10 @@ The TW mark, Bromo artwork, web layout, installable app, goggles menus, analog c
 and CLI identify TWGlass. Existing paths, protocol identifiers and mod data remain compatible.
 The earlier SDK and core entries below document the upstream lineage.
 
+The console opens with the selected pane already drawn, accepts fresh joystick presses
+as soon as it takes input and repaints changed rows during navigation. Confirmation
+buttons and picker rows update in place. See the [Goggles 3 measurements](docs/safety.md#console-rendering-under-analog-load).
+
 ### SDK 1.1.0
 
 - [tg_request.h](device/sdk/tg_request.h): launch requests, one file each.

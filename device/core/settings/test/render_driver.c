@@ -9,15 +9,14 @@ int main(void) {
     g_sources[0].label = "tinkerglass";
     tgc_join(g_sources[0].path, sizeof g_sources[0].path, TG_PATH_LOG, TG_FILE_LOG);
     g_nsources = 1;
-    tg_ui *ui = tg_ui_open_popup("settings");
-    if (!ui) return 1;
     console_t c = { .page = -1, .action = ACT_NONE };
     frame_t f;
     char cmd[64];
     refresh(&c);
-    render(ui, &c, &f);
+    tg_ui *ui = render(NULL, &c, &f);
+    if (!ui) return 1;
     while (fgets(cmd, sizeof cmd, stdin)) {
-        if (!strcmp(cmd, "down\n")) { handle_key(ui, &c, &f, TG_UI_DOWN); g_drawn = 0; }
+        if (!strcmp(cmd, "down\n")) handle_key(ui, &c, &f, TG_UI_DOWN);
         else refresh(&c);
         render(ui, &c, &f);
         printf("%s\n", tg_ui_move(f.it, f.n, 0, 0) >= 0 ? "items" : "empty");
