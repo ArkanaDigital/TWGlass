@@ -65,6 +65,18 @@ Under **Mods → Analog FPV**, choose a side and size for the reception HUD. The
 goggles icon and antenna bars sit beside a 4:3 picture or below the main view in widescreen.
 The signal colours and antenna markings stay the same.
 
+### Temperature advisories
+
+Open **TWGlass → Home** on Goggles 3 for CPU, radio, RF, left and right display and battery
+temperatures. It can take a few seconds for reports to arrive. The analog HUD shows the CPU
+by default and switches to a sensor with a higher alert level. Blue, amber **WARM** and
+red **HOT** apply to the thermometer independently of signal strength.
+
+![Simulated TWGlass temperature indicators for CPU, warm CPU and hot battery](docs/images/screenshots/temperature-hud.png)
+
+[Home with a simulated battery alert](docs/images/screenshots/temperature-home.png) ·
+[TWGlass advisory levels and limits](docs/safety.md#goggles-3-temperature-advisories)
+
 ## Screenshots
 
 [Try all four previews](https://twglass.arkana.app/#goggles) or open any image for the full view.

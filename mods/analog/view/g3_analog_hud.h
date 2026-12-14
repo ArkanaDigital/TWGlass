@@ -39,6 +39,8 @@ typedef struct {
     int      cvbs_ok;           /* 0: NO SIG, in red and without the rows */
     char     channel[3];        /* "R6" */
     int32_t  sig_db;
+    char     sensor[6];
+    int      degrees, heat;
 } g3h_params_t;
 
 #define G3H_MAIN_CAP   (232 * 376)  /* the largest sprite */
@@ -309,6 +311,8 @@ static const uint8_t *g3h_glyph_strokes(char ch, float *out_adv)
     static const uint8_t G_S[] = { P(8,2),P(6,0),P(2,0),P(0,2),P(0,4),P(2,6),P(6,6),P(8,8),P(8,10),P(6,12),P(2,12),P(0,10), END };
     static const uint8_t G_T[] = { P(0,0),P(8,0), BRK, P(4,0),P(4,12), END };
     static const uint8_t G_U[] = { P(0,0),P(0,10),P(2,12),P(6,12),P(8,10),P(8,0), END };
+    static const uint8_t G_W[] = { P(0,0),P(1,12),P(4,6),P(7,12),P(8,0), END };
+    static const uint8_t G_DEG[] = { P(0,1),P(1,0),P(3,0),P(4,1),P(4,3),P(3,4),P(1,4),P(0,3),P(0,1), END };
     static const uint8_t G_X[] = { P(0,0),P(8,12), BRK, P(8,0),P(0,12), END };
     static const uint8_t G_d[] = { P(7,0),P(7,12), BRK, P(7,6),P(5,4),P(2,4),P(0,6),P(0,10),P(2,12),P(5,12),P(7,10), END };
     static const uint8_t G_m[] = { P(0,12),P(0,4), BRK, P(0,6),P(2,4),P(4,6),P(4,12), BRK, P(4,6),P(6,4),P(8,6),P(8,12), END };
@@ -354,6 +358,8 @@ static const uint8_t *g3h_glyph_strokes(char ch, float *out_adv)
     case 'S': return G_S;
     case 'T': return G_T;
     case 'U': return G_U;
+    case 'W': return G_W;
+    case '^': *out_adv = 6.6f; return G_DEG;
     case 'X': return G_X;
     case 'd': *out_adv = 9.8f; return G_d;
     case 'm': *out_adv = 11.2f; return G_m;
@@ -570,6 +576,28 @@ static void g3h_draw_ant(uint32_t *buf, int w, int h, const g3h_params_t *p, int
                          on && p->cvbs_ok ? p->bars[ant] : 0, acc, on ? 1.0f : 0.34f);
 }
 
+/* A separate colour from the signal. The label carries the alert even on a monochrome feed. */
+static void g3h_temperature(uint32_t *buf, int w, int h, const g3h_params_t *p, float x, float y, float k)
+{
+    uint32_t tint = p->heat == 2 ? 0xff5252u : p->heat == 1 ? 0xffbe3bu : 0x54d9ffu;
+    float cx = x + 10*k, cy = y + 27*k;
+    g3h_draw_capsule(buf, w, h, cx, y + 6*k, cx, cy, 5.5f*k, tint, 1);
+    g3h_draw_circle(buf, w, h, cx, cy, 8*k, tint, 1);
+    g3h_draw_capsule(buf, w, h, cx, y + 6*k, cx, cy, 3*k, 0x091426u, 1);
+    g3h_draw_circle(buf, w, h, cx, cy, 5.5f*k, 0x091426u, 1);
+    g3h_draw_capsule(buf, w, h, cx, y + (17 - 5*p->heat)*k, cx, cy, 1.4f*k, tint, 1);
+    g3h_draw_circle(buf, w, h, cx, cy, 3.8f*k, tint, 1);
+    for (int j = 0; j < 3; j++)
+        g3h_draw_capsule(buf, w, h, cx + 10*k, y + (4+6*j)*k, cx + (j == 1 ? 12 : 15)*k, y + (4+6*j)*k, 1.2f*k, tint, 1);
+
+    float label = g3h_draw_text(buf, w, h, x + 32*k, y, p->sensor, 10*k, 0.95f*k, tint, 1);
+    if (p->heat) g3h_draw_text(buf, w, h, x + 37*k + label, y, p->heat == 2 ? "HOT" : "WARM", 10*k, 0.95f*k, tint, 1);
+    int t = p->degrees;
+    char value[] = { (char)('0' + t/100), (char)('0' + t/10%10), (char)('0' + t%10), '^', 'C', 0 };
+    g3h_draw_text(buf, w, h, x + 32*k, y + 17*k, value + (t < 10 ? 2 : t < 100), 17*k, 1.45f*k,
+                  p->heat ? tint : 0xffffffu, 1);
+}
+
 /* The sprite for these parameters, drawn only when they differ from the last ones */
 static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
 {
@@ -596,7 +624,7 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
     if (p->is_4_3) {
         const float foot = (n ? 94.0f + 30.0f * (float)n : 84.0f) * k;
         W = (int)(146.0f * k + 0.5f);
-        H = (int)(foot + 58.0f * k + 0.5f);
+        H = (int)(foot + (p->degrees ? 105.0f : 58.0f) * k + 0.5f);
         memset(fg, 0, (size_t)W * (size_t)H * 4u);
         const float mid = (float)W * 0.5f;
         g3h_draw_design4_goggles(fg, W, H, mid - icon_w * 0.5f, 10.0f * k, icon_w, p->used, used > 1, acc, hi);
@@ -604,13 +632,14 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
         for (int i = 0; i < n; i++) g3h_draw_ant(fg, W, H, p, rows[i], mid - 49.0f * k, (94.0f + 30.0f * (float)i) * k, k, acc);
         g3h_draw_text(fg, W, H, mid - g3h_measure_text(p->channel, 23.0f * k) * 0.5f, foot + 4.0f * k, p->channel, 23.0f * k, 1.95f * k, hi, 1.0f);
         g3h_draw_text(fg, W, H, mid - g3h_measure_text(db_s, 13.5f * k) * 0.5f, foot + 36.0f * k, db_s, 13.5f * k, 1.20f * k, lo, 0.90f);
+        if (p->degrees) g3h_temperature(fg, W, H, p, mid - 50*k, foot + 62*k, k);
         /* the left bar is empty; in the right one DJI has the recording's line (to y 450), its messages (from y 678, "No
          * video signal" too: the panel is short then) and the battery (from y 970) */
         c->main_x = p->side == G3H_SIDE_LEFT ? (240 - W) / 2 : 1772 - W / 2;
         c->main_y = p->side == G3H_SIDE_LEFT ? 540 - H / 2 : 455;
     } else {
         const float col = 112.0f * k, x = 14.0f * k + col * (float)((n + 1) / 2);
-        W = (int)(x + 200.0f * k + 0.5f);
+        W = (int)(x + (p->degrees ? 316.0f : 200.0f) * k + 0.5f);
         H = (int)(72.0f * k + 0.5f);
         memset(fg, 0, (size_t)W * (size_t)H * 4u);
         for (int i = 0; i < n; i++) g3h_draw_ant(fg, W, H, p, rows[i], 14.0f * k + col * (float)(i / 2), (14.0f + 28.0f * (float)(i % 2)) * k, k, acc);
@@ -621,6 +650,7 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
         g3h_draw_text(fg, W, H, px + 4.5f * k, 20.5f * k, mtag, 11.5f * k, 1.05f * k, acc, 1.0f);
         g3h_draw_text(fg, W, H, x, 44.5f * k, db_s, 13.0f * k, 1.15f * k, lo, 0.90f);
         g3h_draw_design4_goggles(fg, W, H, x + 122.0f * k, 14.0f * k, icon_w, p->used, used > 1, acc, hi);
+        if (p->degrees) g3h_temperature(fg, W, H, p, x + 192*k, 18*k, k);
         /* above DJI's battery, which is at the foot on the right */
         c->main_x = p->side == G3H_SIDE_LEFT ? 52 : 1868 - W;
         c->main_y = (p->side == G3H_SIDE_LEFT ? 1044 : 950) - H;

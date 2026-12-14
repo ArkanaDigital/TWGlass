@@ -211,6 +211,27 @@
     "w": 1920,
     "h": 1080
   },
+  "temperature": {
+    "$comment": "Read only new lines. TWGlass visual advisories in Celsius, not DJI thermal trip points. Flags clear below the threshold minus hysteresis. CPU, radio and RF share the chip thresholds.",
+    "interval_ms": 2000,
+    "expire_ms": 15000,
+    "read_max": 65536,
+    "value_window": 200,
+    "max_c": 150,
+    "cpu": "e3t_temperature_group,",
+    "radio": "s2_temperature_group,",
+    "rf": "rf_temperature_group,",
+    "group_key": "<->",
+    "panel": "panel_temperature:",
+    "left": "left:",
+    "right": "right:",
+    "pack": "real_soc:",
+    "pack_key": "temperature:",
+    "chip_warm": 70, "chip_hot": 80,
+    "panel_warm": 45, "panel_hot": 50,
+    "pack_warm": 40, "pack_hot": 45,
+    "hysteresis": 2
+  },
   "home": {
     "$comment": "What a mod's mod.json `home` declares and the status file it writes (docs/mods.md, Home): core.settings' Home, its rail's LIVE footer and Logs, and core.display's pills. glyphs: the names a mod may use (device/lib/ui and core.display draw them); status: the default status file name in the mod's run dir; status_max: the bytes of it a reader takes; order: the Home order of a mod that declares none. cards: cards at the top of Home; mods: mod rows before `N more mods in Settings`; devices: DEVICES & VIEWERS rows; errors: RECENT ERRORS rows; footer: lines in the LIVE footer; logs: log sources one mod declares; sources: the Logs screen's sources in all, tinkerglass.log first; pills: pills one mod declares; peers: device and viewer lines a reader takes from one status file.",
     "glyphs": ["signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings"],

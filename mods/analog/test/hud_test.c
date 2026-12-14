@@ -75,20 +75,35 @@ int main(void) {
     CHECK(p.cvbs_ok == 0 && p.sig_db == 0 && p.bars[G3H_A2] == 0);
     CHECK(g3h_accent_rgb(4, 0, 1) == 0xff5252u && g3h_accent_rgb(2, 1, 1) == 0xffbe3bu);
 
+    tg_temperatures temp = {0};
+    tg_temp_line(&temp, "e3t_temperature_group, <->560", 100);
+    hud_temperature(&p, &temp);
+    CHECK(!p.heat && p.degrees == 56 && !strcmp(p.sensor, "CPU"));
+    tg_temp_line(&temp, "panel_temperature: right:45", 200);
+    hud_temperature(&p, &temp);
+    CHECK(p.heat == TEMP_WARM && p.degrees == 45 && !strcmp(p.sensor, "LCD R"));
+    tg_temp_line(&temp, "rf_temperature_group, <->810", 300);
+    hud_temperature(&p, &temp);
+    CHECK(p.heat == TEMP_HOT && p.degrees == 81 && !strcmp(p.sensor, "RF"));
+
     /* every size and place: on the screen, inside the buffers, clear of the 4:3 picture and of DJI's readouts in the right
      * bar (the recording's line to y 450, the battery x 1636..1772 from y 970) */
+    for (int heat = -1; heat <= TEMP_HOT; heat++)
     for (int beside = 0; beside < 2; beside++) for (int four = 0; four < 2; four++)
         for (int size = 0; size < G3H_SIZE_COUNT; size++) for (int side = G3H_SIDE_LEFT; side <= G3H_SIDE_RIGHT; side++) {
             in = (hud_in_t){ .ants = four ? 15 : 4, .four = four, .power = { 1, 1, 1, 1 }, .bars_beside = beside, .video = 1, .sync = 95, .signal_db = -40, .channel = "R8" };
             d.hud_side = side; d.hud_size = size;
             hud_params(&in, &d, &shown, &p);
+            if (heat >= 0) { p.degrees = 103; p.heat = heat; strcpy(p.sensor, "LCD R"); }
             g3h_update_cache(&cache, &p);
             const int x0 = cache.main_x, y0 = cache.main_y, x1 = x0 + cache.main_w, y1 = y0 + cache.main_h;
             CHECK(cache.main_w * cache.main_h <= G3H_MAIN_CAP && x0 >= 0 && y0 >= 0 && x1 <= 1920 && y1 <= 1080);
             if (beside) CHECK(side == G3H_SIDE_LEFT ? x1 <= 240 : x0 >= 1680);
             if (side == G3H_SIDE_RIGHT) CHECK(y1 <= 970 && y0 > 450);
             /* without a picture: above the message "No video signal" (y 678), stroke and shadow included */
-            in.video = 0; hud_params(&in, &d, &shown, &p); g3h_update_cache(&cache, &p);
+            in.video = 0; hud_params(&in, &d, &shown, &p);
+            if (heat >= 0) { p.degrees = 103; p.heat = heat; strcpy(p.sensor, "LCD R"); }
+            g3h_update_cache(&cache, &p);
             if (beside && side == G3H_SIDE_RIGHT) {
                 int bot = -1;
                 for (int y = 0; y < cache.main_h; y++)

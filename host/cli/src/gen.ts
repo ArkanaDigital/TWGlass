@@ -84,7 +84,7 @@ export function genHeader(): string {
   L.push(`#define TG_SCREEN_W ${device.screen.w}`);
   L.push(`#define TG_SCREEN_H ${device.screen.h}`);
   L.push("");
-  for (const [prefix, block] of [["TG_HOME", device.home], ["TG_STATUS_BADGE", device.status_badge]] as const) {
+  for (const [prefix, block] of [["TG_TEMP", device.temperature], ["TG_HOME", device.home], ["TG_STATUS_BADGE", device.status_badge]] as const) {
     for (const [k, v] of Object.entries(block)) {
       if (k.startsWith("$")) continue;
       if (Array.isArray(v)) {

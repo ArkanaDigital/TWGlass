@@ -8,7 +8,7 @@ enum tg_ui_icon {
     TG_ICON_NONE, TG_ICON_HOME, TG_ICON_APPS, TG_ICON_SETTINGS, TG_ICON_SYSTEM, TG_ICON_WIFI,
     TG_ICON_CAST, TG_ICON_SIGNAL, TG_ICON_ROUTER, TG_ICON_DEVICES, TG_ICON_LOGS, TG_ICON_FAULT,
     TG_ICON_PERSON, TG_ICON_DISPLAY, TG_ICON_PICTURE, TG_ICON_REBOOT, TG_ICON_DISABLE,
-    TG_ICON_UNINSTALL,
+    TG_ICON_UNINSTALL, TG_ICON_THERMOMETER,
 };
 
 static inline int tg_ui_icon_named(const char *name) {
@@ -54,6 +54,12 @@ static inline unsigned icon_sample(int icon, int level, float x, float y) {
 #define RING(cx,cy,r) icon_ring(x, y, cx, cy, r)
 #define DISC(cx,cy,r) (icon_d2(x - (cx), y - (cy)) <= (r) * (r))
     switch (icon) {
+    case TG_ICON_THERMOMETER:
+        on = (RING(9, 5, 3) && y <= 5) || LINE(6, 5, 6, 13) || LINE(12, 5, 12, 13) ||
+             (RING(9, 17, 5) && (y >= 13 || x <= 6 || x >= 12)) ||
+             DISC(9, 17, 2.25f) || LINE(9, 10 - level, 9, 17) ||
+             LINE(16, 5, 20, 5) || LINE(16, 9, 18, 9) || LINE(16, 13, 20, 13);
+        break;
     case TG_ICON_HOME:
         on = LINE(2, 11, 12, 3) || LINE(12, 3, 22, 11) || LINE(5, 9, 5, 21) || LINE(19, 9, 19, 21) ||
              LINE(5, 21, 9, 21) || LINE(9, 21, 9, 14) || LINE(9, 14, 15, 14) || LINE(15, 14, 15, 21) || LINE(15, 21, 19, 21);

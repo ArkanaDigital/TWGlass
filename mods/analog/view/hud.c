@@ -13,8 +13,10 @@
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <time.h>
 #include <unistd.h>
 #include "tg_contract.h"
+#include "tg_temperature.h"
 
 /* An antenna's bars. The picture falls apart from -82 to -88 dB (safety.md) */
 static int level_bars(int db) { return db >= -55 ? 4 : db >= -65 ? 3 : db >= -75 ? 2 : db >= -85 ? 1 : 0; }
@@ -113,6 +115,15 @@ static struct {
 static int wait_quit(void) { return poll(&(struct pollfd){ R.quit, POLLIN, 0 }, 1, 200) > 0; }
 static g3h_cache_t g_cache;                         /* 0.9 MB */
 
+static void hud_temperature(g3h_params_t *p, const tg_temperatures *t) {
+    static const char *const name[] = { "CPU", "RAD", "RF", "LCD L", "LCD R", "BATT" };
+    int i = tg_temp_primary(t);
+    if (i < 0) return;
+    snprintf(p->sensor, sizeof p->sensor, "%s", name[i]);
+    p->degrees = t->sensor[i].c10 / 10;
+    p->heat = t->sensor[i].level;
+}
+
 static void run_path(char *out, size_t n, const char *name) {
     const char *root = getenv("TG_RUN_ROOT");
     snprintf(out, n, "%s/%s", root && *root ? root : TG_PATH_RUN, name);
@@ -135,12 +146,19 @@ static void *run(void *arg) {
     unlink(out.path);                               /* a previous writer's, e.g. after a crash; core.display drops it */
     analog_settings_t set;
     hud_shown_t shown = { 0 };
+    tg_temperatures temps = { 0 };
     for (unsigned tick = 0;; tick++) {
         if (tick % 5 == 0) settings_read(R.config, &set);   /* live, as Settings changes them */
         hud_in_t in;
         g3h_params_t p;
         R.sample(&in);
         hud_params(&in, &set, &shown, &p);
+        if (p.side != G3H_SIDE_OFF) {
+            struct timespec ts;
+            clock_gettime(CLOCK_BOOTTIME, &ts);
+            tg_temp_poll(&temps, TG_PATH_BLACKBOX_LOG, (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+            hud_temperature(&p, &temps);
+        }
         g3h_update_cache(&g_cache, &p);
         hud_publish(&out, &g_cache);
         if (wait_quit()) break;
