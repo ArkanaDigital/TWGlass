@@ -2,6 +2,7 @@
 // connection opens (docs/safety.md, I8). `setenforce 0` is not allowed there; toolya's method
 // writes the enforce byte of the kernel's selinux_state through busybox devmem.
 import { firmware, firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "./contract.ts";
+import { identify, requireInstaller } from "./targets.ts";
 import type { Device } from "./device.ts";
 
 export type SelinuxMode = "Enforcing" | "Permissive" | "unknown";
@@ -37,6 +38,7 @@ export const stayedEnforcing = (fw: FirmwareInfo | undefined) =>
  *  reboot; `dev.permissive` is false when the switch did not take. Both are set only once it
  *  finished, so a transport can mark the mode unknown (`permissive` false, no `firmware`). */
 export async function connected(dev: Device): Promise<void> {
+  requireInstaller((await identify(dev)).model);
   const fw = firmwareInfo(firmwareFromBuild((await dev.sh("getprop ro.dji.build.version")).out.trim()));
   let permissive = (await selinuxMode(dev)) === "Permissive";
   if (!permissive) {

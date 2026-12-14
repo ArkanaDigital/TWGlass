@@ -88,6 +88,20 @@ async function goggles() {
   return dev;
 }
 
+test("recheck the model before a RAM or persistent install, even with a matching G3 firmware number", async () => {
+  const dev = await goggles();
+  const b = await bundle("0.1.0");
+  for (const model of ["zv300", "zv900", "unknown"]) {
+    dev.sh = async cmd => {
+      assert.match(cmd, /^getprop ro.product.device/);
+      return { code: 0, out: model + "\n" + model + "\n38460" };
+    };
+    for (const target of ["vendor", "ram"] as const)
+      await assert.rejects(install(dev, b, { mods: ["background"], bootStart: true },
+        { firmware: fw, target, log: quiet }), /Goggles 3 only|Cannot verify/);
+  }
+});
+
 test("fresh install: staged, committed, started, healthy; no config written (the schema has the defaults)", async () => {
   const dev = await goggles();
   const res = await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });

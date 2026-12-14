@@ -1,0 +1,26 @@
+{
+  "zv902": { "name": "Goggles 3" },
+  "zv300": {
+    "name": "Goggles N3",
+    "firmware": "01.00.0900",
+    "incremental": "29024",
+    "analog": {
+      "frames": "/data/local/tmp/odji/sdr-shm.bin",
+      "commands": "/data/local/tmp/odji/analog.cmd",
+      "bands": {
+        "R": [5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917],
+        "F": [5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880],
+        "E": [5705, 5685, 5665, 5645, 5885, 5905, 5925, 5945],
+        "B": [5733, 5752, 5771, 5790, 5809, 5828, 5847, 5866],
+        "A": [5865, 5845, 5825, 5805, 5785, 5765, 5745, 5725]
+      }
+    }
+  },
+  "zv900": {
+    "name": "Goggles 2",
+    "virtualFlight": {
+      "interface": 4, "out": 4, "in": 5, "subclass": 67, "protocol": 1,
+      "packet": 512, "maxFrame": 56000, "batch": 16384, "heartbeatMs": 500
+    }
+  }
+}

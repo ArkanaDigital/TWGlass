@@ -17,7 +17,8 @@ test("an in-place WebADB reconnect cannot swap the goggles behind revealed setti
   t.mock.method(AdbDaemonTransport, "authenticate", async ({ serial }: { serial: string }) =>
     ({ serial, clientFeatures: [], async close() {} }));
   t.mock.method(WebAdbDevice.prototype, "sh", async function (this: WebAdbDevice, cmd: string) {
-    const out = cmd.startsWith("getenforce") ? "Permissive" : cmd.includes("config get ")
+    const out = cmd.startsWith("getprop ro.product.device") ? "e3t_zv902\ne3t_zv902\n38460" :
+      cmd.startsWith("getenforce") ? "Permissive" : cmd.includes("config get ")
       ? JSON.stringify({ ok: true, config: { ap_psk: `fixture-${this.adb.serial}` } }) : "";
     return { code: 0, out };
   });
@@ -45,7 +46,8 @@ test("an ADB handshake that gets no answer is tried once more on a reset connect
   const saved = Object.getOwnPropertyDescriptor(AdbDaemonWebUsbDeviceManager, "BROWSER")!;
   Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", { value: { async getDevices() { return [device]; } } });
   t.after(() => Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", saved));
-  t.mock.method(WebAdbDevice.prototype, "sh", async (cmd: string) => ({ code: 0, out: cmd.startsWith("getenforce") ? "Permissive" : "" }));
+  t.mock.method(WebAdbDevice.prototype, "sh", async (cmd: string) => ({ code: 0,
+    out: cmd.startsWith("getprop ro.product.device") ? "e3t_zv902\ne3t_zv902\n38460" : cmd.startsWith("getenforce") ? "Permissive" : "" }));
   t.mock.timers.enable({ apis: ["setTimeout"] });
 
   let answers = [false, true];

@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { enablePlan } from "../src/duml.ts";
-import { firmware } from "../src/contract.ts";
-import { resolvePipes } from "../src/usb.ts";
+import { device, firmware } from "../src/contract.ts";
+import { enableAdb, resolvePipes, stockIdentity } from "../src/usb.ts";
 
 type If = { n: number; cls: [number, number, number]; eps: [number, "in" | "out"][] };
 function fakeDevice(ifs: If[]): USBDevice {
@@ -20,6 +20,51 @@ function fakeDevice(ifs: If[]): USBDevice {
 const bulkIf = (n: number, out: number, inp: number, cls: [number, number, number] = [0xff, 0x43, 1]): If =>
   ({ n, cls, eps: [[out, "out"], [inp, "in"]] });
 const ports = enablePlan(firmware.adb_cmd_id, []).ports;
+
+function stock(model: string) {
+  const bytes = new TextEncoder().encode(`<dji><device id="${model}" formal="01.00.0900"/></dji>`);
+  const sent: Uint8Array[] = [];
+  const usb = Object.assign(fakeDevice([bulkIf(4, 4, 5)]), {
+    vendorId: device.usb.vid, opened: false,
+    async open() { this.opened = true; },
+    async close() { this.opened = false; },
+    async claimInterface() {},
+    async transferIn() { return { data: new DataView(bytes.buffer) }; },
+    async transferOut(_: number, b: Uint8Array) { sent.push(b); },
+  });
+  return { usb, sent };
+}
+
+test("stock N3 identification closes USB after the read-only handshake", async () => {
+  const { usb, sent } = stock("zv300");
+  assert.deepEqual(await stockIdentity(usb), { model: "zv300", version: "01.00.0900" });
+  assert.equal(usb.opened, false);
+  assert.deepEqual(sent, enablePlan(firmware.adb_cmd_id, []).handshake.slice(0, 1));
+});
+
+test("a G3 reaches the existing firmware prompt and can decline without changing USB mode", async () => {
+  const { usb, sent } = stock("zv902");
+  let asked = false;
+  await assert.rejects(enableAdb({} as USB, {
+    pick: async () => usb, log: () => {},
+    confirmFirmware: async fw => { asked = true; assert.equal(fw.version, "01.00.0900"); return false; },
+  }), /stopped before/);
+  assert.equal(asked, true);
+  assert.equal(sent.length, 1);
+  assert.equal(usb.opened, false);
+});
+
+test("a non-G3 or unknown model never reaches G3 setup, even with developer options", async () => {
+  for (const id of ["zv300", "zv900", "zv902x", ""]) {
+    const { usb, sent } = stock(id);
+    await assert.rejects(enableAdb({} as USB, {
+      pick: async () => usb, allowScan: true, log: () => {},
+      confirmFirmware: async () => assert.fail("must stop before confirmation"),
+    }), /Goggles 3 only/);
+    assert.equal(sent.length, 1);
+    assert.equal(usb.opened, false);
+  }
+});
 
 test("stock mode: interface 4 with endpoints 4 OUT / 5 IN", () => {
   // rndis 0-1, mass storage 2, DJI bulk 3-7 (as read from the goggles)

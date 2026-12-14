@@ -34,6 +34,7 @@ export class FakeGoggles implements Device {
       if (this.selinux === "Enforcing") return { out: "runcon: Permission denied\n", code: 1 };
       cmd = cmd.replace(rc[0], rc[1]);
     }
+    if (cmd.startsWith("getprop ro.product.device")) return { out: "e3t_zv902\ne3t_zv902\n38460\n", code: 0 };
     if (/^getenforce/.test(cmd)) return { out: `${this.selinux}\n`, code: 0 };
     if (/busybox devmem/.test(cmd)) {
       if (this.switchable) this.selinux = "Permissive";

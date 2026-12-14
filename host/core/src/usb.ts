@@ -6,6 +6,7 @@
 import { device as contract, firmware, firmwareInfo, type FirmwareInfo } from "./contract.ts";
 import { enablePlan, parseHandshake, type DumlPort } from "./duml.ts";
 import { sleep } from "./device.ts";
+import { platform, requireInstaller } from "./targets.ts";
 
 export interface EnableResult {
   alreadyEnabled: boolean;
@@ -117,6 +118,37 @@ async function sendUntilGone(usb: USB, d: USBDevice, pipe: Pipe, pkts: Uint8Arra
   }
 }
 
+async function readIdentity(d: USBDevice, log?: EnableOpts["log"]) {
+  const probe = enablePlan(firmware.adb_cmd_id, []);
+  let claimed = 0;
+  let claimErr: string | undefined;
+  for (const pipe of resolvePipes(d, probe.ports)) {
+    try { await d.claimInterface(pipe.iface); } catch (e) {
+      claimErr ??= e instanceof Error ? e.message : String(e);
+      continue;
+    }
+    claimed++;
+    log?.("handshake…");
+    const hs = parseHandshake(await handshake(d, pipe, probe.handshake, probe.initCount));
+    if (hs.ok) return { identity: hs, live: pipe };
+    try { await d.releaseInterface(pipe.iface); } catch { /* ignore */ }
+  }
+  if (claimed === 0) throw new UsbClaimError(claimErr);
+  throw new Error("the goggles did not answer on any DUML interface — check the cable and that they are switched on");
+}
+
+/** Read only the product and formal firmware on a stock USB connection. */
+export async function stockIdentity(d: USBDevice) {
+  if (d.vendorId !== contract.usb.vid || d.opened) throw new Error("Choose an available DJI USB device.");
+  await d.open();
+  try {
+    if (!d.configuration) await d.selectConfiguration(1);
+    if (adbInterfacePresent(d)) throw new Error("ADB is already active. Use Connect receiver.");
+    const { identity } = await readIdentity(d);
+    return { model: platform(identity.device ?? ""), version: identity.firmware };
+  } finally { await d.close().catch(() => {}); }
+}
+
 export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResult> {
   const { log } = opts;
   const d = opts.pick ? await opts.pick() : await usb.requestDevice({ filters: [{ vendorId: contract.usb.vid }] });
@@ -128,30 +160,13 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
     log("ADB is already enabled");
     return { alreadyEnabled: true, firmware: firmwareInfo(null), deviceName: d.productName };
   }
-
-  const probe = enablePlan(firmware.adb_cmd_id, []);
-  let live: Pipe | undefined;
-  let fwVersion: string | undefined;
-  let claimed = 0;
-  let claimErr: string | undefined;
-  for (const pipe of resolvePipes(d, probe.ports)) {
-    try { await d.claimInterface(pipe.iface); } catch (e) {
-      claimErr ??= e instanceof Error ? e.message : String(e);
-      continue;
-    }
-    claimed++;
-    log("handshake…");
-    const hs = parseHandshake(await handshake(d, pipe, probe.handshake, probe.initCount));
-    fwVersion ??= hs.firmware;
-    if (hs.ok) { live = pipe; break; }
-    try { await d.releaseInterface(pipe.iface); } catch { /* ignore */ }
+  let live: Pipe, identity: ReturnType<typeof parseHandshake>;
+  try {
+    ({ identity, live } = await readIdentity(d, log));
+    requireInstaller(platform(identity.device ?? ""));
   }
-  if (!live) {
-    try { await d.close(); } catch { /* ignore */ }
-    if (claimed === 0) throw new UsbClaimError(claimErr);
-    throw new Error("the goggles did not answer on any DUML interface — check the cable and that they are switched on");
-  }
-  const fw = firmwareInfo(fwVersion ?? null);
+  catch (e) { await d.close().catch(() => {}); throw e; }
+  const fw = firmwareInfo(identity.firmware ?? null);
   log(`firmware ${fw.version ?? "unknown"} (${fw.status})`);
   if (!(await opts.confirmFirmware(fw))) {
     try { await d.close(); } catch { /* ignore */ }
