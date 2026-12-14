@@ -164,8 +164,9 @@ Result:
   meanwhile are invalidated in the popup's own coordinates. The launch worker wakes on a published
   request (rename) and retains its periodic scan as a fallback.
   The TWGlass console publishes the selected pane as its first frame. While holding the popup
-  lock it tries a preallocated tmpfs card at `paths.popup_ram`, linked from the same popup path.
-  If unavailable it uses the regular run file. An unchanged list can repaint just the old and
+  lock it passes a preallocated, size-sealed anonymous memory file to core.display over
+  `files.popup_socket`. The empty popup file's inode identifies this opening. If sharing is
+  unavailable the popup file itself carries the frame, as before. An unchanged list can repaint just the old and
   new rows and their hint. A changed viewport repaints the content, including the Apply ring.
   Modals invalidate the pane so cancelling always restores it.
   It also draws the status pills (`badge.h`): a card left of DJI's bottom readouts, as tall as

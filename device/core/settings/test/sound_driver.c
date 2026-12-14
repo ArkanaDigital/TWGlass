@@ -17,7 +17,7 @@ int main(int argc, char **argv) {
     assert(argc == 2 || argc == 3);
     char path[TGC_PATH_MAX];
     tgc_join(path, sizeof path, TG_PATH_RUN, TG_FILE_UI_SOUND_SOCKET);
-    int fd = ui_sound_open(path);
+    int fd = ui_datagram_open(path);
     assert(fd >= 0);
     pid_t pid = fork();
     assert(pid >= 0);

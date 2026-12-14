@@ -15,7 +15,7 @@
 
 typedef int (*ui_sound_player)(unsigned int, const char *, bool, unsigned int);
 
-static int ui_sound_open(const char *path) {
+static int ui_datagram_open(const char *path) {
     struct sockaddr_un a = { .sun_family = AF_UNIX };
     int n = snprintf(a.sun_path, sizeof a.sun_path, "%s", path);
     if (n < 0 || (size_t)n >= sizeof a.sun_path) { errno = ENAMETOOLONG; return -1; }
@@ -36,7 +36,7 @@ static int ui_sound_open(const char *path) {
     return fd;
 }
 
-static int ui_sound_poll(int fd, ui_sound_player play) {
+static inline int ui_sound_poll(int fd, ui_sound_player play) {
     int invalid = 0;
     for (int i = 0; i < TG_LIMIT_UI_SOUND_BATCH; i++) {
         char b[2];

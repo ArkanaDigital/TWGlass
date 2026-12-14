@@ -79,6 +79,7 @@
 #include <unistd.h>
 
 #include "tg_popup.h"
+#include "tg_popup_share.h"
 #include "tg_request.h"
 #include "tg.h"
 #include "keyfilter.h"
@@ -387,7 +388,7 @@ static struct {
 static int g_ew_ok = -1;
 /* The mapped frame file of one popup. The worker creates it; popup_remove (UI thread, posted
  * after every apply that uses it) unmaps and frees it. */
-typedef struct { tg_popup_hdr *map; size_t len; int fd; ino_t ino; dev_t dev; } popmap;
+typedef struct { tg_popup_hdr *map; size_t len; int fd; ino_t ino; } popmap;
 static popmap *g_pm;                         /* worker only */
 static volatile int g_pop_pending;           /* an apply is queued */
 static volatile uint32_t g_pop_have;         /* the frame the bitmap holds (0: none usable) */
@@ -562,12 +563,24 @@ static int slide_step(void) {
 }
 
 /* worker: open the frame file of a new popup or overlay (NULL: none, or not a valid one yet) */
-static popmap *popup_map(const char *path) {
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
+static popmap *popup_map(const char *path, int sock) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     struct stat st;
     if (fd < 0) return NULL;
-    if (fstat(fd, &st) < 0 || (size_t)st.st_size < sizeof(tg_popup_hdr)) { close(fd); return NULL; }
-    tg_popup_hdr *m = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_SHARED, fd, 0);
+    if (fstat(fd, &st) < 0) { close(fd); return NULL; }
+    /* Keep the marker open until removal so its inode cannot be reused
+     * while an older frame is still on the UI thread. */
+    ino_t ino = st.st_ino;
+    int ram = -1;
+    if (!st.st_size && sock >= 0) {
+        ram = tg_popup_receive(sock, ino);
+        if (ram < 0) { close(fd); return NULL; }
+        if (fstat(ram, &st) < 0) { close(ram); close(fd); return NULL; }
+    }
+    tg_popup_hdr *m = MAP_FAILED;
+    if (st.st_size >= (off_t)sizeof *m && st.st_size <= (off_t)(sizeof *m + TG_SCREEN_W * TG_SCREEN_H * 4))
+        m = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_SHARED, ram < 0 ? fd : ram, 0);
+    if (ram >= 0) close(ram);
     if (m == MAP_FAILED) { close(fd); return NULL; }
     tg_popup_hdr h = *m;             /* magic and placement never change after the app opened it */
     if (h.magic != TG_POPUP_MAGIC || h.w <= 0 || h.h <= 0 || h.x < 0 || h.y < 0 ||
@@ -579,16 +592,16 @@ static popmap *popup_map(const char *path) {
     }
     popmap *pm = malloc(sizeof *pm);
     if (!pm) { munmap(m, (size_t)st.st_size); close(fd); return NULL; }
-    *pm = (popmap){ m, (size_t)st.st_size, fd, st.st_ino, st.st_dev };
+    *pm = (popmap){ m, (size_t)st.st_size, fd, ino };
     return pm;
 }
 
 /* worker: the popup lock, and new frames (posted to the UI thread one at a time) */
-static void popup_poll(void) {
+static void popup_poll(int sock) {
     int held = lock_held(g_pop_lock, "popup");
     struct stat st;
     /* a mapping of a file that is gone (closed, or replaced by the next app's) ends */
-    if (g_pm && (!held || stat(g_pop, &st) < 0 || st.st_ino != g_pm->ino || st.st_dev != g_pm->dev)) {
+    if (g_pm && (!held || stat(g_pop, &st) < 0 || st.st_ino != g_pm->ino)) {
         if (api_ui_post(popup_remove, g_pm) < 0) return;   /* queue full: next round */
         g_pm = NULL;
     }
@@ -600,7 +613,7 @@ static void popup_poll(void) {
         }
     }
     if (!held) return;
-    if (!g_pm && !(g_pm = popup_map(g_pop))) return;
+    if (!g_pm && !(g_pm = popup_map(g_pop, sock))) return;
     uint32_t seq = tg_popup_begin(g_pm->map);
     if (!seq || seq == __atomic_load_n(&g_pop_have, __ATOMIC_RELAXED) ||
         __atomic_load_n(&g_pop_pending, __ATOMIC_ACQUIRE)) return;
@@ -716,7 +729,7 @@ static void overlay_poll(void) {
         g_om = NULL;
     }
     if (!show) return;
-    if (!g_om && !(g_om = popup_map(g_ovl))) return;
+    if (!g_om && !(g_om = popup_map(g_ovl, -1))) return;
     uint32_t seq = tg_popup_begin(g_om->map);
     if (!seq || seq == __atomic_load_n(&g_ovl_have, __ATOMIC_RELAXED) ||
         __atomic_load_n(&g_ovl_pending, __ATOMIC_ACQUIRE)) return;
@@ -1180,9 +1193,12 @@ static void *worker(void *arg) {
     blending_set_fn bset = NULL;
     int busy_published = 0;
     unsigned badge_ticks = 0;
+    char popup_path[256];
+    snprintf(popup_path, sizeof popup_path, "%s/%s", TG_PATH_RUN, TG_FILE_POPUP_SOCKET);
+    int popup_fd = ui_datagram_open(popup_path);
     char sound_path[256];
     snprintf(sound_path, sizeof sound_path, "%s/%s", TG_PATH_RUN, TG_FILE_UI_SOUND_SOCKET);
-    int sound_fd = ui_sound_open(sound_path);
+    int sound_fd = ui_datagram_open(sound_path);
     if (sound_fd < 0) TG_LOG(H, TG_WARN, "button sound socket: %s", strerror(errno));
     ui_sound_player sound_play = NULL;
     int sound_warned = 0, sound_invalid_warned = 0;
@@ -1206,7 +1222,7 @@ static void *worker(void *arg) {
                 sound_invalid_warned = 1;
             }
         }
-        popup_poll();
+        popup_poll(popup_fd);
         overlay_poll();
         int sample = ++badge_ticks * 20 >= TG_STATUS_BADGE_POLL_MS;
         if (sample) badge_ticks = 0;

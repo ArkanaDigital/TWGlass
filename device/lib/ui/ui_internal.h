@@ -38,7 +38,7 @@ struct tg_ui {
     /* GUI-hide lease */
     int lease_fd;
     /* popup mode: shared frame file and its lock (core.display shows it) */
-    int console, popup, popup_fd, popup_lock, popup_ram;
+    int console, popup, popup_fd, popup_lock;
     int pop_x, pop_y, pop_w, pop_h;  /* the card's place: POP_* or tg_ui_open_popup_at's */
     tg_popup_hdr *popup_map;
     size_t popup_len;

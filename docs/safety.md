@@ -17,18 +17,18 @@ the slide animation and panel scanout. The test used scripted selections.
 
 | Operation | Samples per build | Previous | Updated |
 | --- | ---: | ---: | ---: |
-| Open a ten-row Mods pane | 7 | 834 ms | 164 ms |
-| Move between visible rows | 63 | 258 ms | 14 ms |
-| Scroll the list | 56 | 245 ms | 55 ms |
-| Open a confirmation | 5 | 269 ms | 73 ms |
-| Move between its buttons | 40 | 87 ms | 9 ms |
-| Open a ten-option picker | 5 | 270 ms | 62 ms |
-| Move through its options | 40 | 79 ms | 9 ms |
+| Open a ten-row Mods pane | 7 | 834 ms | 123 ms |
+| Move between visible rows | 63 | 258 ms | 12 ms |
+| Scroll the list | 56 | 245 ms | 44 ms |
+| Open a confirmation | 5 | 269 ms | 57 ms |
+| Move between its buttons | 40 | 87 ms | 7 ms |
+| Open a ten-option picker | 5 | 270 ms | 46 ms |
+| Move through its options | 40 | 79 ms | 7 ms |
 
-A temporary console build also opened a tmpfs-backed popup over the live UI. The 13-step
-device check navigated Mods and Logs, then closed with nine acknowledged keys and none
-dropped. The host test compares incremental frames against full renders through selection,
-scrolling, wrapping and the Apply bar. The timings above do not measure physical joystick latency.
+The device benchmark verified the anonymous frame handoff with a local receiver. The host
+test compares frames read through the shared descriptor against full renders through selection,
+scrolling, wrapping and the Apply bar. It also checks the regular-file fallback. The timings
+above do not measure physical joystick latency.
 
 The TWGlass checks did not include a cold power cycle, flight, other firmware or end-to-end
 latency measurements. The validation history below belongs to the inherited platform.

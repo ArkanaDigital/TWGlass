@@ -20,7 +20,7 @@ static int play(unsigned int id, const char *wav, bool sync, unsigned int count)
 int main(void) {
     char path[TGC_PATH_MAX];
     tgc_join(path, sizeof path, TG_PATH_RUN, TG_FILE_UI_SOUND_SOCKET);
-    int server = ui_sound_open(path);
+    int server = ui_datagram_open(path);
     assert(server >= 0);
     tg_ui ui = { .sound_fd = -1 };
 
@@ -47,7 +47,7 @@ int main(void) {
     close(server);
     assert(unlink(path) == 0);
     assert(tg_ui_key(&ui, -1) == TG_UI_UP);
-    server = ui_sound_open(path);
+    server = ui_datagram_open(path);
     assert(server >= 0);
     assert(tg_ui_key(&ui, -1) == TG_UI_UP);
     assert(tg_ui_key(&ui, -1) == TG_UI_EXIT);
@@ -55,7 +55,7 @@ int main(void) {
     assert(!strcmp(heard[7], "2-ButtonAndSelectBox.wav"));
     close(ui.sound_fd);
     close(server);
-    server = ui_sound_open(path);
+    server = ui_datagram_open(path);
     assert(server >= 0);
     close(server);
     return 0;

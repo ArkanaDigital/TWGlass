@@ -24,8 +24,8 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
-#include <sys/vfs.h>
-#include <linux/magic.h>
+#include <sys/syscall.h>
+#include <linux/memfd.h>
 #include <time.h>
 #include <unistd.h>
 #ifndef TG_HOST
@@ -34,6 +34,7 @@
 
 #include "tgc.h"
 #include "ui_internal.h"
+#include "tg_popup_share.h"
 
 static volatile sig_atomic_t g_stop;
 static void on_stop(int sig) { (void)sig; g_stop = 1; }
@@ -276,30 +277,34 @@ void ui_state_poll(tg_ui *ui) {
 
 /* ---- popup mode: frames for core.display ---------------------------------- */
 
-/* A first write to the 4.4 MiB card on flash can take hundreds of ms during
- * analog video. Keep the reader's path and lock, but back the card with tmpfs
- * when it has room. Reserve all pages before exposing the map (SIGBUS on ENOSPC). */
-static int popup_file(tg_ui *ui, const char *path) {
-    char ram[TGC_PATH_MAX], old[TGC_PATH_MAX];
-    tgc_path(ram, sizeof ram, TG_PATH_POPUP_RAM);
-    ssize_t n = readlink(path, old, sizeof old);
+/* Keep all named files in the run directory. A console with an older display
+ * (no socket), or without enough RAM, still uses the regular frame file. */
+static tg_popup_hdr *popup_share(tg_ui *ui, const tg_popup_hdr *header) {
+    struct sockaddr_un a = { .sun_family = AF_UNIX };
+    char path[TGC_PATH_MAX];
+    tgc_join(path, sizeof path, TG_PATH_RUN, TG_FILE_POPUP_SOCKET);
     struct stat st;
-    if (n == (ssize_t)strlen(ram) && !memcmp(old, ram, n) && !lstat(ram, &st) &&
-        S_ISREG(st.st_mode) && st.st_uid == geteuid()) unlink(ram);
-    unlink(path);
-    int flags = O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC;
-    int fd = ui->console ? open(ram, flags, 0600) : -1;
-    if (fd >= 0) {
-        struct statfs fs;
-        if (!fstatfs(fd, &fs) && fs.f_type == TMPFS_MAGIC && !posix_fallocate(fd, 0, (off_t)ui->popup_len) &&
-            symlink(ram, path) == 0) {
-            ui->popup_ram = 1;
-            return fd;
+    if (strlen(path) >= sizeof a.sun_path || fstat(ui->popup_fd, &st) < 0) return NULL;
+    strcpy(a.sun_path, path);
+    int sock = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (sock < 0) return NULL;
+    tg_popup_hdr *map = NULL;
+    if (connect(sock, (struct sockaddr *)&a, sizeof a) == 0) {
+        int fd = syscall(SYS_memfd_create, "twglass-pane", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+        if (fd >= 0) {
+            if (!posix_fallocate(fd, 0, (off_t)ui->popup_len) && fcntl(fd, F_ADD_SEALS, TG_POPUP_SEALS) == 0) {
+                void *m = mmap(NULL, ui->popup_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+                if (m != MAP_FAILED) {
+                    *(tg_popup_hdr *)m = *header;
+                    if (tg_popup_send(sock, fd, st.st_ino)) map = m;
+                    else munmap(m, ui->popup_len);
+                }
+            }
+            close(fd);
         }
-        close(fd);
-        unlink(ram);
     }
-    return open(path, flags, 0644);
+    close(sock);
+    return map;
 }
 
 static int popup_open(tg_ui *ui) {
@@ -318,12 +323,18 @@ static int popup_open(tg_ui *ui) {
     char ack[TGC_PATH_MAX];
     tgc_join(ack, sizeof ack, TG_PATH_RUN, TG_FILE_POPUP ".shown");
     unlink(ack);
-    ui->popup_fd = popup_file(ui, p);
-    if (ui->popup_fd < 0 || (!ui->popup_ram && posix_fallocate(ui->popup_fd, 0, (off_t)ui->popup_len))) return -1;
-    void *m = mmap(NULL, ui->popup_len, PROT_READ | PROT_WRITE, MAP_SHARED, ui->popup_fd, 0);
-    if (m == MAP_FAILED) return -1;
-    ui->popup_map = m;
-    *ui->popup_map = (tg_popup_hdr){ .magic = TG_POPUP_MAGIC, .x = ui->pop_x, .y = ui->pop_y, .w = ui->pop_w, .h = ui->pop_h };
+    unlink(p);
+    ui->popup_fd = open(p, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (ui->popup_fd < 0) return -1;
+    tg_popup_hdr header = { .magic = TG_POPUP_MAGIC, .x = ui->pop_x, .y = ui->pop_y, .w = ui->pop_w, .h = ui->pop_h };
+    if (ui->console) ui->popup_map = popup_share(ui, &header);
+    if (!ui->popup_map) {
+        if (posix_fallocate(ui->popup_fd, 0, (off_t)ui->popup_len)) return -1;
+        void *m = mmap(NULL, ui->popup_len, PROT_READ | PROT_WRITE, MAP_SHARED, ui->popup_fd, 0);
+        if (m == MAP_FAILED) return -1;
+        ui->popup_map = m;
+        *ui->popup_map = header;
+    }
     ui->popup = 1;
     return 0;
 }
@@ -334,10 +345,6 @@ static void popup_close(tg_ui *ui) {
     if (ui->popup_fd >= 0) {
         char p[TGC_PATH_MAX];
         tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_POPUP);
-        if (ui->popup_ram) {
-            char ram[TGC_PATH_MAX];
-            unlink(tgc_path(ram, sizeof ram, TG_PATH_POPUP_RAM));
-        }
         unlink(p);
         close(ui->popup_fd);
     }
