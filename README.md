@@ -21,16 +21,20 @@ or push the joystick left from the home screen. [Preview the menu and reception 
 | Device setup | What runs | Requirements |
 |---|---|---|
 | Goggles 3 | TWGlass installer and on-device mods | Firmware `01.00.1600` |
-| [Goggles N3](docs/images/screenshots/n3.png) · experimental | Stock firmware check, standalone recording decoder, optional live receiver controls | Decoder and controls require build `29024` (`01.00.0900`) and authorized ADB. Live controls also require an active [OpenN3Display](https://github.com/nitinbngowda/OpenN3Display) SHM3 session. |
+| [Goggles N3](docs/images/screenshots/n3.png) · experimental | Firmware check, standalone decoder, conditional USB preview | Build `29024` (`01.00.0900`) and authorized ADB for the decoder. Preview needs a compatible SDR input. Hardware support is unverified. |
 | [Goggles 2](docs/images/screenshots/g2.png) · experimental | PC Display over stock DJI Virtual Flight | Desktop Chrome or Edge, H.264 encoding, USB data cable |
 
 On a stock N3 start with **Check stock firmware**. It reads the model and version and closes USB.
-**Connect decoder → Install & test decoder** installs the standalone TWGlass decoder on an
-authorized N3 and checks synthetic NTSC and PAL signals. No other receiver software is needed
-for this test. Choose a raw recording to see one decoded field in the browser. The decoder
-has no connection to the internal radio or goggles display. [Bench limits and removal](docs/safety.md#n3-decoder).
+With USB debugging already authorized, choose **Connect N3** to check for a readable SDR input
+before installation. **Install & test decoder** installs TWGlass in temporary storage and
+checks synthetic NTSC and PAL signals. You can also test a recording. These tests work without
+OpenN3Display and say nothing about radio reception.
 
-**Connect receiver** requires an existing receiver session. It cannot install or start the radio software.
+**Start preview** appears only if a preconfigured V4L2 SDR passes the decoder's checks.
+The bench preview runs in the browser. TWGlass cannot tune the N3 radio or put video on
+the goggles display on its own. [Bench limits and removal](docs/safety.md#n3-decoder).
+
+**Connect receiver** is a separate option for an active [OpenN3Display](https://github.com/nitinbngowda/OpenN3Display) SHM3 session.
 **Apply** requests the selected channel, video standard and antenna for that session.
 **Snapshot** reads a single frame into the page. Disconnecting leaves the receiver running.
 

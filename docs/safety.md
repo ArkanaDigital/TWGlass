@@ -51,21 +51,30 @@ The historical G3 results below apply to their respective builds.
 ### N3 decoder
 
 With an Android NDK, `./tg web` builds a separate ARM64 decoder from the TWGlass FM/CVBS
-code. On a Goggles N3 development session with authorized USB debugging, **Connect decoder**
-checks model, incremental build and ABI. **Install & test decoder** verifies the site's
+code. On a Goggles N3 development session with authorized USB debugging, **Connect N3**
+checks the model, incremental build, ABI and access to the SDR input without writing files.
+**Install & test decoder** verifies the site's
 SHA-256 digest and tests two synthetic inputs before publishing the file in temporary storage.
 It has no boot entry. **Remove decoder** deletes only the verified copy for the current site build.
 Keep USB connected throughout. An interrupted transfer can leave a temporary file.
 
-The input is the first 200 ms of a raw 15.36 MS/s recording. Use signed interleaved little-endian
+Recording mode reads the first 200 ms of a raw 15.36 MS/s recording. Use signed interleaved little-endian
 16-bit I/Q (`.cs16`) or unsigned 8-bit phase in turns of 1/256 (`.phase8`). The page sends
 these samples over USB to stdin and displays one field. No recording is stored by TWGlass.
-This tests decoding independently of OpenN3Display. Live RF acquisition, tuning and display
-on a stock N3 remain unavailable. [DJI's N3 FAQ](https://www.dji.com/goggles-n3/faq) lists
-analog video as unsupported.
+The decoder and preview run independently of OpenN3Display.
 
-Linux shell tests used temporary files. An ARM64 Linux build ran under QEMU and the web
-flow used simulated USB. The Android binary and the N3 USB path still need hardware testing.
+**Start preview** requires the first [Linux V4L2 SDR](https://docs.kernel.org/userspace-api/media/v4l/dev-sdr.html)
+input on the platform bus, readable with the existing session's permissions. TWGlass checks
+the capture and read capabilities, sample format (CS8, CU8 or CU16LE) and ADC rate (15.36 MS/s)
+on the device and again when starting. It uses the current channel without changing radio settings.
+The browser shows up to five fields per second and clears the picture on sync loss.
+Stop the preview before removing the decoder. Use this on the bench only.
+
+No such driver has been confirmed on a physical N3. [DJI's N3 FAQ](https://www.dji.com/goggles-n3/faq)
+lists analog video as unsupported. A missing input leaves recording and synthetic tests available.
+There is no standalone tuning or in-goggles output. Linux tests simulated the driver and signal
+loss. An ARM64 Linux build ran under QEMU and Chrome used simulated USB. The Android binary,
+radio input and N3 USB path still need hardware testing.
 
 ## TWGlass bench check · 2026-12-14
 

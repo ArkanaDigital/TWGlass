@@ -10,9 +10,11 @@
   import { sampleBytes } from "#mods/analog/web/decoder.ts";
 
   const sha = import.meta.env.VITE_TG_N3_SHA256;
-  const { captureMs, rate } = targets.zv300.analog.decoder;
+  const { captureMs, rate, timeoutMs } = targets.zv300.analog.decoder;
   let decoder = $state.raw<ReturnType<typeof n3Decoder>>();
   let installed = $state(false);
+  let input = $state("");
+  let preview = $state.raw<AbortController>();
   let receiver: Receiver | undefined;
   let controller = $state.raw<Awaited<ReturnType<typeof connectReceiver>>>();
   let reading = $state.raw<Reception>();
@@ -27,6 +29,8 @@
 
   function disconnect() {
     clearTimeout(timer);
+    preview?.abort();
+    input = "";
     void receiver?.close();
     receiver = controller = reading = undefined;
     decoder = undefined;
@@ -55,13 +59,46 @@
 
   function show(frame: { width: number; height: number; rgba: Uint8ClampedArray }) {
     if (ended || !picture) return;
-    picture.width = frame.width;
-    picture.height = frame.height;
+    if (picture.width !== frame.width) picture.width = frame.width;
+    if (picture.height !== frame.height) picture.height = frame.height;
     const ctx = picture.getContext("2d")!;
     const image = ctx.createImageData(frame.width, frame.height);
     image.data.set(frame.rgba);
     ctx.putImageData(image, 0, 0);
     captured = true;
+  }
+
+  async function watch() {
+    if (busy || !decoder || input !== "READY") return;
+    const session = new AbortController();
+    preview = session;
+    busy = true;
+    captured = false;
+    error = "";
+    message = "Waiting for the first field…";
+    const expire = () => {
+      captured = false;
+      error = "No new fields. Check USB and the radio input.";
+      session.abort();
+    };
+    let deadline = setTimeout(expire, timeoutMs);
+    try {
+      for await (const frame of decoder.preview(session.signal)) {
+        if (session.signal.aborted || ended) break;
+        clearTimeout(deadline);
+        deadline = setTimeout(expire, timeoutMs);
+        if (frame) show(frame);
+        else captured = false;
+        message = frame ? `${frame.standard} · USB preview` : "No video sync. Waiting for signal…";
+      }
+    } catch (e) {
+      if (!session.signal.aborted) error = (e as Error).message;
+    } finally {
+      clearTimeout(deadline);
+      preview = undefined;
+      captured = busy = false;
+      message = "";
+    }
   }
 
   async function run(action: "check" | "connect" | "apply" | "capture" | "decoder" | "install" | "test" | "recording" | "remove", file?: File) {
@@ -85,6 +122,7 @@
         if (action === "decoder") {
           const local = n3Decoder(dev, sha);
           installed = await local.present();
+          input = await local.input(installed);
           if (!ended) decoder = local;
           return;
         }
@@ -104,10 +142,12 @@
           show(await local.install(binary));
           installed = true;
         } else show(await local.test());
+        input = await local.input(true);
         message = "NTSC and PAL tests passed. Showing the synthetic PAL field.";
       } else if (action === "remove") {
         await decoder!.remove();
         installed = false;
+        input = await decoder!.input(false);
         message = "Decoder removed.";
       } else if (action === "recording") {
         const format = file?.name.toLowerCase().split(".").pop();
@@ -139,9 +179,16 @@
   <span class="eyebrow">Experimental · {targets.zv300.firmware}</span>
   <h2>{controller ? "Internal analog receiver" : "Analog FPV"}</h2>
   {#if decoder}
-    <strong>TWGlass decoder · {installed ? "Installed" : "Ready to install"}</strong>
-    {#if installed}
-      <p class="small muted">Decode the first {captureMs} ms of a {rate / 1e6} MS/s recording on the goggles. The picture appears here. No live radio or in-goggles display.</p>
+    <strong>TWGlass decoder · {installed ? "Installed" : "Not installed"}</strong>
+    {#if input === "READY"}
+      <p>Compatible SDR input. Preview the current channel in this browser at up to {1000 / captureMs} fields/s. Bench use only.</p>
+    {:else if input === "CANDIDATE"}
+      <p>SDR input found. Install the decoder to check its format and sample rate.</p>
+    {:else}
+      <p class="note">{input === "RATE" ? `Input must already run at ${rate / 1e6} MS/s.` : input === "FORMAT" ? "Unsupported sample format or buffer size." : input === "UNSUPPORTED" ? "Incompatible SDR interface." : "No accessible SDR input."} Only recordings and synthetic tests are available.</p>
+    {/if}
+    {#if installed && !preview}
+      <p class="small muted">Decode the first {captureMs} ms of a {rate / 1e6} MS/s recording on the goggles.</p>
       <label>Raw recording (.cs16 or .phase8)
         <input type="file" disabled={busy} accept=".cs16,.phase8" onchange={(e) => {
           const f = e.currentTarget.files?.[0];
@@ -149,18 +196,22 @@
           if (f) void run("recording", f);
         }} />
       </label>
-    {:else}
-      <p>Install the decoder in temporary storage and test it with synthetic NTSC and PAL signals. It stays there after disconnect. You can remove it here.</p>
-      <p class="small muted">No live radio, goggles display or autostart. Leave USB connected until the test ends.</p>
+    {:else if !installed}
+      <p class="small muted">Install in temporary storage and run synthetic NTSC and PAL tests. Keep USB connected. You can remove this copy here.</p>
     {/if}
     <div class="row">
-      {#if installed}
-        <button class="primary" disabled={busy} onclick={() => run("test")}>Test decoder</button>
+      {#if preview}
+        <button class="primary" onclick={() => preview?.abort()}>Stop preview</button>
+      {:else if installed}
+        {#if input === "READY"}
+          <button class="primary" disabled={busy} onclick={watch}>Start preview</button>
+        {/if}
+        <button disabled={busy} onclick={() => run("test")}>Test decoder</button>
         <button disabled={busy} onclick={() => run("remove")}>Remove decoder</button>
       {:else}
         <button class="primary" disabled={busy} onclick={() => run("install")}>Install &amp; test decoder</button>
       {/if}
-      <button disabled={busy} onclick={disconnect}>Disconnect</button>
+      {#if !preview}<button disabled={busy} onclick={disconnect}>Disconnect</button>{/if}
     </div>
   {:else if controller && reading}
     <div class="row" role="status">
@@ -194,25 +245,29 @@
     </div>
   {:else}
     {#if sha}
-      <p>Install the TWGlass decoder for NTSC and PAL recordings. Requires authorized USB debugging on build {targets.zv300.incremental}.</p>
-      <p class="small muted">Bench test only. The decoder cannot start live analog on stock goggles.</p>
+      <p>Check the radio input before installing the standalone TWGlass decoder. Requires authorized USB debugging on build {targets.zv300.incremental}.</p>
+      <p class="small muted">Bench preview needs an active V4L2 SDR input. Stock N3 support is unverified. No tuning or in-goggles display.</p>
     {:else}
       <p>This site was built without the standalone N3 decoder.</p>
     {/if}
     <div class="row">
-      {#if sha}<button class="primary" disabled={busy} onclick={() => run("decoder")}>Connect decoder</button>{/if}
+      {#if sha}<button class="primary" disabled={busy} onclick={() => run("decoder")}>Connect N3</button>{/if}
       <button disabled={busy} onclick={() => run("check")}>Check stock firmware</button>
     </div>
-    <p class="small muted">Already running OpenN3Display? Connect to its live receiver to tune channels and take snapshots.</p>
-    <div><button disabled={busy} onclick={() => run("connect")}>Connect receiver</button></div>
+    <details>
+      <summary>Already running OpenN3Display?</summary>
+      <p class="small muted">Use its receiver to tune channels and take snapshots.</p>
+      <button disabled={busy} onclick={() => run("connect")}>Connect receiver</button>
+    </details>
   {/if}
-  {#if message || busy}<p role="status">{busy ? (decoder ? "Working with the decoder…" : "Checking goggles…") : message}</p>{/if}
+  {#if message || busy}<p role="status">{busy && !preview ? (decoder ? "Working with the decoder…" : "Checking goggles…") : message}</p>{/if}
   {#if error}<p class="note bad" role="alert">{error}</p>{/if}
-  <canvas hidden={!captured} bind:this={picture} aria-label="Last analog snapshot"></canvas>
+  <canvas hidden={!captured} bind:this={picture} aria-label={preview ? "Analog USB preview" : "Last analog snapshot"}></canvas>
 </div>
 
 <style>
   .fields { display: flex; flex-wrap: wrap; gap: 12px; }
+  summary { cursor: pointer; font-size: 13px; color: var(--muted); }
   label { display: grid; font-size: 13px; gap: 6px; flex: 1 0 auto; }
   input { width: 100%; min-width: 0; }
   select { background: var(--surface-2); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }

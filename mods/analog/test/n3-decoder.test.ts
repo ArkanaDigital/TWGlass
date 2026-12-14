@@ -7,16 +7,18 @@ import { sha256Hex } from "#core/bundle.ts";
 import { n3Decoder } from "../web/n3install.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
 import { ccSanitized, linuxC } from "../../../host/testing.ts";
-import { decodedField, pattern, verifyPattern, type Format } from "../web/decoder.ts";
+import { decodedField, pattern, previewFields, verifyPattern, type Format } from "../web/decoder.ts";
 
 const { test, before, after } = linuxC;
 const dir = tmpDir("tw-n3-");
 const bin = join(dir, "decoder");
-const { rate, captureMs } = targets.zv300.analog.decoder;
+const { rate, captureMs, source, maxBuffer, timeoutMs } = targets.zv300.analog.decoder;
+const flags = ["-std=gnu11", "-O3", "-Wall", "-Wextra",
+  `-DN3_RATE=${rate}`, `-DN3_CAPTURE_MS=${captureMs}`, `-DN3_SOURCE=${JSON.stringify(source)}`,
+  `-DN3_MAX_BUFFER=${maxBuffer}`, `-DN3_TIMEOUT_MS=${timeoutMs}`, "mods/analog/view/fm_cvbs_demod.c", "-lm"];
 
 before(() => {
-  ccSanitized(bin, "mods/analog/n3/decoder.c", ["-std=gnu11", "-O3", "-Wall", "-Wextra",
-    `-DN3_RATE=${rate}`, `-DN3_CAPTURE_MS=${captureMs}`, "mods/analog/view/fm_cvbs_demod.c", "-lm"]);
+  ccSanitized(bin, "mods/analog/n3/decoder.c", flags);
 });
 after(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -90,4 +92,50 @@ test("install, verify, decode and remove in an isolated shell without a receiver
   await assert.rejects(decoder.install(binary), /No file was replaced/);
   await assert.rejects(decoder.remove(), /removal/);
   assert.equal(uploads, 2);
+});
+
+test("read-only N3 input probe and continuous sync, loss and recovery", async t => {
+  const fake = join(dir, "sdr");
+  ccSanitized(fake, "mods/analog/n3/decoder.c", [...flags, "mods/analog/test/n3-sdr.c",
+    "-Wl,--wrap=open,--wrap=ioctl,--wrap=fstat"]);
+  function sdr(scenario: string, input?: Uint8Array) {
+    return spawnSync(fake, [input ? "preview" : "probe"], {
+      input, env: { ...process.env, N3_TEST: scenario }, maxBuffer: 4 * 1024 * 1024, timeout: 15000,
+    });
+  }
+  for (const [name, status] of Object.entries({
+    absent: "UNAVAILABLE", file: "UNAVAILABLE", external: "UNSUPPORTED", "stream-only": "UNSUPPORTED",
+    rf: "UNSUPPORTED", "bad-format": "FORMAT", oversize: "FORMAT", "bad-rate": "RATE", low: "READY",
+  })) {
+    const r = sdr(name);
+    assert.equal(r.status, 0, r.stderr?.toString());
+    assert.equal(r.stdout.toString().trim(), status, name);
+    if (status !== "READY") assert.equal(sdr(name, new Uint8Array()).status, 3);
+  }
+  assert.equal(sdr("CU8", Uint8Array.of(0)).status, 3);
+  const ph = pattern(false), pal = pattern(true);
+  const sine = Int8Array.from({ length: 256 }, (_, i) => Math.round(100 * Math.sin(i * Math.PI / 128)));
+  for (const fmt of ["CS8", "CU8", "CU16"]) {
+    await t.test(fmt, async () => {
+      const stream = Buffer.concat([ph, Buffer.alloc(ph.length), pal, pal]);
+      const iq = fmt === "CU16" ? new Uint16Array(stream.length * 2) : new Uint8Array(stream.length * 2);
+      const gain = fmt === "CU16" ? 256 : 1, offset = fmt === "CS8" ? 0 : 128;
+      for (let i = 0; i < stream.length; i++) {
+        iq[i * 2] = (sine[(stream[i] + 64) & 255] + offset) * gain;
+        iq[i * 2 + 1] = (sine[stream[i]] + offset) * gain;
+      }
+      const r = sdr(fmt, new Uint8Array(iq.buffer));
+      assert.equal(r.status, 3, r.stderr?.toString()); // input disconnected
+      async function* chunks() {
+        yield r.stdout.subarray(0, 1);
+        yield r.stdout.subarray(1, 73);
+        yield r.stdout.subarray(73);
+      }
+      const fields = [];
+      for await (const field of previewFields(chunks())) fields.push(field);
+      assert.deepEqual(fields.map(f => f?.standard), ["NTSC", undefined, "PAL", "PAL"]);
+      verifyPattern(fields[0]!, false);
+      verifyPattern(fields[3]!, true);
+    });
+  }
 });

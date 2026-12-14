@@ -9,12 +9,47 @@ export function sampleBytes(format: Format) {
   return rate * captureMs / 1000 * (format === "cs16" ? 4 : 1);
 }
 
-export function decodedField(bytes: Uint8Array) {
+function fieldHeight(bytes: Uint8Array) {
   const tag = new TextDecoder().decode(bytes.subarray(0, 4));
-  if (tag === "NONE") throw new Error("No stable video sync in this recording.");
-  const standard = tag === "NTSC" ? "NTSC" : tag === "PAL " ? "PAL" : null;
-  if (!standard) throw new Error("The N3 decoder did not return a picture.");
-  return { standard, ...unpackField(bytes.subarray(4), standard === "NTSC" ? 240 : 288) };
+  if (tag === "NONE") return 0;
+  if (tag === "NTSC") return 240;
+  if (tag === "PAL ") return 288;
+  throw new Error("The N3 decoder did not return a picture.");
+}
+
+export function decodedField(bytes: Uint8Array) {
+  const height = fieldHeight(bytes);
+  if (!height) throw new Error("No stable video sync in this recording.");
+  return { standard: height === 240 ? "NTSC" : "PAL", ...unpackField(bytes.subarray(4), height) };
+}
+
+// ADB can split a header or coalesce fields. Only buffer one bounded picture.
+export async function* previewFields(stream: AsyncIterable<Uint8Array>) {
+  const header = new Uint8Array(4);
+  let packet = header, used = 0;
+  for await (const chunk of stream) {
+    for (let offset = 0; offset < chunk.length;) {
+      const count = Math.min(packet.length - used, chunk.length - offset);
+      packet.set(chunk.subarray(offset, offset + count), used);
+      used += count;
+      offset += count;
+      if (used !== packet.length) continue;
+      if (packet === header) {
+        const rows = fieldHeight(header);
+        if (rows) {
+          packet = new Uint8Array(4 + 640 * rows * 4);
+          packet.set(header);
+          continue;
+        }
+        yield null;
+      } else {
+        yield decodedField(packet);
+        packet = header;
+      }
+      used = 0;
+    }
+  }
+  if (used) throw new Error("Incomplete frame transfer.");
 }
 
 // Synthetic FM CVBS, two luminance levels, interlaced half-lines as in video_test.c.

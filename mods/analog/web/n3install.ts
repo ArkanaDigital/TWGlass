@@ -2,11 +2,12 @@ import { sha256Hex } from "#core/bundle.ts";
 import { shq, type Device } from "#core/device.ts";
 import { targets } from "#core/targets.ts";
 import { checkModel } from "./n3.ts";
-import { decodedField, pattern, sampleBytes, verifyPattern, type Format } from "./decoder.ts";
+import { decodedField, pattern, previewFields, sampleBytes, verifyPattern, type Format } from "./decoder.ts";
 
 const profile = targets.zv300.analog.decoder;
 interface DecoderDevice extends Pick<Device, "sh" | "push"> {
   exchange(command: string, input: Uint8Array): Promise<Uint8Array>;
+  stream?(command: string, signal: AbortSignal): AsyncIterable<Uint8Array>;
 }
 
 async function checkTarget(dev: DecoderDevice) {
@@ -47,6 +48,29 @@ export function n3Decoder(dev: DecoderDevice, sha: string) {
 
   return {
     present,
+    async input(installed: boolean) {
+      await checkTarget(dev);
+      const source = shq(profile.source);
+      const r = await dev.sh(`test -c ${source} && test ! -L ${source} && test -r ${source}`);
+      if (r.code) return "UNAVAILABLE";
+      if (!installed) return "CANDIDATE";
+      const probe = await dev.sh(`${verify(file)} && ${file} probe`);
+      const status = probe.out.trim();
+      if (probe.code || !["READY", "UNAVAILABLE", "UNSUPPORTED", "RATE", "FORMAT"].includes(status))
+        throw new Error("Cannot verify the N3 radio input.");
+      return status;
+    },
+    async *preview(signal: AbortSignal) {
+      await checkTarget(dev);
+      if (signal.aborted) return;
+      if (!dev.stream) throw new Error("N3 preview transport unavailable.");
+      const stream = dev.stream(`${verify(file)} && exec ${file} preview`, signal);
+      for await (const frame of previewFields(stream)) {
+        if (signal.aborted) return;
+        yield frame;
+      }
+      if (!signal.aborted) throw new Error("Input stopped. Reconnect to check the N3.");
+    },
     async install(binary: Uint8Array) {
       if (!binary.length || await sha256Hex(binary) !== sha)
         throw new Error("N3 decoder checksum mismatch. Reload the page.");

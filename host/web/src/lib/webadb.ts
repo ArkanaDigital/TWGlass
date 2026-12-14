@@ -121,6 +121,23 @@ export class WebAdbDevice implements Device {
       sh: (cmd: string) => dev.sh(cmd),
       bytes: (cmd: string) => adb.subprocess.noneProtocol.spawnWait(cmd),
       push: (path: string, data: Uint8Array, mode?: number) => dev.push(path, data, mode),
+      async *stream(cmd: string, signal: AbortSignal) {
+        const proc = await adb.subprocess.noneProtocol.spawn(cmd);
+        const reader = proc.output.getReader();
+        const stop = () => { void reader.cancel().catch(() => {}); };
+        signal.addEventListener("abort", stop, { once: true });
+        try {
+          while (!signal.aborted) {
+            const { done, value } = await reader.read();
+            if (done || signal.aborted) break;
+            yield value;
+          }
+        } finally {
+          signal.removeEventListener("abort", stop);
+          reader.releaseLock();
+          await proc.kill();
+        }
+      },
       async exchange(cmd: string, input: Uint8Array) {
         const proc = await adb.subprocess.noneProtocol.spawn(cmd);
         const writer = proc.stdin.getWriter();
