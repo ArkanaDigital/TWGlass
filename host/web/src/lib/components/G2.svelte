@@ -1,12 +1,17 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { device } from "#core/contract.ts";
+  import { targets } from "#core/targets.ts";
+  import { enableAdb } from "#core/usb.ts";
+  import { WebAdbDevice } from "#web/webadb.ts";
   import { connectFlight } from "#mods/pcdisplay/web/virtualflight.ts";
   import { shareG2 } from "#mods/pcdisplay/web/g2stream.ts";
 
+  const marker = targets.zv900.root.marker;
   let link = $state.raw<Awaited<ReturnType<typeof connectFlight>>>();
   let capture = $state.raw<AbortController>();
   let busy = $state(false), error = $state(""), status = $state("");
+  let rootArm = $state(false), rootBusy = $state(false), rootMsg = $state(""), rootError = $state("");
   let ended = false;
 
   function stop(reason = "") {
@@ -45,6 +50,43 @@
         (fps, dropped) => { status = `${fps} fps sent · ${dropped} skipped`; }, current.signal, pattern);
     } catch (e) { if (capture === current) stop((e as Error).message); }
   }
+
+  async function enableRootAdb() {
+    rootBusy = true; rootError = ""; rootMsg = "";
+    try {
+      const usb = await navigator.usb.requestDevice({ filters: [{ vendorId: device.usb.vid }] });
+      if (ended) return;
+      const r = await enableAdb(navigator.usb, {
+        log: (s) => { if (!ended) rootMsg = s; },
+        pick: async () => usb,
+        installerOnly: false,
+        confirmFirmware: async (fw) => {
+          if (fw.version === "V01.05") return true;
+          throw new Error(`Firmware ${fw.version} is not the one this procedure is reported on (V01.05); nothing was written.`);
+        },
+      });
+      if (ended) return;
+      rootArm = false;
+      rootMsg = r.alreadyEnabled ? "ADB is already on." : "Marker written. Power-cycle the goggles; they start with ADB.";
+    } catch (e) { if (!ended) rootError = (e as Error).message; }
+    finally { rootBusy = false; }
+  }
+
+  async function returnToStock() {
+    rootBusy = true; rootError = ""; rootMsg = "";
+    try {
+      const dev = await WebAdbDevice.pickReceiver("Goggles 2 in the diagnostic mode");
+      if (ended) { await dev.close(); return; }
+      try {
+        await dev.sh(`rm -f ${marker} && sync`);
+        const check = await dev.sh(`[ -e ${marker} ] && echo STILL || echo GONE`);
+        if (!check.out.includes("GONE")) throw new Error(`${marker} is still there after removing it`);
+        rootMsg = "Marker removed. Rebooting into the normal USB mode.";
+        await dev.sh("reboot >/dev/null 2>&1 &").catch(() => {});
+      } finally { await dev.close().catch(() => {}); }
+    } catch (e) { if (!ended) rootError = (e as Error).message; }
+    finally { rootBusy = false; }
+  }
 </script>
 
 <div class="stack">
@@ -67,5 +109,20 @@
     <div><button class="primary big" disabled={busy} onclick={connect}>{busy ? "Checking Virtual Flight…" : "Connect display"}</button></div>
     <p class="small muted">Video only. Uses stock firmware and installs no mods. Use a desktop browser with WebUSB and H.264 encoding.</p>
   {/if}
+  <div>
+    <span class="eyebrow">Experimental · root ADB</span>
+    <p class="small muted">For the standalone tools, not PC Display. Writing <code>{marker}</code> makes the goggles start in the diagnostic USB mode, where ADB answers; DJI's updater does not see them until it is removed. Reported on firmware V01.05 only.</p>
+    <div class="row">
+      {#if rootArm}
+        <button class="primary" disabled={rootBusy} onclick={enableRootAdb}>Write the marker</button>
+        <button disabled={rootBusy} onclick={() => (rootArm = false)}>Cancel</button>
+      {:else}
+        <button disabled={rootBusy} onclick={() => (rootArm = true)}>Enable root ADB</button>
+        <button disabled={rootBusy} onclick={returnToStock}>Return to stock mode</button>
+      {/if}
+    </div>
+    {#if rootMsg}<p role="status">{rootMsg}</p>{/if}
+    {#if rootError}<p class="note bad" role="alert">{rootError}</p>{/if}
+  </div>
   {#if error}<p class="note bad" role="alert">{error}</p>{/if}
 </div>

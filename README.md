@@ -22,7 +22,7 @@ or push the joystick left from the home screen. [Preview the menu and reception 
 |---|---|---|
 | Goggles 3 | TWGlass installer and on-device mods | Firmware `01.00.1600` |
 | [Goggles N3](docs/images/screenshots/n3.png) · experimental | Firmware check, USB debugging (session or every boot), standalone decoder, conditional USB preview | Build `29024` (`01.00.0900`). Root ADB comes from the stock log-export handler; `tg adb --persist` keeps it after every boot. Hardware support is unverified. |
-| [Goggles 2](docs/images/screenshots/g2.png) · experimental | PC Display over stock DJI Virtual Flight | Desktop Chrome or Edge, H.264 encoding, USB data cable |
+| [Goggles 2](docs/images/screenshots/g2.png) · experimental | Root ADB, PC Display over stock DJI Virtual Flight | USB debugging from the site or `tg adb` writes the marker the boot reads (V01.05 only; DJI's updater then does not see the goggles). PC Display: desktop Chrome or Edge, H.264 encoding, USB data cable |
 
 On a stock N3 choose **Enable USB debugging** to switch it to root ADB for the session; it ends
 at power-off. `tg adb --persist` keeps it after every boot and `tg adb --remove` undoes that.
@@ -42,6 +42,11 @@ the goggles display on its own. [Bench limits and removal](docs/safety.md#n3-dec
 On Goggles 2 open **More → DJI Virtual Flight**. On a Mac use USB-A to USB-C.
 Choose **Connect display → Test picture**. If the moving bar is visible, choose **Stop video → Share screen**.
 The 720p stream has no audio or head tracking. Both new paths have [simulation coverage only](docs/safety.md#multi-device-web-preview).
+
+For the Goggles 2 standalone tools, **Enable root ADB** writes the marker the goggles read at
+boot (`V01.05` only), then power-cycle them; **Return to stock mode** removes it and restarts
+them. Root ADB is permanent until removed, and DJI's updater does not see the goggles while it
+is on ([Goggles 2 root ADB](docs/safety.md#goggles-2-root-adb-host-only)).
 
 > [!WARNING]
 > Experimental software for **DJI Goggles 3, firmware 01.00.1600**. Video can stop during setup.

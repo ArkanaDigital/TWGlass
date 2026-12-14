@@ -5,6 +5,7 @@
 // only; the 0x60–0x6F scan of unknown commands needs allowScan (Developer mode).
 import { device as contract, firmware, firmwareInfo, type FirmwareInfo } from "./contract.ts";
 import { adbCommand, classify, clientStringPayload, prefixed, replyNote, type RootReply } from "./blackbox.ts";
+import { G2Session, markerPath } from "./g2root.ts";
 import { enablePlan, makePkt, parseFrames, parseHandshake, type DumlFrame, type DumlPort } from "./duml.ts";
 import { sleep } from "./device.ts";
 import { platform, requireInstaller, rootTarget, targets, type RootTarget } from "./targets.ts";
@@ -14,8 +15,9 @@ export interface EnableResult {
   firmware: FirmwareInfo;
   deviceName?: string | null;
   cmdId?: number;
-  /** how the unit was switched: DJI's DUML ADB command, or the N3 log-export handler */
-  method?: "duml" | "blackbox";
+  /** how the unit was switched: DJI's DUML ADB command (Goggles 3), the N3 log-export
+   *  handler, or the Goggles 2 marker written through the network name */
+  method?: "duml" | "blackbox" | "ssid";
 }
 
 export interface EnableOpts {
@@ -248,6 +250,36 @@ export class N3Root {
   }
 }
 
+/** Goggles 2: write the marker the boot reads to pick its diagnostic (ADB) mode, with the
+ *  firmware gate and the network name put back before returning (g2root.ts). */
+async function g2Enable(d: USBDevice, g2: G2Session, root: RootTarget, opts: EnableOpts): Promise<EnableResult> {
+  const { log } = opts;
+  const fw = await g2.firmware().catch(async (e: unknown) => { await g2.close(); throw e; });
+  if (!fw) {
+    await g2.close();
+    throw new Error("the goggles did not report a firmware version");
+  }
+  if (!fw.supported) {
+    await g2.close();
+    const names = (root.works_on_minor ?? []).map((m) => root.firmware_builds?.[String(m)]?.name ?? String(m)).join(", ");
+    throw new Error(`firmware ${fw.name} (${fw.build}) does not take this procedure; it is reported on ${names} only`);
+  }
+  const info: FirmwareInfo = { ...firmwareInfo(null), version: fw.name, status: "supported" };
+  log(`firmware ${fw.name} (${fw.build})`);
+  let ok = false;
+  try { ok = await opts.confirmFirmware(info); }
+  catch (e) { await g2.close(); throw e; }
+  if (!ok) {
+    await g2.close();
+    throw new Error("stopped before enabling ADB");
+  }
+  log(`this writes ${markerPath(root)}; the goggles take the diagnostic USB mode at the next power-on, and DJI's updater does not see them until it is removed`);
+  const r = await g2.enableRoot(log).catch(async (e: unknown) => { await g2.close(); throw e; });
+  await g2.close();
+  log(`marker written; the network name is back to "${r.ssid}"`);
+  return { alreadyEnabled: false, firmware: info, deviceName: d.productName, method: "ssid" };
+}
+
 /** Switch a stock unit to root ADB: DJI's own DUML command on Goggles 3, the log-export
  *  handler on the N3 (the contract's `root` entry says which). Neither writes a partition;
  *  a power-cycle returns the unit to how it booted. */
@@ -265,11 +297,30 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
   let live: Pipe, identity: ReturnType<typeof parseHandshake>;
   try {
     ({ identity, live } = await readIdentity(d, log));
+  } catch (e) {
+    // A Goggles 2 answers no identity XML; its own version command does, and the marker
+    // that guards is how that model gets ADB (contract `root`, transport ssid).
+    const g2 = rootTarget("zv900");
+    if (opts.installerOnly === false && g2?.transport === "ssid") {
+      const pipe = resolvePipes(d, enablePlan(firmware.adb_cmd_id, []).ports)[0];
+      const session = await G2Session.attach(d, pipe, g2).catch(() => null);
+      if (session) return g2Enable(d, session, g2, opts);
+    }
+    await d.close().catch(() => {});
+    throw e;
   }
-  catch (e) { await d.close().catch(() => {}); throw e; }
   const model = platform(identity.device ?? "");
   const root = rootTarget(model);
   if (!root) {
+    // An identity answer without a model id: the G2 tools can still tell by its version.
+    if (opts.installerOnly === false) {
+      const g2 = rootTarget("zv900");
+      if (g2?.transport === "ssid") {
+        await d.releaseInterface(live.iface).catch(() => {});
+        const session = await G2Session.attach(d, live, g2).catch(() => null);
+        if (session) return g2Enable(d, session, g2, opts);
+      }
+    }
     await d.close().catch(() => {});
     throw new Error(`${model ?? "Unrecognized goggles"}: the contract has no way to enable ADB on this model`);
   }
@@ -277,6 +328,13 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
   // anything else here, before a packet is sent (unchanged from before the N3 path).
   if (opts.installerOnly !== false) {
     try { requireInstaller(model); } catch (e) { await d.close().catch(() => {}); throw e; }
+  }
+  if (root.transport === "ssid") {
+    const session = await G2Session.attach(d, live, root, false).catch(async (e: unknown) => {
+      await d.close().catch(() => {});
+      throw e;
+    });
+    return g2Enable(d, session, root, opts);
   }
   const fw = firmwareInfo(identity.firmware ?? null);
   log(`firmware ${fw.version ?? "unknown"} (${fw.status})`);

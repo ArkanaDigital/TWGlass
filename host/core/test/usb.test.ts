@@ -84,8 +84,8 @@ test("the generic Connect flow still stops an N3 before any packet, as it always
   assert.equal(usb.opened, false);
 });
 
-test("Goggles 2 and an unknown model have no host-side ADB enable", async () => {
-  for (const id of ["zv900", "zv902x", ""]) {
+test("a model the contract does not know has no host-side ADB enable", async () => {
+  for (const id of ["zv9020", "zv902x", ""]) {
     const { usb, sent } = stock(id);
     await assert.rejects(enableAdb({} as USB, {
       pick: async () => usb, allowScan: true, log: () => {},

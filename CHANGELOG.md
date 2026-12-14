@@ -23,7 +23,10 @@ buttons and picker rows update in place. See the [Goggles 3 measurements](docs/s
 A stock Goggles N3 can now be put into root ADB from TWGlass: `tg adb` and the site's
 **Enable USB debugging** use the unit's log-export handler, and `tg adb --persist` keeps ADB
 after every boot through the `/cache/upgrade_test` trigger (`--remove`, `--status` to undo and
-read it). Host-tested only; see [N3 root ADB](docs/safety.md#n3-root-adb-host-only).
+read it). Goggles 2 gets root ADB too: `tg adb` and **Enable root ADB** write the marker its
+boot reads (`V01.05` only; `--remove` puts it back to stock). Host-tested only; see
+[N3 root ADB](docs/safety.md#n3-root-adb-host-only) and
+[Goggles 2 root ADB](docs/safety.md#goggles-2-root-adb-host-only).
 
 ### SDK 1.1.0
 

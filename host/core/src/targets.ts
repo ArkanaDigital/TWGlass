@@ -7,13 +7,16 @@ export type Platform = keyof typeof targets;
 
 /** How a stock unit of this model gets root ADB before any install (contract `root`).
  *  Goggles 3: the firmware's DUML ADB command. N3: the `dji_blackbox` log-export
- *  handler, whose frame values and boot-ADB script this carries. */
+ *  handler, whose frame values and boot-ADB script this carries. Goggles 2: a marker
+ *  file written through the wireless module's network-name command, which the unit
+ *  reads at boot to pick its diagnostic USB mode. */
 export interface RootTarget {
-  transport: "duml" | "blackbox";
-  /** the USB configuration the unit is switched to once ADB is enabled */
+  transport: "duml" | "blackbox" | "ssid";
+  /** the USB configuration the unit is switched to once ADB is enabled (empty: unchanged) */
   adb_config: string;
-  /** the N3 can keep ADB at every boot through /cache/upgrade_test */
+  /** ADB survives a reboot (the N3 script, the G2 marker); false: session only */
   persist: boolean;
+  // blackbox (N3)
   source?: number;
   destination?: number;
   cmd_set?: number;
@@ -26,6 +29,23 @@ export interface RootTarget {
   /** /data/local/tmp dir the host stages the script in */
   scratch?: string;
   log?: string;
+  // ssid (Goggles 2)
+  /** file whose presence makes the unit start in its diagnostic (ADB) mode */
+  marker?: string;
+  host?: number;
+  camera?: number;
+  wireless?: number;
+  cmd_version?: [number, number];
+  cmd_get_ssid?: [number, number];
+  cmd_set_ssid?: [number, number];
+  /** offset in the version reply of the byte that names the build */
+  firmware_minor?: number;
+  works_on_minor?: number[];
+  /** build names by that byte, for the messages */
+  firmware_builds?: Record<string, { name: string; build: string }>;
+  ssid_max?: number;
+  product_stock?: number;
+  product_diagnostic?: number;
 }
 
 export function rootTarget(model: Platform | null): RootTarget | null {
