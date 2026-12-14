@@ -21,10 +21,15 @@ or push the joystick left from the home screen. [Preview the menu and reception 
 | Device setup | What runs | Requirements |
 |---|---|---|
 | Goggles 3 | TWGlass installer and on-device mods | Firmware `01.00.1600` |
-| [Goggles N3](docs/images/screenshots/n3.png) · experimental | Stock firmware check, or controls and snapshots for a running internal analog receiver | For receiver control, build `29024` (`01.00.0900`), authorized ADB and an active [OpenN3Display](https://github.com/nitinbngowda/OpenN3Display) SHM3 session |
+| [Goggles N3](docs/images/screenshots/n3.png) · experimental | Stock firmware check, standalone recording decoder, optional live receiver controls | Decoder and controls require build `29024` (`01.00.0900`) and authorized ADB. Live controls also require an active [OpenN3Display](https://github.com/nitinbngowda/OpenN3Display) SHM3 session. |
 | [Goggles 2](docs/images/screenshots/g2.png) · experimental | PC Display over stock DJI Virtual Flight | Desktop Chrome or Edge, H.264 encoding, USB data cable |
 
 On a stock N3 start with **Check stock firmware**. It reads the model and version and closes USB.
+**Connect decoder → Install & test decoder** installs the standalone TWGlass decoder on an
+authorized N3 and checks synthetic NTSC and PAL signals. No other receiver software is needed
+for this test. Choose a raw recording to see one decoded field in the browser. The decoder
+has no connection to the internal radio or goggles display. [Bench limits and removal](docs/safety.md#n3-decoder).
+
 **Connect receiver** requires an existing receiver session. It cannot install or start the radio software.
 **Apply** requests the selected channel, video standard and antenna for that session.
 **Snapshot** reads a single frame into the page. Disconnecting leaves the receiver running.

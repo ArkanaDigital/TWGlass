@@ -5,6 +5,12 @@
     "firmware": "01.00.0900",
     "incremental": "29024",
     "analog": {
+      "decoder": {
+        "prefix": "/data/local/tmp/twglass-n3-",
+        "abi": "arm64-v8a",
+        "rate": 15360000,
+        "captureMs": 200
+      },
       "frames": "/data/local/tmp/odji/sdr-shm.bin",
       "commands": "/data/local/tmp/odji/analog.cmd",
       "bands": {

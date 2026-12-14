@@ -40,10 +40,20 @@ export function header(bytes: Uint8Array) {
 
 export type Reception = ReturnType<typeof header>;
 
-async function checkModel(dev: Receiver) {
+export async function checkModel(dev: Pick<Device, "sh">) {
   const id = await identify(dev);
   if (id.model !== "zv300" || id.incremental !== profile.incremental)
     throw new Error(`N3 Analog requires Goggles N3 ${profile.firmware} (build ${profile.incremental}).`);
+}
+
+export function unpackField(data: Uint8Array, rows: number) {
+  const size = width * rows * 4;
+  if (data.length !== size) throw new Error("Incomplete frame transfer.");
+  const rgba = new Uint8ClampedArray(data.buffer, data.byteOffset, size);
+  for (let p = 0; p < size; p += 4) {
+    const b = rgba[p]; rgba[p] = rgba[p + 2]; rgba[p + 2] = b; rgba[p + 3] = 255;
+  }
+  return { width, height: rows, rgba };
 }
 
 export async function connectReceiver(dev: Receiver) {
@@ -95,11 +105,7 @@ export async function connectReceiver(dev: Receiver) {
         const after = data.subarray(size);
         header(after);
         if (new DataView(after.buffer, after.byteOffset).getUint32(128 + h.slot * 64, true) !== h.generation) continue;
-        const rgba = new Uint8ClampedArray(data.buffer, data.byteOffset, size);
-        for (let p = 0; p < size; p += 4) {
-          const b = rgba[p]; rgba[p] = rgba[p + 2]; rgba[p + 2] = b; rgba[p + 3] = 255;
-        }
-        return { width, height: h.rows, rgba };
+        return unpackField(data.subarray(0, size), h.rows);
       }
       throw new Error("The frame changed during transfer. Try another snapshot.");
     },

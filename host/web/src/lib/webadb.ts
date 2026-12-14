@@ -4,7 +4,7 @@
 import { Adb, AdbDaemonTransport } from "@yume-chan/adb";
 import AdbWebCredentialStore from "@yume-chan/adb-credential-web";
 import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager, type AdbDaemonWebUsbConnection } from "@yume-chan/adb-daemon-webusb";
-import { ReadableStream } from "@yume-chan/stream-extra";
+import { ConcatBufferStream, ReadableStream } from "@yume-chan/stream-extra";
 import { device as contract, type FirmwareInfo } from "#core/contract.ts";
 import { parseRc, sleep, wrapRc, type Device, type ShellResult } from "#core/device.ts";
 import { connected } from "#core/selinux.ts";
@@ -111,7 +111,7 @@ export class WebAdbDevice implements Device {
   }
 
   /** Explicit choice even if the browser already holds a grant for a different pair.
-   * This session has no installer, setup or automatic reconnect. */
+   * No G3 setup, privilege changes or automatic reconnect. */
   static async pickReceiver() {
     const d = await manager().requestDevice({ filters });
     if (!d) throw new Error("Select an N3 with an authorized ADB session.");
@@ -120,6 +120,23 @@ export class WebAdbDevice implements Device {
     return {
       sh: (cmd: string) => dev.sh(cmd),
       bytes: (cmd: string) => adb.subprocess.noneProtocol.spawnWait(cmd),
+      push: (path: string, data: Uint8Array, mode?: number) => dev.push(path, data, mode),
+      async exchange(cmd: string, input: Uint8Array) {
+        const proc = await adb.subprocess.noneProtocol.spawn(cmd);
+        const writer = proc.stdin.getWriter();
+        // exec: closes both directions together. The decoder reads a fixed window.
+        const timer = setTimeout(() => void proc.kill(), 30000);
+        try {
+          const [output] = await Promise.all([
+            proc.output.pipeThrough(new ConcatBufferStream()), writer.write(input),
+          ]);
+          return output;
+        } finally {
+          clearTimeout(timer);
+          writer.releaseLock();
+          await proc.kill();
+        }
+      },
       close: () => dev.close(),
     };
   }
