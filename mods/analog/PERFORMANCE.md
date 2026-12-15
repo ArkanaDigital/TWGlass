@@ -51,6 +51,35 @@ For two 16-pixel outputs the NDK r27d AArch64 inner loop uses 10 vector loads, d
 
 `buffer_test.c` returns a display buffer at different points in a field, checks every output pixel and tests sustained unavailability. Its simulated scan also checks that several missed groups in one field only count once. `flight_test.c` feeds synthetic frames through the reader and checks overrun accounting, restart and failure events, and two consecutive reporting windows. A 22-second host replay with a simulated display produced two complete windows. The replay exercises logging and shutdown. It cannot measure live USB traffic, panel timing, power or heat.
 
+## Host comparison
+
+Median process CPU time against `abd3a45` on synthetic data, 2026-12-15. Runs
+alternated between builds after warm-up. The hosts, inputs and units differ by model.
+These figures do not measure goggles frame rate, latency, battery use or heat.
+
+| Goggles 3, Apple M2 Pro, Clang -O3, 16 pairs | Before | After |
+| --- | ---: | ---: |
+| Four antennas, filter and nonzero DC correction, 3,966 samples | 5.52 µs | 4.93 µs |
+| Two-antenna phase combination, 8,182 samples | 15.61 µs | 14.16 µs |
+| 240 lines in groups of four, 4:3 | 218.26 µs | 217.00 µs |
+| 240 lines in groups of four, 16:9 | 263.62 µs | 255.78 µs |
+
+The combined checksum stayed at `ef6fa724`. AArch64 applies the phase map to
+16 samples at a time and scales wide rows without copying them to a padded buffer.
+Half-width chroma rows reduce each scaler from 1,731,328 to 1,178,368 bytes
+(540 KiB saved). The 4:3 timings were effectively unchanged.
+
+| N3, x86-64 Linux, GCC 11.4 -O3, 15 runs per build, 200 ms input | Before | After |
+| --- | ---: | ---: |
+| NTSC phase8 | 60.60 ms | 23.25 ms |
+| NTSC cs16 | 85.71 ms | 44.14 ms |
+| PAL phase8 | 54.43 ms | 34.09 ms |
+| PAL cs16 | 59.13 ms | 35.21 ms |
+
+The preview tracks timing, levels and colour burst for the full window. It skips
+pixel work for roughly the first 150 ms and publishes complete fields in the last
+25 ms. All four synthetic inputs produced byte-identical NV12 output.
+
 ## Bench matrix
 
 Use the same goggles, camera/VTX, channel, firmware, display brightness, DVR state, fan setting, battery state and ambient temperature. Compare main and this draft with the same settings, randomize order and allow return to the same starting temperature. Use a stationary transmitter with adequate cooling. No flight until bench tests pass.

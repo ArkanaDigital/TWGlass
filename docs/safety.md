@@ -33,6 +33,13 @@ Only Goggles 3 uses the mod installer. The host checks model identity on the sto
 handshake and on ADB setup, then rechecks it before staging a RAM or persistent installation.
 Shared USB IDs alone cannot identify the model. An unexpected identity stops setup.
 
+Goggles 3 now checks the packed length of each analog frame before decoding it or
+playing it back. PC Display keeps the newest unencoded capture when USB falls behind
+and stops on incomplete transfers. Host tests cover truncated recordings, the last
+active row, phase correction, scaling, slow USB and disconnects during startup.
+The [CPU measurements](../mods/analog/PERFORMANCE.md#host-comparison) use synthetic
+input. These changes have not been tested on a physical Goggles 3.
+
 The N3 adapter reads the [OpenN3Display shared frame format](https://github.com/nitinbngowda/OpenN3Display/blob/main/device/analog-sdr/sdr/sdr_shm3.h)
 and uses its existing receiver command file. No third-party device executables ship here.
 The app checks for advancing frames and reports the frequency read back after tuning.
@@ -41,7 +48,8 @@ Keep aircraft disarmed. Exit analog on the goggles before relying on DJI video.
 
 The G2 sender follows the [Goggles Bridge PC video protocol](https://github.com/Ammaar-Alam/goggles-bridge/blob/main/docs/PROTOCOL.md).
 It checks the interface, product identity and simulator acknowledgement before sending H.264.
-It rejects oversized frames and closes the link on lost heartbeats.
+It rejects oversized frames and closes the link on short writes or lost heartbeats.
+Where the browser reports new video frames, screen sharing skips unchanged refreshes.
 
 Tests used simulated USB and receiver data. Chrome encoded the moving test pattern and a
 synthetic screen share. Reassembled packets decoded to 1280 × 720. No physical N3 or G2
@@ -82,6 +90,11 @@ an adaptation of the [OpenN3Display color converter](https://github.com/nitinbng
 under its [MIT license](../host/web/static/OpenN3Display-MIT.txt). TWGlass sends unscaled
 BT.601 NV12 fields to WebCodecs. Video payloads are 230,400 bytes for NTSC and 276,480 for
 PAL, 62.5% smaller than the corresponding 32-bit ARGB fields.
+
+The N3 preview tracks sync and colour throughout each 200 ms window and renders only
+near the end. A short or unstable field can leave the preview blank until a complete
+field with the same height as the previous locked field arrives. Synthetic NTSC and
+PAL tests cover this path. Live reception and recovery from interference are unverified.
 
 **Start preview** requires the first [Linux V4L2 SDR](https://docs.kernel.org/userspace-api/media/v4l/dev-sdr.html)
 input on the platform bus, readable with the existing session's permissions. TWGlass checks
