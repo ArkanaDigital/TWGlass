@@ -17,6 +17,58 @@ static void frame(void) {
     assert(take_frame(sizeof data) == 0);
 }
 
+static void frame_sizes(void) {
+    static radio_frame_t r;
+    FILE *fp = tmpfile();
+    assert(fp);
+    const unsigned fmt[] = { IQP_FMT_PHASE8, IQP_FMT_IQ44, IQP_FMT_PH8X2 | IQP_FMT_PAUSE | 0x10, IQP_FMT_IQ8X4 };
+    const unsigned sizes[] = { 7, 7, 4 + 2 * 7, 8 * 7 };
+    uint8_t data[56];
+    for (unsigned i = 0; i < sizeof data; i++) data[i] = (uint8_t)(i + 1);
+    struct iqp_frame_hdr h = { .magic = IQP_MAGIC, .n = 7 };
+    for (unsigned i = 0; i < 4; i++) {
+        h.fmt = (uint8_t)fmt[i];
+        assert(fwrite(&h, sizeof h, 1, fp) == 1);
+        assert(fwrite(data, 1, sizes[i], fp) == sizes[i]);
+    }
+    rewind(fp);
+    for (unsigned i = 0; i < 4; i++) {
+        assert(!replay(fp, &r) && r.u.h.fmt == fmt[i]);
+        assert(!memcmp(r.u.bytes + sizeof h, data, sizes[i]));
+    }
+    assert(!replay(fp, &r) && r.u.h.fmt == fmt[0]);
+    fclose(fp);
+
+    /* A partial four-antenna frame cannot be decoded even if it holds n bytes. */
+    fp = tmpfile();
+    assert(fp && fwrite(&h, sizeof h, 1, fp) == 1 && fwrite(data, 1, 55, fp) == 55);
+    rewind(fp);
+    assert(replay(fp, &r) < 0);
+    fclose(fp);
+    static uint8_t usb[RADIO_FRAME_2];
+    R.buf = usb; R.head = R.have = 1; R.pos = 0; R.len = sizeof usb;
+    memcpy(usb, &h, sizeof h);
+    assert(take_frame(sizeof h + 55) < 0);
+    h.fmt = IQP_FMT_PHASE8; h.n = OFFSET_BLOCK + 1;
+    memcpy(usb, &h, sizeof h); R.pos = 0;
+    assert(take_frame(sizeof usb) < 0 && R.wr == 0);
+    h.fmt = IQP_FMT_PH8X2 | IQP_FMT_PAUSE; h.n = 7;
+    memcpy(usb, &h, sizeof h); R.pos = 0;
+    assert(!take_frame(sizeof usb) && R.wr == 1);
+    radio_done();
+    R.wr = R.rd = 0;
+    R.st = (radio_stats_t){ 0 };
+}
+
+static void last_line(void) {
+    V.f = &P.f[0];
+    V.f->h = V.lines = FIELD_H;
+    V.sent = 456; P.sent[0] = 123;
+    field_grow(FIELD_H + 1);
+    assert(P.sent[0] == 123);
+    V.f = NULL; V.lines = 0;
+}
+
 static void backlog_test(void) {
     C.rd = UINT32_MAX - 1; C.wr = C.rd + 4;
     for (unsigned i = 0; i < 4; i++) {
@@ -48,6 +100,8 @@ int main(void) {
     static radio_frame_t ring[RING];
     R.ring = ring;
     cond_init();
+    frame_sizes();
+    last_line();
     g_status = "analog.status";
     assert(sem_init(&g_later.sem, 0, 0) == 0);
     const uint64_t start = 1000000;

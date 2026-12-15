@@ -359,8 +359,9 @@ static void field_begin(void) {
 }
 
 static void field_grow(int lines) {
-    if (!V.f || lines <= V.lines) return;
+    if (!V.f) return;
     if (lines > V.f->h) lines = V.f->h;
+    if (lines <= V.lines) return;
     const size_t n = (size_t)(lines - V.lines);
     memcpy(V.f->y[V.lines], D.out_y[V.lines], n * FIELD_W);
     for (int p = 0; p < 2; p++) memcpy(V.f->c[p][V.lines], D.out_c[p][V.lines], n * FIELD_W / 2);
@@ -670,12 +671,16 @@ static void level_report(void) {
 
 /* A recorded stream (header + samples per frame) at its own pace, over and over */
 static int replay(FILE *fp, radio_frame_t *r) {
-    if (fread(&r->u.h, sizeof r->u.h, 1, fp) != 1) {
+    size_t got = fread(&r->u.h, 1, sizeof r->u.h, fp);
+    if (!got && feof(fp)) {
         rewind(fp);
-        if (fread(&r->u.h, sizeof r->u.h, 1, fp) != 1) return -1;
+        got = fread(&r->u.h, 1, sizeof r->u.h, fp);
     }
-    if (r->u.h.magic != IQP_MAGIC || r->u.h.n + sizeof r->u.h > sizeof r->u.bytes ||
-        fread(r->u.bytes + sizeof r->u.h, 1, r->u.h.n, fp) != r->u.h.n) return -1;
+    if (got != sizeof r->u.h || r->u.h.magic != IQP_MAGIC) return -1;
+    const unsigned bytes = radio_frame_bytes(r->u.h.fmt, r->u.h.n);
+    if (!bytes) return -1;
+    const size_t payload = bytes - sizeof r->u.h;
+    if (fread(r->u.bytes + sizeof r->u.h, 1, payload, fp) != payload) return -1;
     static uint64_t start, samples;
     if (!start) start = now_us();
     samples += r->u.h.n + r->u.h.lost;

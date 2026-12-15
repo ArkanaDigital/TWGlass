@@ -6,6 +6,7 @@
 #define ANALOG_RADIO_H
 #include <stdint.h>
 #include "iq_pack.h"
+#include "offset.h"
 
 #define RADIO_RATE      15360000u
 #define RADIO_FRAME_2   16384u          /* two antennas (IQP_FMT_PH8X2): 8182 samples, 0.53 ms like a phase frame */
@@ -24,6 +25,22 @@ typedef struct {
     int led;                            /* 1: the radio follows the level itself (IQP_F_FAST_GAIN) and `gain` is what it chose */
     union { struct iqp_frame_hdr h; uint8_t bytes[RADIO_FRAME_MAX]; } u;
 } radio_frame_t;
+
+/* The header counts samples. A USB transfer can contain padding after a pause,
+ * while a recording stores just the header and its payload. Zero means invalid. */
+static inline unsigned radio_frame_bytes(unsigned fmt, unsigned n) {
+    if (n > OFFSET_BLOCK) return 0;
+    unsigned payload;
+    switch (fmt & IQP_FMT_MASK) {
+    case IQP_FMT_PHASE8:
+    case IQP_FMT_IQ44:  payload = n; break;
+    case IQP_FMT_PH8X2: payload = IQP_PH8X2_PRELUDE + 2 * n; break;
+    case IQP_FMT_IQ8X4: payload = 8 * n; break;
+    default: return 0;
+    }
+    const unsigned bytes = sizeof(struct iqp_frame_hdr) + payload;
+    return bytes <= RADIO_FRAME_MAX ? bytes : 0;
+}
 
 typedef struct {
     uint32_t frames, overruns, restarts; int failed;
