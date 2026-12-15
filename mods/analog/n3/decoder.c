@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #define WINDOW ((N3_RATE / 1000u) * N3_CAPTURE_MS)
+#define RECENT (N3_RATE / 40u)
 static fm_cvbs_demod_t demod;
 static int16_t samples[CVBS_PIECE * 2];
 #ifdef N3_NOTICES
@@ -20,31 +21,35 @@ static const char notices[] __attribute__((used)) = N3_NOTICES;
 #endif
 _Static_assert(CVBS_OUT_W % 16 == 0 && CVBS_OUT_H_MAX % 2 == 0, "NV12 field dimensions");
 static uint8_t picture[CVBS_OUT_W * CVBS_OUT_H_MAX * 3 / 2];
-static unsigned pos, lines, good, locked, height;
+static unsigned pos, lines, good, previous, height;
 
 /* Keep the PLL running between pictures. Only publish a recent, completed
  * field, never the one the demodulator is still drawing. */
 static int process(unsigned n, int iq) {
+    // Publish in the final 25 ms. Render one full field earlier for either standard.
+    demod.skip_pixels = pos + n + 2 * RECENT < WINDOW;
     int complete = iq ? fm_cvbs_process_i16(&demod, samples, n)
                       : fm_cvbs_process_phase8(&demod, (uint8_t *)samples, n);
     pos += n;
     if (complete) {
         unsigned total = demod.line_ctr - lines;
         unsigned on_time = demod.hsync_on_time - good;
-        locked = total >= 200 && on_time * 100 >= total * LINES_VIDEO ? locked + 1 : 0;
+        unsigned current = total >= 200 && on_time * 100 >= total * LINES_VIDEO ? demod.out_h : 0;
         lines = demod.line_ctr;
         good = demod.hsync_on_time;
-        if (pos + N3_RATE / 40u >= WINDOW && locked >= 2 &&
-            (demod.out_h == 240 || demod.out_h == 288)) {
-            height = demod.out_h;
-            n3_nv12(demod.fb, picture, CVBS_OUT_W, height);
+        if (pos + RECENT >= WINDOW) {
+            // A short field or a standard change must not expose rows from an older capture.
+            height = current == previous && demod.rendered_rows == current ? current : 0;
+            if (height) n3_nv12(demod.fb, picture, CVBS_OUT_W, height);
         }
+        previous = current;
+        demod.rendered_rows = 0;
     }
     if (pos < WINDOW) return 0;
-    if (locked < 2 || !height) {
+    if (!height) {
         // A different video standard can appear after a dropout.
         if (iq) fm_cvbs_init(&demod, N3_RATE, 1);
-        lines = good = locked = 0;
+        lines = good = previous = 0;
         if (fwrite("NONE", 1, 4, stdout) != 4) return 4;
     } else {
         size_t bytes = CVBS_OUT_W * height * 3 / 2;

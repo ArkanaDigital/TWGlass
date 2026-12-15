@@ -1385,6 +1385,12 @@ static void decode_scanline(fm_cvbs_demod_t *d, const int16_t *line, int avail, 
         }
     }
 
+#ifndef CVBS_OUT_YUV
+    /* The comb and PAL delay line below only reuse adjacent lines within a field. */
+    if (d->skip_pixels) return;
+    d->rendered_rows++;
+#endif
+
     /* ---- Where pixel 0 sits: integer sample plus a 1/8-sample phase ---- */
     const int q8 = (int)((frac + d->geo_f0[si]) * (float)CVBS_PX_PHASES + 0.5f);
     const int shift = q8 / CVBS_PX_PHASES, ph = q8 % CVBS_PX_PHASES;

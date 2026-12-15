@@ -55,6 +55,14 @@ test("N3 never reports a picture from a carrier, a lost signal or a partial wind
   assert.throws(() => decodedField(Buffer.from("NTSC")), /Incomplete/);
 });
 
+test("N3 never publishes stale rows when sync repeats before the last active line", () => {
+  // A 220-line field clears the line-sync threshold but cannot fill a 240-row picture.
+  const ph = pattern(false);
+  const period = Math.round(220 * rate / 15734.2657);
+  for (let i = period; i < ph.length; i++) ph[i] = ph[i - period];
+  assert.throws(() => run(ph), /No stable/);
+});
+
 test("install, verify, decode and remove in an isolated shell without a receiver", async () => {
   const binary = readFileSync(bin), sha = await sha256Hex(binary);
   const prefix = targets.zv300.analog.decoder.prefix;
