@@ -116,8 +116,19 @@ export const encode = {
   /** The one message that describes the stream; the bridge answers with `configure_ack` (same id). */
   configure: (id: string, codec: number, layout = LAYOUT.MONO) =>
     record(envelope(TAG.configure, new Writer().uint(1, codec).uint(2, layout), id)),
-  video: (ptsUs: number, codec: number, key: boolean, accessUnit: Uint8Array) =>
-    record(envelope(TAG.video, new Writer().uint(1, ptsUs).uint(2, codec).bool(3, key).bytes(4, accessUnit))),
+  video(ptsUs: number, codec: number, key: boolean, unit: Uint8Array | Pick<EncodedVideoChunk, "byteLength" | "copyTo">) {
+    // The access unit is the last field. Copy it from WebCodecs directly into the USB record.
+    const fields = new Writer().uint(1, ptsUs).uint(2, codec).bool(3, key).tag(4, 2).varint(unit.byteLength).finish();
+    const header = new Writer().tag(TAG.video, 2).varint(fields.length + unit.byteLength).finish();
+    const start = 4 + header.length + fields.length;
+    const out = new Uint8Array(start + unit.byteLength);
+    new DataView(out.buffer).setUint32(0, out.length - 4);
+    out.set(header, 4);
+    out.set(fields, 4 + header.length);
+    if ("copyTo" in unit) unit.copyTo(out.subarray(start));
+    else out.set(unit, start);
+    return out;
+  },
   ping: (pcUs: number) => record(envelope(TAG.ping, new Writer().uint(1, pcUs))),
   control: (operation: number, enabled = false) =>
     record(envelope(TAG.control, new Writer().uint(1, operation).bool(2, enabled))),

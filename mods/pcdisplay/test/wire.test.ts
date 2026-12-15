@@ -28,6 +28,25 @@ test("video carries the access unit as a length-delimited field", () => {
   assert.equal(hex(encode.video(5, CODEC.H264, true, new Uint8Array([1, 2, 3]))), "0000000c920309080518012203010203");
 });
 
+test("WebCodecs writes straight into the video record across protobuf length boundaries", () => {
+  for (const n of [1, 127, 128, 16383, 16384, 65536]) {
+    const data = new Uint8Array(n).fill(0xa5);
+    let target: Uint8Array | undefined;
+    const record = encode.video(2 ** 38, CODEC.HEVC, false, {
+      byteLength: n, copyTo(dst) {
+        assert.ok(dst instanceof Uint8Array);
+        target = dst;
+        dst.set(data);
+      },
+    });
+    assert.equal(target?.buffer, record.buffer);
+    assert.equal(target?.length, n);
+    assert.deepEqual(record, encode.video(2 ** 38, CODEC.HEVC, false, data));
+    assert.equal(new DataView(record.buffer).getUint32(0), record.length - 4);
+    assert.deepEqual(record.subarray(-n), data);
+  }
+});
+
 test("incoming messages decode", () => {
   const dec = (h: string) => decode(Buffer.from(h, "hex"));
   const info = dec("da030c080410800f18b80820023024") as Extract<Incoming, { type: "info" }>;

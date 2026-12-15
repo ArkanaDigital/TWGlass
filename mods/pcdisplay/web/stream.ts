@@ -55,7 +55,7 @@ export interface StreamStats {
   encodeP50: number;                                // ms, frame into encoder → chunk out
   decodeP50: number;                                // ms, on the goggles
   dropped: number;                                  // on the goggles (cumulative)
-  encDropped: number;                               // not encoded because the encoder was busy, this interval
+  encDropped: number;                               // newer captures replaced these while the encoder or USB was busy
   encoder: string;
 }
 
@@ -223,7 +223,16 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
                dropped: 0, encDropped: 0, source: "" };
   const capTs = new Map<number, number>();     // frame timestamp → performance.now() µs at encode()
 
-  const send = (b: Uint8Array) => writer.write(b).catch(e => { if (running) stop("USB: " + (e as Error).message); });
+  // During negotiation stop() would touch the reader and statistics timer before they exist.
+  let starting = true, startupError = "";
+  function failed(reason: string) {
+    if (!running) return;
+    if (!starting) { void stop(reason); return; }
+    startupError ||= reason;
+    infoSeen?.(-1);
+    waiting.get("1")?.(-1);
+  }
+  const send = (b: Uint8Array) => writer.write(b).catch(e => failed("USB: " + (e as Error).message));
 
   // ---- receive: Pong (clock sync), Frame (timings), Log, Info, acknowledgements ----
   const waiting = new Map<string, (status: number) => void>();       // request id → acknowledgement
@@ -260,7 +269,7 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
         for (const r of records.push(value)) onMessage(decode(r));
       }
     } catch { /* released, or a record that is not ours */ }
-    if (running) stop("the bridge's USB connection ended");
+    failed("the bridge's USB connection ended");
   })();
 
   const ping = setInterval(() => void send(encode.ping(nowUs())), 1000);
@@ -277,14 +286,14 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
     media.getTracks().forEach(t => t.stop());
     try { encoder.close(); } catch { /* ignore */ }
     try { await writer.close(); } catch { /* ignore */ }
-    throw new Error(why);
+    throw new Error(startupError || why);
   };
   const version = await Promise.race([info, new Promise<number>((ok) => setTimeout(() => ok(-1), 5000))]);
-  if (version !== EP_VERSION)
+  if (startupError || version !== EP_VERSION)
     await abandon(version < 0 ? "the bridge did not answer" : `the bridge speaks protocol ${version}, this panel ${EP_VERSION}: update the mods`);
   void send(encode.configure("1", codecId));
   const status = await Promise.race([answer, new Promise<number>((ok) => setTimeout(() => ok(-1), 5000))]);
-  if (status !== CONFIGURE.READY)
+  if (startupError || status !== CONFIGURE.READY)
     await abandon(status === CONFIGURE.UNSUPPORTED
       ? "the bridge is already showing something else: close PC Display on the goggles and start it again"
       : status < 0 ? "the bridge did not acknowledge the stream" : `the bridge refused the stream (status ${status})`);
@@ -293,7 +302,9 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
   if (o.headTracking) setHeadTracking(true);
 
   // ---- encoder output → goggles ----
+  let sending = 0;
   route.chunk = (chunk) => {
+    if (!running) return;
     const t = nowUs();
     const tIn = capTs.get(chunk.timestamp);
     capTs.delete(chunk.timestamp);
@@ -301,36 +312,54 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
     // capture → send, if the frame timestamp is on the performance.now() clock (Chromium: yes)
     const age = t - chunk.timestamp;
     if (age > 0 && age < 500_000) st.cap.push(age / 1000);
-    const au = new Uint8Array(chunk.byteLength);
-    chunk.copyTo(au);
-    // the codec per access unit must match the acknowledged Configure, or the bridge drops us
-    void send(encode.video(t, codecId, chunk.type === "key", au));
-    st.sent++; st.bytes += chunk.byteLength;
+    sending++;
+    void send(encode.video(t, codecId, chunk.type === "key", chunk)).then(() => {
+      sending--;
+      if (!running) return;
+      st.sent++; st.bytes += chunk.byteLength;
+      flushFrame();
+    });
   };
-  route.error = (e) => { if (running) stop("encoder: " + e.message); };
+  route.error = (e) => failed("encoder: " + e.message);
 
   // ---- frames: 16:9 + black bars on a GPU canvas when the source isn't W×H ----
-  const canvas = new OffscreenCanvas(W, H);
-  const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true })!;
+  let ctx: OffscreenCanvasRenderingContext2D | undefined;
+  let latest: VideoFrame | undefined;
   let n = 0;
+  // Drop before encoding so a slow transfer never breaks a chain of delta frames.
+  // Keep the last capture even if the desktop stops changing during that transfer.
   const encodeFrame = (f: VideoFrame) => {
     if (!running) { f.close(); return; }
     st.captured++;
     st.source = `${f.displayWidth}x${f.displayHeight}`;
-    if (encoder.encodeQueueSize > 1) { st.encDropped++; f.close(); return; }   // never queue: drop
+    if (latest) { latest.close(); st.encDropped++; }
+    latest = f;
+    flushFrame();
+  };
+  function flushFrame() {
+    if (!running || !latest || sending > 1 || encoder.encodeQueueSize > 1) return;
+    const f = latest;
+    latest = undefined;
     let frame = f;
-    if (f.displayWidth !== W || f.displayHeight !== H) {
-      const s = Math.min(W / f.displayWidth, H / f.displayHeight);
-      const w = Math.round(f.displayWidth * s), h = Math.round(f.displayHeight * s);
-      ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
-      ctx.drawImage(f, (W - w) >> 1, (H - h) >> 1, w, h);
-      frame = new VideoFrame(canvas, { timestamp: f.timestamp });
+    try {
+      if (f.displayWidth !== W || f.displayHeight !== H) {
+        ctx ??= new OffscreenCanvas(W, H).getContext("2d", { alpha: false, desynchronized: true })!;
+        const s = Math.min(W / f.displayWidth, H / f.displayHeight);
+        const w = Math.round(f.displayWidth * s), h = Math.round(f.displayHeight * s);
+        ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
+        ctx.drawImage(f, (W - w) >> 1, (H - h) >> 1, w, h);
+        frame = new VideoFrame(ctx.canvas, { timestamp: f.timestamp });
+      }
+      capTs.set(frame.timestamp, nowUs());
+      encoder.encode(frame, { keyFrame: n++ % gop === 0 });
+    } catch (e) {
+      failed("encoder: " + (e as Error).message);
+    } finally {
+      if (frame !== f) frame.close();
       f.close();
     }
-    capTs.set(frame.timestamp, nowUs());
-    encoder.encode(frame, { keyFrame: n++ % gop === 0 });
-    frame.close();
-  };
+  }
+  encoder.ondequeue = flushFrame;
 
   let readerAbort: (() => void) | null = null;
   const MSTP = (window as unknown as { MediaStreamTrackProcessor?: new (o: { track: MediaStreamTrack }) => { readable: ReadableStream<VideoFrame> } }).MediaStreamTrackProcessor;
@@ -345,7 +374,9 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
     // this PC's display refresh rate
     say("capture: no MediaStreamTrackProcessor in this browser, frames are taken at the page's refresh rate");
     const v = document.createElement("video");
-    v.srcObject = media; v.muted = true; await v.play();
+    v.srcObject = media; v.muted = true;
+    try { await v.play(); } catch (e) { await abandon((e as Error).message); }
+    if (startupError) await abandon(startupError);
     const cb = () => { if (!running) return; encodeFrame(new VideoFrame(v, { timestamp: nowUs() })); v.requestVideoFrameCallback(cb); };
     v.requestVideoFrameCallback(cb);
   }
@@ -366,11 +397,14 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
     tLast = t; sentLast = st.sent; bytesLast = st.bytes; capLast = st.captured; encDropLast = st.encDropped;
     st.lat = []; st.cap = []; st.enc = []; st.dec = [];
   }, 3000);
+  starting = false;
 
   async function stop(reason = "stopped") {
     if (!running) return;
     running = false;
     clearInterval(ping); clearInterval(statT);
+    latest?.close();
+    latest = undefined;
     readerAbort?.();
     media.getTracks().forEach(t => t.stop());
     try { encoder.close(); } catch { /* ignore */ }
