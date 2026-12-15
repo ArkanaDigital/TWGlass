@@ -6,6 +6,7 @@
   import { WebAdbDevice } from "#web/webadb.ts";
   import { connectFlight } from "#mods/pcdisplay/web/virtualflight.ts";
   import { shareG2 } from "#mods/pcdisplay/web/g2stream.ts";
+  import Icon from "./Icon.svelte";
 
   const marker = targets.zv900.root.marker;
   let link = $state.raw<Awaited<ReturnType<typeof connectFlight>>>();
@@ -13,6 +14,8 @@
   let busy = $state(false), error = $state(""), status = $state("");
   let rootArm = $state(false), rootBusy = $state(false), rootMsg = $state(""), rootError = $state("");
   let ended = false;
+
+  export function locked() { return busy || rootBusy || !!link; }
 
   function stop(reason = "") {
     capture?.abort();
@@ -29,6 +32,7 @@
 
   async function connect() {
     busy = true;
+    rootArm = false;
     error = "";
     try {
       const usb = await navigator.usb.requestDevice({ filters: [{ vendorId: device.usb.vid, productId: device.usb.pid }] });
@@ -89,9 +93,6 @@
   }
 </script>
 
-<div class="stack">
-  <span class="eyebrow">Experimental · USB · 720p</span>
-  <h2>PC Display</h2>
   {#if link}
     <p role="status">{status || "Goggles 2 connected. Check that the moving bar is visible before sharing your screen."}</p>
     <div class="row">
@@ -105,24 +106,34 @@
     </div>
     <p class="small muted">Keep this tab visible. The counter measures USB delivery. Check the picture in your goggles.</p>
   {:else}
-    <p>Open <strong>More → DJI Virtual Flight</strong> on Goggles 2. Connect to your computer with a USB data cable. On Mac, use USB-A to USB-C.</p>
-    <div><button class="primary big" disabled={busy} onclick={connect}>{busy ? "Checking Virtual Flight…" : "Connect display"}</button></div>
-    <p class="small muted">Video only. Uses stock firmware and installs no mods. Use a desktop browser with WebUSB and H.264 encoding.</p>
-  {/if}
-  <div>
-    <span class="eyebrow">Experimental · root ADB</span>
-    <p class="small muted">For the standalone tools, not PC Display. Writing <code>{marker}</code> makes the goggles start in the diagnostic USB mode, where ADB answers; DJI's updater does not see them until it is removed. Reported on firmware V01.05 only.</p>
-    <div class="row">
-      {#if rootArm}
-        <button class="primary" disabled={rootBusy} onclick={enableRootAdb}>Write the marker</button>
-        <button disabled={rootBusy} onclick={() => (rootArm = false)}>Cancel</button>
-      {:else}
-        <button disabled={rootBusy} onclick={() => (rootArm = true)}>Enable root ADB</button>
-        <button disabled={rootBusy} onclick={returnToStock}>Return to stock mode</button>
-      {/if}
+    <ol class="how">
+      <li>Open <strong>More → DJI Virtual Flight</strong> on Goggles 2.</li>
+      <li>Connect a USB data cable to your computer. On Mac, use USB‑A to USB‑C.</li>
+      <li>Choose <strong>Connect display</strong> and select the goggles.</li>
+    </ol>
+    <button class="primary big" disabled={busy || rootBusy} onclick={connect}>
+      <Icon name="plug" /> {busy ? "Checking Virtual Flight…" : "Connect display"}
+    </button>
+    <div class="help">
+      <details>
+        <summary>What do I need for PC Display?</summary>
+        <p class="small muted">Use a desktop browser with WebUSB and H.264 encoding. PC Display sends video only and works on stock firmware without mods.</p>
+      </details>
+      <details>
+        <summary>Standalone tools · Experimental root ADB</summary>
+        <p class="small muted">Only for standalone tools on V01.05. Writing <code>{marker}</code> enables diagnostic USB on every boot. DJI’s updater cannot see the goggles until you return to stock mode.</p>
+        <div class="row">
+          {#if rootArm}
+            <button class="primary" disabled={busy || rootBusy} onclick={enableRootAdb}>Write the marker</button>
+            <button disabled={busy || rootBusy} onclick={() => (rootArm = false)}>Cancel</button>
+          {:else}
+            <button disabled={busy || rootBusy} onclick={() => (rootArm = true)}>Enable root ADB</button>
+            <button disabled={busy || rootBusy} onclick={returnToStock}>Return to stock mode</button>
+          {/if}
+        </div>
+      </details>
     </div>
     {#if rootMsg}<p role="status">{rootMsg}</p>{/if}
     {#if rootError}<p class="note bad" role="alert">{rootError}</p>{/if}
-  </div>
+  {/if}
   {#if error}<p class="note bad" role="alert">{error}</p>{/if}
-</div>

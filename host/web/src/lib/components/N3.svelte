@@ -8,6 +8,7 @@
   import { antennas, channels, connectReceiver, firmwareVersions, modes, type Receiver, type Reception } from "#mods/analog/web/n3.ts";
   import { n3Decoder } from "#mods/analog/web/n3install.ts";
   import { sampleBytes } from "#mods/analog/web/decoder.ts";
+  import Icon from "./Icon.svelte";
 
   const sha = import.meta.env.VITE_TG_N3_SHA256;
   const { captureMs, rate, timeoutMs } = targets.zv300.analog.decoder;
@@ -28,6 +29,8 @@
   let timer: ReturnType<typeof setTimeout>;
   let ended = false;
 
+  export function locked() { return busy || !!decoder || !!controller; }
+
   function disconnect() {
     clearTimeout(timer);
     preview?.abort();
@@ -38,6 +41,7 @@
     installed = false;
     firmware = null;
     captured = false;
+    error = "";
     message = "";
   }
   onDestroy(() => { ended = true; disconnect(); });
@@ -208,12 +212,11 @@
   }
 </script>
 
-<div class="stack">
-  <span class="eyebrow">Experimental · {decoder ? "USB debugging connected" : `Requires ${targets.zv300.firmware}`}</span>
-  <h2>{controller ? "Internal analog receiver" : "Analog FPV"}</h2>
   {#if decoder}
-    <strong>TWGlass decoder · {installed ? "Installed" : "Not installed"}</strong>
-    <p class="small muted">Build {targets.zv300.incremental} · {firmware ? `Firmware ${firmware}` : "Firmware version unavailable"}</p>
+    <div>
+      <strong>TWGlass decoder · {installed ? "Installed" : "Not installed"}</strong>
+      <p class="small muted">USB connected · Build {targets.zv300.incremental} · {firmware ? `Firmware ${firmware}` : "Firmware version unavailable"}</p>
+    </div>
     {#if input === "READY"}
       <p>Compatible SDR input. Preview the current channel in this browser at up to {1000 / captureMs} fields/s. Bench use only.</p>
     {:else if input === "CANDIDATE"}
@@ -249,6 +252,7 @@
     </div>
   {:else if controller && reading}
     <div class="row" role="status">
+      <strong>Internal receiver</strong>
       <strong>{reading.mhz} MHz</strong>
       <span>{reading.db} dB</span><span>Sync {reading.sync}%</span>
       <span>{reading.standard ?? "No picture"}</span>
@@ -279,31 +283,41 @@
     </div>
   {:else}
     {#if sha}
-      <p>Check the radio input before installing the standalone TWGlass decoder. Requires authorized USB debugging on build {targets.zv300.incremental}.</p>
-      <p class="small muted">Bench preview needs an active V4L2 SDR input. Stock N3 support is unverified. No tuning or in-goggles display.</p>
+      <ol class="how">
+        <li>Switch on the goggles and connect a USB data cable.</li>
+        <li>Check build {targets.zv300.incremental} and authorize USB debugging.</li>
+        <li>Choose <strong>Connect N3</strong> to check the radio input for a browser preview. Bench use only.</li>
+      </ol>
+      <button class="primary big" disabled={busy} onclick={() => run("decoder")}><Icon name="plug" /> Connect N3</button>
     {:else}
-      <p>This site was built without the standalone N3 decoder.</p>
+      <p class="note info">This site was built without the standalone N3 decoder. You can still check the firmware or connect an existing receiver.</p>
     {/if}
-    <div class="row">
-      {#if sha}<button class="primary" disabled={busy} onclick={() => run("decoder")}>Connect N3</button>{/if}
-      <button disabled={busy} onclick={() => run("enable")}>Enable USB debugging</button>
-      <button disabled={busy} onclick={() => run("check")}>Check stock firmware</button>
+    <div class="help">
+      <details>
+        <summary>Firmware and USB debugging</summary>
+        <p class="small muted">The firmware check only reads the model and version. USB debugging enables root ADB until power-off and leaves the card unchanged.</p>
+        <div class="row">
+          <button disabled={busy} onclick={() => run("check")}>Check stock firmware</button>
+          <button disabled={busy} onclick={() => run("enable")}>Enable USB debugging</button>
+        </div>
+      </details>
+      <details>
+        <summary>What can I preview?</summary>
+        <p class="small muted">Bench use only. The decoder needs an active V4L2 SDR input for live video in your browser. Stock N3 support is unverified. The decoder cannot tune the radio or show video in the goggles.</p>
+      </details>
+      <details>
+        <summary>Already running OpenN3Display?</summary>
+        <p class="small muted">Use its receiver to tune channels and take snapshots.</p>
+        <button disabled={busy} onclick={() => run("connect")}>Connect receiver</button>
+      </details>
     </div>
-    <p class="small muted">Enable USB debugging switches a stock N3 to root ADB for this session (until power-off) and changes nothing on the card. Keep it with <code>tg adb --persist</code>.</p>
-    <details>
-      <summary>Already running OpenN3Display?</summary>
-      <p class="small muted">Use its receiver to tune channels and take snapshots.</p>
-      <button disabled={busy} onclick={() => run("connect")}>Connect receiver</button>
-    </details>
   {/if}
   {#if message || busy}<p role="status">{busy && !preview ? (decoder ? "Working with the decoder…" : "Checking goggles…") : message}</p>{/if}
   {#if error}<p class="note bad" role="alert">{error}</p>{/if}
   <canvas hidden={!captured} bind:this={picture} aria-label={preview ? "Analog USB preview" : "Last analog snapshot"}></canvas>
-</div>
 
 <style>
   .fields { display: flex; flex-wrap: wrap; gap: 12px; }
-  summary { cursor: pointer; font-size: 13px; color: var(--muted); }
   label { display: grid; font-size: 13px; gap: 6px; flex: 1 0 auto; }
   input { width: 100%; min-width: 0; }
   select { background: var(--surface-2); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }

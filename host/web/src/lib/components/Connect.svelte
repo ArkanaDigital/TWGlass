@@ -1,7 +1,6 @@
 <script lang="ts">
-  // Start: connect the goggles. One button; the stages show while it works, and a second
-  // click is asked for only when the browser needs a fresh permission for the ADB device.
   import { app, type ConnectStage } from "#web/app.svelte.ts";
+  import { firmware } from "#core/contract.ts";
   import Icon from "./Icon.svelte";
   import N3 from "./N3.svelte";
   import G2 from "./G2.svelte";
@@ -9,6 +8,27 @@
 
   const models: Platform[] = ["zv902", "zv300", "zv900"];
   let model = $state<Platform>("zv902");
+  let session = $state<{ locked(): boolean }>();
+  const locked = $derived(!!app.busy || !!session?.locked());
+
+  function select(id: Platform) {
+    if (locked || id === model) return;
+    model = id;
+    app.lost = app.needClick = false;
+    app.error = app.claimError = null;
+  }
+
+  function navigate(event: KeyboardEvent) {
+    if (locked) return;
+    const i = models.indexOf(model);
+    const n = models.length;
+    const next = event.key === "ArrowRight" ? (i + 1) % n : event.key === "ArrowLeft" ? (i + n - 1) % n
+      : event.key === "Home" ? 0 : event.key === "End" ? n - 1 : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    select(models[next]);
+    document.getElementById(`tab-${model}`)?.focus();
+  }
 
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
   const mobile = /iPhone|iPad|iPod|Android/.test(ua);
@@ -53,31 +73,41 @@
     <span>DJI {targets[model].name} &nbsp; / &nbsp; USB</span>
   </div>
   <div class="connect">
-  {#if !connecting && !app.needClick}
-    <div class="models" role="group" aria-label="Goggles model">
-      {#each models as id}
-        <button aria-pressed={model === id} disabled={!!app.busy}
-          onclick={() => {
-            if (id !== "zv902") app.lost = false;
-            model = id;
-            app.error = null;
-          }}>{targets[id].name}</button>
+    <div class="models" role="tablist" aria-label="Goggles model">
+      {#each models as id (id)}
+        <button id="tab-{id}" role="tab" aria-selected={model === id} aria-controls="setup-panel"
+          tabindex={model === id ? 0 : -1} disabled={locked && model !== id}
+          onkeydown={navigate} onclick={() => select(id)}>{targets[id].name}</button>
       {/each}
     </div>
-  {/if}
-  {#if model === "zv300"}
-    <N3 />
-  {:else if model === "zv900"}
-    <G2 />
-  {:else}
-  <div class="head">
-    <span class="badge"><Icon name="goggles" size={30} /></span>
-    <div class="stack tight">
-      <span class="eyebrow">Device setup</span>
-      <h2>{app.needClick ? "One more click" : connecting ? "Connecting…" : "Connect your goggles"}</h2>
+    <div class="panel" role="tabpanel" id="setup-panel" aria-labelledby="tab-{model}" tabindex="0">
+      <div class="head">
+        <span class="badge"><Icon name={model === "zv902" ? "goggles" : model === "zv300" ? "image" : "monitor"} size={30} /></span>
+        <div class="stack tight">
+          {#if model === "zv902"}
+            <span class="context">Device setup · {firmware.latest}</span>
+            <h2>{app.needClick ? "Choose your goggles again" : connecting ? "Connecting…" : "Connect your goggles"}</h2>
+          {:else if model === "zv300"}
+            <span class="context">Experimental · {targets.zv300.firmware}</span>
+            <h2>Analog FPV</h2>
+          {:else}
+            <span class="context">Experimental · USB 720p</span>
+            <h2>PC Display</h2>
+          {/if}
+        </div>
+      </div>
+      {#if model === "zv300"}
+        <N3 bind:this={session} />
+      {:else if model === "zv900"}
+        <G2 bind:this={session} />
+      {:else}
+        {@render goggles3()}
+      {/if}
     </div>
   </div>
+</div>
 
+{#snippet goggles3()}
   {#if app.disconnected && !connecting && !app.needClick}
     <div class="note info" role="status">
       <Icon name="unlink" />
@@ -102,8 +132,8 @@
   {:else}
     <ol class="how">
       <li>Switch the goggles on and wait for their menu.</li>
-      <li>Plug them into this {mobile ? "phone" : "computer"} with a USB-C cable.</li>
-      <li>{mobile ? "Tap" : "Click"} Connect and choose the goggles in the list.</li>
+      <li>Use a USB-C data cable to connect them to this {mobile ? "phone" : "computer"}.</li>
+      <li>{mobile ? "Tap" : "Click"} <strong>Connect</strong> and choose the goggles from the list.</li>
     </ol>
   {/if}
 
@@ -167,32 +197,35 @@ sudo udevadm control --reload</pre>
   {#if app.lines.length && (app.needClick || app.error)}
     <details><summary>Details</summary><pre class="log">{app.lines.join("\n")}</pre></details>
   {/if}
-  {/if}
-  </div>
-</div>
+{/snippet}
 
 <style>
   .models { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); background: var(--surface-2); padding: 4px; border-radius: 12px; gap: 4px; }
   .models button { padding: 9px 2px; font-size: 13px; color: var(--muted); background: none; border-color: transparent; }
-  .models button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
-  @media (max-width: 400px) { .models { gap: 0; } .models button { font-size: 11px; } }
+  .models button[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  @media (max-width: 400px) { .models { gap: 0; } .models button { font-size: 12px; } }
   .setup { border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; background: var(--surface); display: grid; grid-template-columns: 45% 1fr; max-width: 1080px; width: 100%; margin: 24px auto; }
   .art { display: grid; place-items: center; align-content: center; gap: 32px; background: radial-gradient(ellipse at 50% 42%, #263248, #0b131f 72%); border-right: 1px solid var(--line); }
   .art svg { width: 92%; }
   .art span { font: 11px var(--f-mono); letter-spacing: .18em; color: var(--accent); text-transform: uppercase; }
-  .connect { display: grid; min-width: 0; padding: clamp(26px,4vw,52px); gap: 22px; }
+  .connect { display: grid; min-width: 0; align-content: start; padding: clamp(26px,4vw,52px); gap: 28px; }
+  .panel { display: grid; grid-template-columns: minmax(0,1fr); gap: 22px; min-width: 0; overflow-wrap: anywhere; }
+  .panel:focus-visible { outline-offset: 6px; }
+  .panel :global(.big) { width: 100%; }
+  .context { font-size: 13px; font-weight: 650; color: var(--accent); }
   .connect h2 { font-size: clamp(23px, 2.4vw, 32px); letter-spacing: -.045em; }
   @media (max-width: 850px) {
     .setup { grid-template-columns: 1fr; margin: 0 auto; max-width: 600px; }
     .art { padding-block: 12px; border: 0; border-bottom: 1px solid var(--line); }
-    .art svg { width: 190px; }
+    .art svg { width: 156px; }
     .art span { display: none; }
   }
   .head { display: flex; gap: 16px; align-items: center; }
   .badge { display: inline-grid; place-items: center; width: 58px; height: 58px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); flex: none; }
   .tight { gap: 4px; }
-  .how { margin: 0; padding-left: 22px; display: grid; gap: 10px; color: var(--muted); }
-  .how li::marker { color: var(--accent); font-weight: 700; }
+  .panel :global(.how) { margin: 0; padding-left: 22px; display: grid; gap: 10px; color: var(--muted); }
+  .panel :global(.how li)::marker { color: var(--accent); font-weight: 700; }
+  .panel :global(.how strong) { color: var(--ink); }
   .stages { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; color: var(--muted); }
   .stages li { display: flex; gap: 12px; align-items: center; }
   .mark { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line-strong); display: inline-grid; place-items: center; flex: none; }
@@ -201,10 +234,17 @@ sudo udevadm control --reload</pre>
   .now { color: var(--ink); font-weight: 620; }
   .now .mark { border-color: var(--accent); border-top-color: transparent; animation: spin 0.9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .help { display: grid; gap: 4px; border-top: 1px solid var(--line); padding-top: 12px; }
-  .help p { padding: 6px 0 4px; }
+  .panel :global(.help) { display: grid; gap: 4px; border-top: 1px solid var(--line); padding-top: 12px; font-size: 14px; }
+  .panel :global(.help summary) { padding-block: 5px; }
+  .panel :global(.help p) { padding: 6px 0 4px; }
+  .panel :global(.help button) { margin-top: 8px; }
   .claim-list { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 6px; min-width: 0; }
   .claim-list li { min-width: 0; }
   .cmd { margin: 6px 0 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
-  @media (max-width: 600px) { .connect { padding: 20px; } .connect .big { width: 100%; } }
+  @media (max-width: 600px) {
+    .connect { padding: clamp(12px, 5vw, 20px); gap: 20px; }
+    .panel { gap: 18px; }
+    .badge { width: 46px; height: 46px; }
+    .head { gap: 12px; }
+  }
 </style>
