@@ -2,6 +2,9 @@
 #include "offset.h"
 #include <math.h>
 #include <string.h>
+#ifdef __aarch64__
+#include <arm_neon.h>
+#endif
 
 /* With an offset d (signal = 1) the phase p reads p + Im(d e^-jp), nearly. Its third difference h is
  * small for the video itself away from edges, and the rest follows g, the third difference of e^-jp:
@@ -90,6 +93,22 @@ void offset_regain(void) {
     for (int a = 0; a < 4; a++) if (A[a].seen > 1) A[a].seen = 1;
 }
 
+static void apply_map(uint8_t *ph, int n, const uint8_t *map) {
+    int k = 0;
+#ifdef __aarch64__
+    /* Exactly one 64-byte table contains each phase. TBL returns zero outside it. */
+    const uint8x16x4_t a = vld1q_u8_x4(map), b = vld1q_u8_x4(map + 64);
+    const uint8x16x4_t c = vld1q_u8_x4(map + 128), d = vld1q_u8_x4(map + 192);
+    for (; k + 16 <= n; k += 16) {
+        const uint8x16_t p = vld1q_u8(ph + k);
+        const uint8x16_t lo = vorrq_u8(vqtbl4q_u8(a, p), vqtbl4q_u8(b, vsubq_u8(p, vdupq_n_u8(64))));
+        const uint8x16_t hi = vorrq_u8(vqtbl4q_u8(c, vsubq_u8(p, vdupq_n_u8(128))), vqtbl4q_u8(d, vaddq_u8(p, vdupq_n_u8(64))));
+        vst1q_u8(ph + k, vorrq_u8(lo, hi));
+    }
+#endif
+    for (; k < n; k++) ph[k] = map[ph[k]];
+}
+
 void offset_remove(uint8_t *ph, int n, int ant, int measure, float d[2]) {
     static unsigned now;
     float r, i;
@@ -114,7 +133,7 @@ void offset_remove(uint8_t *ph, int n, int ant, int measure, float d[2]) {
             }
         }
     }
-    if (A[ant].mapped) for (int k = 0; k < n; k++) ph[k] = map[ph[k]];
+    if (A[ant].mapped) apply_map(ph, n, map);
     d[0] = A[ant].re;
     d[1] = A[ant].im;
 }

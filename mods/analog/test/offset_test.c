@@ -53,6 +53,16 @@ int main(void) {
     A[0].mapped = 1;
     offset_remove(phases, 256, 0, 0, d);
     CHECK(memcmp(phases, original, sizeof phases) != 0, "correction was skipped");
+    CHECK(!memcmp(phases, A[0].map, sizeof phases), "phase lookup differs from the scalar table");
+    for (int tail = 0; tail < 16; tail++) {
+        uint8_t buf[48];
+        for (int i = 0; i < 48; i++) buf[i] = (uint8_t)(i * 73 + tail);
+        offset_remove(buf + 1, 16 + tail, 0, 0, d);
+        for (int i = 0; i < 48; i++) {
+            const uint8_t p = (uint8_t)(i * 73 + tail);
+            CHECK(buf[i] == (i && i <= 16 + tail ? A[0].map[p] : p), "tail %d at %d", tail, i);
+        }
+    }
     offset_forget(0);
     memcpy(phases, original, sizeof phases);
     offset_remove(phases, 256, 0, 0, d);

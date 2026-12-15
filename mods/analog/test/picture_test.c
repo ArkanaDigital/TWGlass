@@ -69,7 +69,8 @@ static void across_by_rule(void) {
         const taps_t t = cubic(at - x0);
         int v[4];
         for (int j = 0; j < 4; j++) { const int k = x0 - 1 + j; v[j] = src[k < 0 ? 0 : k >= in ? in - 1 : k]; }
-        bad += s.across[p][l * width + x] != tap4(v[0], v[1], v[2], v[3], t.w);
+        const uint8_t *plane = p ? s.across_c[p - 1] : s.across_y;
+        bad += plane[l * out_w + x] != tap4(v[0], v[1], v[2], v[3], t.w);
     }
     CHECK(!bad, "%d wide: %d pixels not by the rule", width, bad);
 }

@@ -73,13 +73,6 @@ void picture_init(int width) {
     build_groups(&g_chroma, PIC_W / 2, FIELD_W / 2);
 }
 
-#define PAD 16
-static void pad(uint8_t *line, const uint8_t *src, int in) {
-    memset(line, src[0], PAD);
-    memcpy(line + PAD, src, (size_t)in);
-    memset(line + PAD + in, src[in - 1], PAD);
-}
-
 #ifdef __ARM_NEON
 static inline uint8x16_t across16(uint8x16_t v, uint8x16x4_t ix, uint8x16x4_t w) {
     const uint8x16_t a = vqtbl1q_u8(v, ix.val[0]), b = vqtbl1q_u8(v, ix.val[1]);
@@ -131,22 +124,23 @@ static inline uint8x16_t filter16(uint8x16_t a, uint8x16_t b, uint8x16_t c, uint
 
 /* The same filter as across() to three times the width, without its tables */
 static void across3(const uint8_t *src, int in, uint8_t *dst) {
-    uint8_t line[FIELD_W + 2 * PAD];
-    const uint8_t *p = line + PAD;
-    pad(line, src, in);
 #ifdef __ARM_NEON
     const vtaps_t before = vtaps(g_third[0]), after = vtaps(g_third[1]);
-    uint8x16_t last = vld1q_u8(p - 16), now = vld1q_u8(p);
+    uint8x16_t last = vdupq_n_u8(src[0]), now = vld1q_u8(src);
     for (int x = 0; x < in; x += 16) {
-        const uint8x16_t next = vld1q_u8(p + x + 16);
+        const uint8x16_t next = x + 16 < in ? vld1q_u8(src + x + 16) : vdupq_n_u8(src[in - 1]);
         const uint8x16_t a = vextq_u8(last, now, 14), b = vextq_u8(last, now, 15), d = vextq_u8(now, next, 1), e = vextq_u8(now, next, 2);
         const uint8x16x3_t o = { { filter16(a, b, now, d, &before), now, filter16(b, now, d, e, &after) } };
         vst3q_u8(dst + 3 * x, o);
         last = now; now = next;
     }
 #else
+    uint8_t line[FIELD_W + 4];
+    line[0] = line[1] = src[0];
+    memcpy(line + 2, src, (size_t)in);
+    line[2 + in] = line[3 + in] = src[in - 1];
     for (int x = 0; x < in; x++) {
-        const uint8_t *q = p + x;
+        const uint8_t *q = line + 2 + x;
         dst[3 * x] = tap4(q[-2], q[-1], q[0], q[1], g_third[0].w);
         dst[3 * x + 1] = q[0];
         dst[3 * x + 2] = tap4(q[-1], q[0], q[1], q[2], g_third[1].w);
@@ -159,7 +153,7 @@ static void across3(const uint8_t *src, int in, uint8_t *dst) {
 #define OSD_SURE  16
 
 PER_WIDTH void find_text(scaler_t *s, int l, int width) {
-    const uint8_t *p = s->across[0] + (size_t)l * width;
+    const uint8_t *p = s->across_y + (size_t)l * width;
     uint8_t *text = s->text[l];
     unsigned n = 0;
     int b = 0;
@@ -221,17 +215,17 @@ PER_WIDTH void lines_across(scaler_t *s, const field_t *f, int line0, int line1,
     if (width == PIC_W) {
         int l = line0;
         for (; l + 1 < line1; l += 2)
-            across(f->y[l], s->across[0] + l * width, f->y[l + 1], s->across[0] + (l + 1) * width, &g_luma, PIC_W / GROUP);
-        if (l < line1) across(f->y[l], s->across[0] + l * width, NULL, NULL, &g_luma, PIC_W / GROUP);
+            across(f->y[l], s->across_y + l * width, f->y[l + 1], s->across_y + (l + 1) * width, &g_luma, PIC_W / GROUP);
+        if (l < line1) across(f->y[l], s->across_y + l * width, NULL, NULL, &g_luma, PIC_W / GROUP);
     }
     for (int l = line0; l < line1; l++) {
         const size_t at = (size_t)l * width;
-        if (width == PIC_WIDE) across3(f->y[l], FIELD_W, s->across[0] + at);
+        if (width == PIC_WIDE) across3(f->y[l], FIELD_W, s->across_y + at);
         find_text(s, l, width);
         if (width == PIC_WIDE) {
-            for (int p = 0; p < 2; p++) across3(f->c[p][l], FIELD_W / 2, s->across[1 + p] + at);
+            for (int p = 0; p < 2; p++) across3(f->c[p][l], FIELD_W / 2, s->across_c[p] + at / 2);
         } else {
-            across(f->c[0][l], s->across[1] + at, f->c[1][l], s->across[2] + at, &g_chroma, PIC_W / 2 / GROUP);
+            across(f->c[0][l], s->across_c[0] + at / 2, f->c[1][l], s->across_c[1] + at / 2, &g_chroma, PIC_W / 2 / GROUP);
         }
     }
 }
@@ -336,7 +330,7 @@ PER_WIDTH void text_blocks(const scaler_t *s, const field_t *f, int line, text_b
 
 PER_WIDTH void text_row(const scaler_t *s, const field_t *f, int row, const text_blocks_t *t, uint8_t *o, int width) {
     const uint8_t *q[4];
-    const taps_t k = row_taps(f, &s->text_taps[f->lower != 0][row], s->across[0], q, NULL, width);
+    const taps_t k = row_taps(f, &s->text_taps[f->lower != 0][row], s->across_y, q, NULL, width);
 #ifdef __ARM_NEON
     const vtaps_t v = vtaps(k);
 #endif
@@ -362,7 +356,7 @@ PER_WIDTH void rows_down(const scaler_t *s, const field_t *f, uint8_t *y, uint8_
         taps_t t[ROWS_MAX];
         uint8_t *o[ROWS_MAX];
         for (int j = 0; j < k; j++) {
-            t[j] = row_taps(f, &rt[j], s->across[0], r, &line, width);
+            t[j] = row_taps(f, &rt[j], s->across_y, r, &line, width);
             o[j] = y + (size_t)(row + j) * stride;
         }
 #ifdef __ARM_NEON
@@ -388,8 +382,8 @@ PER_WIDTH void rows_down(const scaler_t *s, const field_t *f, uint8_t *y, uint8_
         taps_t t[2];
         uint8_t *o[2];
         for (int j = 0; j < k; j++) {
-            t[j] = row_taps(f, &rt[j], s->across[1], r, NULL, width);
-            row_taps(f, &rt[j], s->across[2], q, NULL, width);
+            t[j] = row_taps(f, &rt[j], s->across_c[0], r, NULL, width / 2);
+            row_taps(f, &rt[j], s->across_c[1], q, NULL, width / 2);
             o[j] = uv + (size_t)(row + j) * stride;
         }
 #ifdef __ARM_NEON
