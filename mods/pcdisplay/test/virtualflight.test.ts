@@ -116,3 +116,21 @@ test("USB loss ends the G2 stream and blocks further video", async () => {
   await assert.rejects(flight.send(Uint8Array.of(1)), /closed/);
   assert.equal(fixture.writes.length, 3);
 });
+
+test("G2 disconnects on a short video write without waiting for the heartbeat", async () => {
+  const { usb } = goggles();
+  const lost: string[] = [];
+  const flight = await connectFlight(usb, reason => lost.push(reason));
+  try {
+    let attempts = 0;
+    usb.transferOut = async () => {
+      attempts++;
+      return { status: "ok", bytesWritten: vf.batch - 1 };
+    };
+    await assert.rejects(flight.send(new Uint8Array(vf.maxFrame)), /Incomplete USB transfer/);
+    assert.equal(usb.opened, false);
+    assert.deepEqual(lost, ["Virtual Flight USB write failed."]);
+    await assert.rejects(flight.send(Uint8Array.of(1)), /closed/);
+    assert.equal(attempts, 1);
+  } finally { await flight.close(); }
+});

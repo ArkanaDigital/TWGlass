@@ -128,6 +128,14 @@ export async function connectFlight(usb: USBDevice, lost: (reason: string) => vo
     }
   }
   const beat = () => request(controller, 0, 0, heartbeat);
+  function send(data: Uint8Array) {
+    if (closed) return Promise.reject(new Error("USB closed."));
+    // A short write can leave the receiver part-way through a packet.
+    return write(packets.encode(data)).catch(e => {
+      fail("Virtual Flight USB write failed.");
+      throw e;
+    });
+  }
   try {
     if (!usb.configuration) await usb.selectConfiguration(1);
     const a = usb.configuration?.interfaces.find(i => i.interfaceNumber === vf.interface)?.alternate;
@@ -145,6 +153,6 @@ export async function connectFlight(usb: USBDevice, lost: (reason: string) => vo
     clock = setInterval(() => {
       if (!closed && !pending) void beat().catch(() => fail("Virtual Flight stopped responding."));
     }, vf.heartbeatMs);
-    return { close, send: (data: Uint8Array) => write(packets.encode(data)) };
+    return { close, send };
   } catch (e) { await close(); throw e; }
 }
