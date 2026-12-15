@@ -368,7 +368,12 @@ async function claim(dev: USBDevice, protocol: number, what: string, released: (
     async send(data: Uint8Array) {
       const r = await dev.transferOut(epOut.endpointNumber, data as Uint8Array<ArrayBuffer>);
       if (r.status !== "ok") throw new LinkError(`USB write: ${r.status}`);
-      if (data.length % packetSize === 0) await dev.transferOut(epOut.endpointNumber, new Uint8Array(0));
+      if (r.bytesWritten !== data.length) throw new LinkError(`USB write: ${r.bytesWritten} of ${data.length} bytes`);
+      if (data.length % packetSize === 0) {
+        const end = await dev.transferOut(epOut.endpointNumber, new Uint8Array(0));
+        if (end.status !== "ok" || end.bytesWritten !== 0)
+          throw new LinkError(`USB write terminator: ${end.status}, ${end.bytesWritten} bytes`);
+      }
     },
     async recv() {
       const r = await dev.transferIn(epIn.endpointNumber, 64 * 1024);

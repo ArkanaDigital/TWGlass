@@ -32,3 +32,32 @@ test("a second video pipe in the page is refused and leaves the first one's clai
   const again = await openInterface(dev, USB_PROTOCOL.video, "video interface");
   await again.close();
 });
+
+test("a short USB write fails before the packet terminator", async () => {
+  const { dev } = fakeDevice();
+  const writes: number[] = [];
+  dev.transferOut = async (_, data) => {
+    writes.push(data.byteLength);
+    return { status: "ok", bytesWritten: data.byteLength - 1 };
+  };
+  const pipe = await openInterface(dev, USB_PROTOCOL.video);
+  try {
+    await assert.rejects(pipe.send(new Uint8Array(512)), /USB write: 511 of 512 bytes/);
+    assert.deepEqual(writes, [512]);
+  } finally { await pipe.close(); }
+});
+
+test("only packet-aligned USB writes need a terminator and its failure rejects send", async () => {
+  const { dev } = fakeDevice();
+  const writes: number[] = [];
+  dev.transferOut = async (_, data) => {
+    writes.push(data.byteLength);
+    return { status: data.byteLength ? "ok" : "stall", bytesWritten: data.byteLength };
+  };
+  const pipe = await openInterface(dev, USB_PROTOCOL.video);
+  try {
+    await pipe.send(new Uint8Array(511));
+    await assert.rejects(pipe.send(new Uint8Array(1024)), /USB write terminator: stall/);
+    assert.deepEqual(writes, [511, 1024, 0]);
+  } finally { await pipe.close(); }
+});
