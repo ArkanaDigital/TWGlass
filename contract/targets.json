@@ -35,10 +35,35 @@
         "timeoutMs": 2000,
         "rate": 15360000,
         "apRate": 10240000,
-        "captureMs": 200
+        "captureMs": 200,
+        "panel": {
+          "ion": "/dev/ion0", "display": "/dev/dji_display",
+          "width": 1920, "height": 1080, "plane": 4, "benchMs": 8000
+        }
       },
       "frames": "/data/local/tmp/odji/sdr-shm.bin",
       "commands": "/data/local/tmp/odji/analog.cmd",
+      "n3Analog": {
+        "$comment": "N3 Analog (TamairNV/analog-n3) receiver installed by the N3 web tools. RAM mode writes the runtime to flat /vendor files (the boot files are not touched; a reboot restores the stock radio); permanent mode adds /vendor/b.so, /vendor/odji_boot.sh and a 14-byte DT_NEEDED patch of gps.default.so gated on the stock MD5. Radio hooks stay in Sparrow2 RAM only. Source and GPL-3.0-or-later license live in mods/analog/n3/analog-n3; the bundle is built by ./tg web.",
+        "bundle": "bundle/n3-analog",
+        "manifest": "bundle/n3-analog/manifest.json",
+        "vendorDir": "/vendor",
+        "stateDir": "/data/local/tmp/odji",
+        "sharedDir": "/data/local/tmp/o",
+        "stageDir": "/data/dji/n3analog-stage",
+        "backupDir": "/data/dji/n3analog-backup",
+        "frames": "/data/local/tmp/o/shm",
+        "commands": "/data/local/tmp/odji/analog.cmd",
+        "status": "/data/local/tmp/odji/analog.status",
+        "config": "/data/local/tmp/odji/analog.conf",
+        "killSwitch": "/data/local/tmp/odji/DISABLED",
+        "uiPreload": "mod_display_hook.so:mod_input_guard.so:mod_sounds.so:mod_background.so",
+        "flags": ["n3_cp", "n3_zero_seize"],
+        "gps": "/vendor/lib64/gps.default.so",
+        "gpsStockMd5": "3d16501de7a4ed0d7232eb4611dccd03",
+        "gpsPatchedMd5": "18512db0aee96d3ad6d94292423e35f3",
+        "defaultConfig": "antenna=5\n"
+      },
       "bands": {
         "R": [5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917],
         "F": [5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880],

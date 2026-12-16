@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Manifest } from "#core/mod/manifest.ts";
-import { buildVersion, modsForBuild } from "../src/build.ts";
+import { buildVersion, modsForBuild, N3_ANALOG_PATH_MAP, patchN3AnalogBinary } from "../src/build.ts";
 
 const mod = (id: string, experimental = false) =>
   ({ dir: id, manifest: { id, experimental } as Manifest });
@@ -64,4 +64,16 @@ test("a build is <version>-dev-<commit> unless TG_VERSION_SUFFIX says otherwise"
   assert.equal(buildVersion(root), "0.3.0");
   process.env.TG_VERSION_SUFFIX = "pr-7-abcdef1";
   assert.equal(buildVersion(root), "0.3.0-pr-7-abcdef1");
+});
+
+test("N3 analog binary path rewrite keeps byte length and whole NUL strings only", () => {
+  for (const [from, to] of N3_ANALOG_PATH_MAP) assert.equal(from.length, to.length);
+  const input = Buffer.concat([
+    Buffer.from("x\0/tmp/odji-sdr-shm.bin\0", "latin1"),
+    Buffer.from("prefix/tmp/odji-sdr-shm.bin\0", "latin1"),
+    Buffer.from("y\0/tmp/odji-rf-popup.txt\0", "latin1"),
+  ]);
+  const out = Buffer.from(patchN3AnalogBinary(input));
+  assert.equal(out.length, input.length);
+  assert.equal(out.toString("latin1"), "x\0/data/local/tmp/o/shm\0prefix/tmp/odji-sdr-shm.bin\0y\0/data/local/tmp/o/rfpu\0");
 });

@@ -12,7 +12,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize, sep } from "node:path";
 import proxyContract from "../../../contract/mod-proxy.json" with { type: "json" };
-import { build, buildN3Decoder, findNdk } from "./build.ts";
+import { build, buildN3Analog, buildN3Decoder, findNdk } from "./build.ts";
 import { proxyOptions } from "./proxy-options.ts";
 import { ROOT, register, type Args } from "./registry.ts";
 
@@ -120,8 +120,13 @@ register("web", {
     copyFileSync(zip, join(WEB, "static/bundle/twglass.zip"));
     const n3 = join(WEB, "static/bundle/n3-decoder");
     rmSync(n3, { force: true });
+    const n3Analog = join(WEB, "static/bundle/n3-analog");
+    rmSync(n3Analog, { recursive: true, force: true });
     const ndk = findNdk();
-    if (ndk) buildN3Decoder(ROOT, ndk, n3);
+    if (ndk) {
+      buildN3Decoder(ROOT, ndk, n3);
+      buildN3Analog(ROOT, ndk, n3Analog);
+    }
 
     if (typeof a.flags.get("base") === "string") env.TG_BASE = String(a.flags.get("base"));
     if (typeof a.flags.get("source-pr") === "string") { env.VITE_TG_SOURCE = "preview"; env.VITE_TG_PR = String(a.flags.get("source-pr")); }

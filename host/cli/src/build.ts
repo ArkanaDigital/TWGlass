@@ -2,6 +2,7 @@
 // and write the bundle (out/twglass-<version>.zip). Every ELF is checked for
 // allowed dependencies; the total code size is checked against the budget.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
@@ -110,7 +111,7 @@ export function buildG2Analog(root: string, viewer: boolean) {
 // Built for the web separately. Never include the N3 executable in a G3 installation.
 export function buildN3Decoder(root: string, ndk: string, dst: string) {
   const tc = toolchain(ndk);
-  const { rate, apRate, captureMs, source, sharedVideo, maxBuffer, timeoutMs } = targets.zv300.analog.decoder;
+  const { rate, apRate, captureMs, source, sharedVideo, maxBuffer, timeoutMs, panel } = targets.zv300.analog.decoder;
   const dir = join(root, "mods/analog");
   const notices = ["mods/analog/view/LICENSE.OpenDJI", "host/web/static/OpenN3Display-MIT.txt"]
     .map(path => readFileSync(join(root, path), "utf8")).join("\n");
@@ -119,10 +120,197 @@ export function buildN3Decoder(root: string, ndk: string, dst: string) {
     `-DN3_RATE=${rate}`, `-DN3_AP_RATE=${apRate}`, `-DN3_CAPTURE_MS=${captureMs}`,
     `-DN3_SOURCE=${JSON.stringify(source)}`, `-DN3_MAX_BUFFER=${maxBuffer}`, `-DN3_TIMEOUT_MS=${timeoutMs}`,
     `-DN3_SHARED_VIDEO=${JSON.stringify(sharedVideo)}`, `-DN3_RECEIVER_VIDEO=${JSON.stringify(targets.zv300.analog.frames)}`,
-    `-DN3_NOTICES=${JSON.stringify(notices)}`,
-    join(dir, "n3/decoder.c"), join(dir, "view/fm_cvbs_demod.c"), "-o", dst]);
+    `-DN3_ANALOG_VIDEO=${JSON.stringify(targets.zv300.analog.n3Analog.frames)}`,
+    `-DN3_NOTICES=${JSON.stringify(notices)}`, `-DN3_BUILD=${JSON.stringify(targets.zv300.incremental)}`,
+    `-DN3_ION=${JSON.stringify(panel.ion)}`, `-DN3_DISPLAY=${JSON.stringify(panel.display)}`,
+    `-DN3_WIDTH=${panel.width}`, `-DN3_HEIGHT=${panel.height}`, `-DN3_PLANE=${panel.plane}`, `-DN3_BENCH_MS=${panel.benchMs}`,
+    join(dir, "n3/decoder.c"), join(dir, "n3/panel.c"), join(dir, "view/fm_cvbs_demod.c"), "-ldl", "-o", dst]);
   run(tc.strip, ["--strip-all", dst]);
   checkElf(tc.readelf, dst, basename(dst));
+}
+
+/** The N3 paths rewritten into the analog-n3 binaries at build time (same-length strings, same
+ * rule as analog-n3's n3boot/build/patch_tmp_paths.py: whole NUL-terminated strings only). */
+export const N3_ANALOG_PATH_MAP: [string, string][] = [
+  ["/tmp/odji-sdr-canvas.bin.tmp", "/data/local/tmp/o/canvas.tmp"],
+  ["/tmp/odji-sdr-canvas.bin", "/data/local/tmp/o/canvas"],
+  ["/tmp/odji-sdr-shm.bin", "/data/local/tmp/o/shm"],
+  ["/tmp/odji-rf-popup.txt", "/data/local/tmp/o/rfpu"],
+];
+
+export function patchN3AnalogBinary(data: Uint8Array): Uint8Array {
+  const buf = Buffer.from(data);
+  for (const [from, to] of N3_ANALOG_PATH_MAP) {
+    if (from.length !== to.length) throw new Error(`N3 analog path rewrite changes length: ${from} -> ${to}`);
+    const needle = Buffer.from(`${from}\0`, "latin1");
+    const repl = Buffer.from(to, "latin1");
+    for (let i = 0; (i = buf.indexOf(needle, i)) !== -1; i += needle.length) {
+      const prev = i ? buf[i - 1] : 0;
+      if (prev < 0x21 || prev > 0x7e) buf.set(repl, i);
+    }
+  }
+  return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+}
+
+export function armGccMissing(): string {
+  return "arm-none-eabi-gcc is needed to build the N3 Analog Sparrow2 hooks; install Arm GNU Toolchain " +
+    "(gcc-arm-none-eabi / brew install arm-none-eabi-gcc) or set ARM_NONE_EABI_GCC";
+}
+
+function findArmGcc(): string | null {
+  const candidates = [process.env.ARM_NONE_EABI_GCC, "arm-none-eabi-gcc"].filter((x): x is string => !!x);
+  for (const gcc of candidates) {
+    try {
+      execFileSync(gcc, ["--version"], { stdio: "ignore" });
+      return gcc;
+    } catch { /* try next */ }
+  }
+  return null;
+}
+
+export interface N3AnalogEntry {
+  id: string;
+  path: string;
+  remote: string;
+  role: "vendor" | "boot" | "state" | "theme";
+  mode: number;
+  size: number;
+  sha256: string;
+}
+
+export interface N3AnalogManifest {
+  format: 1;
+  version: string;
+  target: "zv300";
+  firmware: string;
+  entries: N3AnalogEntry[];
+}
+
+const sha256Of = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
+
+/** Build the N3 Analog (analog-n3) runtime for the N3 web installer. Nothing here enters a G3
+ * or G2 bundle: it is served under the site's bundle/n3-analog/ to the N3 page only. */
+export function buildN3Analog(root: string, ndk: string, dstDir: string): N3AnalogManifest {
+  const src = join(root, "mods/analog/n3/analog-n3");
+  const tmp = join(root, "out/build/n3-analog");
+  const arm = findArmGcc();
+  if (!arm) throw new Error(armGccMissing());
+  const armDir = /[\\/]/.test(arm) ? dirname(arm) : "";
+  const objcopy = armDir ? join(armDir, "arm-none-eabi-objcopy") : "arm-none-eabi-objcopy";
+  const tc = toolchain(ndk);
+  const cfg = targets.zv300.analog.n3Analog;
+  rmSync(tmp, { recursive: true, force: true });
+  rmSync(dstDir, { recursive: true, force: true });
+  mkdirSync(tmp, { recursive: true });
+  mkdirSync(dstDir, { recursive: true });
+
+  const version = readFileSync(join(src, "mods/analg3n_version.h"), "utf8").match(/#define\s+ANALG3N_VERSION\s+"([^"]+)"/)?.[1];
+  if (!version) throw new Error("N3 analog: ANALG3N_VERSION missing");
+  const outputs = new Map<string, { data: Uint8Array; mode: number; role: "vendor" | "boot" | "state" | "theme"; remote: string; pathName?: string }>();
+
+  const armHook = (name: string, cflags: string[], source: string, ld: string, max: number) => {
+    const elf = join(tmp, `${name}.elf`);
+    const bin = join(tmp, `${name}.bin`);
+    run(arm, ["-mcpu=cortex-m7", "-mthumb", "-Os", ...cflags, "-ffreestanding", "-fno-builtin", "-nostdlib",
+      "-Wall", "-Wextra", "-T", join(src, "sdr", ld), join(src, "sdr", source), "-o", elf]);
+    run(objcopy, ["-O", "binary", elf, bin]);
+    const data = readFileSync(bin);
+    if (!data.length || data.length > max) throw new Error(`N3 analog: ${name} is ${data.length} bytes (limit ${max})`);
+    outputs.set(name, { data, mode: 0o644, role: "state", remote: `${cfg.stateDir}/${name}` });
+  };
+  armHook("s2_ap_hook_cp.bin", ["-DENABLE_CP_OFFLOAD"], "s2_ap_hook.c", "s2_ap_hook.ld", 24576);
+  armHook("s2_cp_hook_n3.bin", ["-fno-stack-protector"], "s2_cp_hook_n3.c", "s2_cp_hook.ld", 6912);
+
+  const bso = join(tmp, "b.so");
+  run(tc.cc, [tc.target, "-mcpu=cortex-a53", "-Os", "-Wall", "-Wextra", "-fPIC", "-ffreestanding", "-nostdlib",
+    "-fno-builtin", "-fno-stack-protector", "-shared", "-Wl,-soname,libodji_boot.so", "-Wl,--build-id=none",
+    "-Wl,-z,max-page-size=4096", join(src, "n3boot/n3_boot.c"), "-o", bso]);
+  const bsoData = patchN3AnalogBinary(readFileSync(bso));
+  checkElf(tc.readelf, bso, "b.so");
+  outputs.set("b.so", { data: bsoData, mode: 0o755, role: "boot", remote: `${cfg.vendorDir}/b.so` });
+
+  const freestanding = (name: string, args: string[], max = 0) => {
+    const out = join(tmp, name);
+    run(tc.cc, [tc.target, ...args, "-o", out]);
+    const data = patchN3AnalogBinary(readFileSync(out));
+    checkElf(tc.readelf, out, name);
+    if (max && data.length > max) throw new Error(`N3 analog: ${name} is ${data.length} bytes (limit ${max})`);
+    return data;
+  };
+  const daemon = freestanding("s2_sdr_daemon", [
+    "-mcpu=cortex-a53", "-mno-outline-atomics", "-O3", "-Wall", "-Wextra", "-fno-stack-protector", "-ffreestanding",
+    "-fno-builtin", "-nostdlib", "-static", "-Wl,--build-id=none", "-Wl,-z,noseparate-code", "-Wl,-z,max-page-size=4096",
+    join(src, "sdr/s2_sdr_daemon.c"), join(src, "sdr/cvbs/cvbs.c"), join(src, "sdr/cvbs/cvbs_sync.c"),
+    join(src, "sdr/cvbs/cvbs_line.c"), join(src, "sdr/cvbs/cvbs_field.c"),
+  ]);
+  const usb3 = freestanding("s2_usb3_ctl", [
+    "-mcpu=cortex-a53", "-O2", "-Wall", "-Wextra", "-fno-stack-protector", "-nostdlib", "-nostdinc", "-fno-builtin",
+    "-static", "-Wl,--build-id=none", "-Wl,-z,noseparate-code", "-Wl,-z,max-page-size=4096", join(src, "sdr/s2_usb3_ctl.c"),
+  ]);
+  const probe = freestanding("die_probe", [
+    "-mcpu=cortex-a53", "-O2", "-Wall", "-fno-stack-protector", "-nostdlib", "-nostdinc", "-fno-builtin", "-static",
+    "-Wl,--build-id=none", "-Wl,-z,noseparate-code", "-Wl,-z,max-page-size=4096", join(src, "sdr/die-usb/die_probe.c"),
+  ]);
+  for (const [name, data, mode] of [
+    ["s2_sdr_daemon", daemon, 0o755], ["s2_usb3_ctl", usb3, 0o755], ["die_probe", probe, 0o755],
+  ] as const) outputs.set(name, { data, mode, role: "vendor", remote: `${cfg.vendorDir}/${name}` });
+
+  const mods = [
+    ["libodji_loader.so", ["mods/loader/loader.c"], []],
+    ["mod_analog_menu.so", ["mods/mods/analog-menu/analog_menu.c"], []],
+    ["mod_sdr_view.so", ["mods/mods/sdr-view/sdr_view.c"], []],
+    ["mod_display_hook.so", ["mods/mods/display-hook/display_hook.c"], []],
+    ["mod_input_guard.so", ["mods/mods/input-guard/input_guard.c"], []],
+    ["mod_switch_aircraft.so", ["mods/mods/switch-aircraft/switch_aircraft.c"], []],
+    ["mod_sounds.so", ["mods/mods/sounds/sounds.c"], []],
+    ["mod_background.so", ["mods/mods/background/background.c"], []],
+    ["mod_cal_hide.so", ["mods/mods/cal-hide/cal_hide.c"], []],
+    ["mod_menu_inject.so", ["mods/mods/menu-inject/menu_inject.c"], ["-DODJI_LOADER"]],
+  ] as [string, string[], string[]][];
+  for (const [name, sources, extra] of mods) {
+    const out = join(tmp, name);
+    run(tc.cc, [tc.target, "-O2", "-Wall", "-Wextra", "-fPIC", "-fvisibility=hidden", "-I", join(src, "mods"),
+      ...extra, "-shared", "-o", out, ...sources.map((s) => join(src, s))]);
+    const data = patchN3AnalogBinary(readFileSync(out));
+    checkElf(tc.readelf, out, name);
+    outputs.set(name, { data, mode: 0o644, role: "vendor", remote: `${cfg.vendorDir}/${name}` });
+  }
+
+  const rfSwitch = readFileSync(join(src, "sdr/s2_rf_switch.sh"));
+  const bootSh = readFileSync(join(src, "n3boot/odji_boot.sh"));
+  outputs.set("s2_rf_switch.sh", { data: rfSwitch, mode: 0o755, role: "state", remote: `${cfg.stateDir}/s2_rf_switch.sh` });
+  outputs.set("odji_boot.sh:state", { data: bootSh, mode: 0o755, role: "state", remote: `${cfg.stateDir}/odji_boot.sh`, pathName: "odji_boot.sh" });
+  outputs.set("odji_boot.sh:boot", { data: bootSh, mode: 0o755, role: "boot", remote: `${cfg.vendorDir}/odji_boot.sh`, pathName: "odji_boot.sh" });
+
+  const themesDir = join(src, "mods/mods/analog-menu/themes");
+  if (existsSync(themesDir)) for (const theme of readdirSync(themesDir).sort()) {
+    const dir = join(themesDir, theme);
+    if (!statSync(dir).isDirectory()) continue;
+    for (const f of readdirSync(dir).sort()) {
+      if (f !== "theme.json" && f !== "bg.ppm") continue;
+      const rel = `themes/${theme}/${f}`;
+      outputs.set(rel, { data: readFileSync(join(dir, f)), mode: 0o644, role: "theme", remote: `${cfg.stateDir}/${rel}` });
+    }
+  }
+
+  const entries: N3AnalogEntry[] = [];
+  for (const [key, item] of [...outputs.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const localPath = item.pathName ?? key;
+    const out = join(dstDir, localPath);
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, item.data);
+    const data = Buffer.from(item.data);
+    entries.push({
+      id: `${item.role}:${item.remote}`, path: localPath, remote: item.remote, role: item.role,
+      mode: item.mode, size: data.length, sha256: sha256Of(data),
+    });
+  }
+  const manifest: N3AnalogManifest = {
+    format: 1, version, target: "zv300", firmware: targets.zv300.firmware, entries,
+  };
+  writeFileSync(join(dstDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  rmSync(tmp, { recursive: true, force: true });
+  return manifest;
 }
 
 function expand(base: string, globs: string[]): string[] {

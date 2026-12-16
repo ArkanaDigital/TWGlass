@@ -54,7 +54,8 @@ export function n3Decoder(dev: DecoderDevice, sha: string) {
       const source = shq(profile.source);
       const r = await dev.sh(`test -c ${source} && test ! -L ${source} && test -r ${source}`);
       if (r.code) {
-        const readable = [profile.sharedVideo, targets.zv300.analog.frames].map(shq)
+        const readable = [...new Set([profile.sharedVideo, targets.zv300.analog.frames,
+          targets.zv300.analog.n3Analog.frames])].map(shq)
           .map(p => `(test -f ${p} && test ! -L ${p} && test -r ${p})`).join(" || ");
         if ((await dev.sh(readable)).code) return "UNAVAILABLE";
         if (!installed) return "SHARED_CANDIDATE";

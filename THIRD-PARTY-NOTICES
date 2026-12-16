@@ -534,6 +534,23 @@ for unscaled NV12 over USB. The MIT notice is in host/web/static/OpenN3Display-M
 and in the standalone N3 Android executable.
 https://github.com/nitinbngowda/OpenN3Display/blob/016d653b10208eb74a65771df4c1348b0698a79f/device/analog-sdr/n3_analog_disp.c
 
+===================================================================
+N3 Analog / analog-n3 (mods/analog/n3/analog-n3)
+===================================================================
+From TamairNV/analog-n3, commit 9c30240c25d56816880b861e708bebcf296d3dd3:
+https://github.com/TamairNV/analog-n3
+Copyright (c) 2026 TamairNV and analog-n3 contributors.
+The N3 Analog receiver runtime bundles these GPL-3.0-or-later sources: Sparrow2 N3
+AP/CP hooks, s2_sdr_daemon and CVBS decoder, s2_usb3_ctl, die_probe, s2_rf_switch.sh,
+the odji loader and in-goggles mods (analog-menu, sdr-view, display-hook, input-guard,
+switch-aircraft, sounds, background, cal-hide, menu-inject), the N3 boot starter and
+launcher, and the default menu themes. Code originally from OpenDJI (LAP87) remains
+MIT. The full GPL text and the original MIT notice are in
+mods/analog/n3/analog-n3/LICENSE, LICENSE.MIT, mods/LICENSE and mods/NOTICE; no DJI
+firmware, decompiled code or vendor binary is included. TWGlass builds these sources
+with the Android NDK and arm-none-eabi-gcc in host/cli/src/build.ts.
+
+===================================================================
 Manrope (host/web/src/manrope.woff2)
 Copyright 2019 The Manrope Project Authors (https://github.com/googlefonts/manrope)
 SIL Open Font License 1.1. Full text in host/web/static/manrope-OFL.txt.

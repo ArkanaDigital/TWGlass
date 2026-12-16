@@ -16,9 +16,9 @@ export interface Receiver extends Pick<Device, "sh"> {
 }
 
 const block = 512, width = 640, height = 576;
-const read = (start: number, length: number) =>
-  `dd if=${shq(frames)} bs=${block} skip=${start / block} count=${length / block} 2>/dev/null`;
-const readHeader = read(0, block);
+const framePaths = [...new Set([frames, profile.analog.n3Analog.frames])];
+const read = (path: string, start: number, length: number) =>
+  `dd if=${shq(path)} bs=${block} skip=${start / block} count=${length / block} 2>/dev/null`;
 const inactive = "No live N3 receiver. Start the compatible analog receiver on the goggles, then reconnect.";
 
 export function header(bytes: Uint8Array) {
@@ -99,7 +99,18 @@ export function unpackField(data: Uint8Array, rows: number) {
 
 export async function connectReceiver(dev: Receiver) {
   await checkModel(dev);
-  const status = async () => header(await dev.bytes(readHeader));
+  let activePath = framePaths[0];
+  const status = async () => {
+    let last: unknown;
+    for (const path of framePaths) {
+      try {
+        const h = header(await dev.bytes(read(path, 0, block)));
+        activePath = path;
+        return h;
+      } catch (e) { last = e; }
+    }
+    throw last instanceof Error ? last : new Error(inactive);
+  };
   async function live() {
     const first = await status();
     await sleep(120);
@@ -141,7 +152,7 @@ export async function connectReceiver(dev: Receiver) {
         if (!h.picture) throw new Error("No complete NTSC or PAL frame.");
         const size = width * h.rows * 4;
         const start = block + 16 * width * 4 + h.slot * width * height * 4;
-        const data = await dev.bytes(`${read(start, size)}; ${readHeader}`);
+        const data = await dev.bytes(`${read(activePath, start, size)}; ${read(activePath, 0, block)}`);
         if (data.length !== size + block) throw new Error("Incomplete frame transfer.");
         const after = data.subarray(size);
         header(after);

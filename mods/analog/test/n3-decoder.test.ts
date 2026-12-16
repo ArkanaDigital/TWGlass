@@ -197,6 +197,27 @@ test("SHM3 requires fresh commits and only publishes complete fields from valid 
   } finally { rmSync(shared, { force: true }); rmSync(reader, { force: true }); }
 });
 
+test("N3 panel requests only VIDEO0 for locked fields and releases it on failure", () => {
+  const out = join(dir, "panel"), { panel } = targets.zv300.analog.decoder;
+  ccSanitized(out, "mods/analog/n3/decoder.c", [...flags, "mods/analog/test/n3-panel.c",
+    "-DN3_BUILD", "-DN3_ION=\"ion\"", "-DN3_DISPLAY=\"display\"", "-DN3_BENCH_MS=100",
+    `-DN3_PLANE=${panel.plane}`, `-DN3_WIDTH=${panel.width}`, `-DN3_HEIGHT=${panel.height}`,
+    "-rdynamic", "-Wl,--wrap=dlopen"], ["-ldl"]);
+  const ntsc = pattern(false);
+  for (const [scenario, result] of Object.entries({
+    ntsc: "OK", pal: "OK", busy: "BUSY", other: "PLANE", silent: "NO_SIGNAL",
+    oom: "MEMORY", push: "PUSH", close: "OK",
+  })) {
+    const input = scenario === "silent" ? Buffer.alloc(ntsc.length) : scenario === "pal" ? pattern(true) : ntsc;
+    const r = spawnSync(out, ["panel-phase8"], {
+      input, env: { ...process.env, N3_PANEL_TEST: scenario }, timeout: 5000,
+    });
+    assert.equal(r.status, result === "OK" && scenario !== "close" ? 0 : 4, r.stderr?.toString());
+    assert.equal(r.stdout.toString().trim(),
+      `PANEL ${result} frames=${Number(result === "OK")} cycles=0 cleanup=${scenario === "close" ? "ion" : "ok"}`, scenario);
+  }
+});
+
 test("N3 BT.601 color bars and ARM64 chroma rounding", async t => {
   const src = "mods/analog/test/n3-nv12.c", out = join(dir, "colors");
   ccSanitized(out, src, ["-O3", "-DN3_SCALAR"]);

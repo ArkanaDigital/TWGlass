@@ -166,13 +166,17 @@ export class N3Root {
   private readonly pipe: Pipe;
   private seq = 0xe000;
 
-  private constructor(d: USBDevice, pipe: Pipe, target: RootTarget) {
+  private claimedByUs = false;
+  private released = false;
+
+  private constructor(d: USBDevice, pipe: Pipe, target: RootTarget, claimedByUs = false) {
     for (const k of ["source", "destination", "cmd_set", "cmd_id", "type"] as const)
       if (typeof target[k] !== "number")
         throw new Error(`the contract has no ${k} for this model's log-export handler`);
     this.d = d;
     this.pipe = pipe;
     this.target = target;
+    this.claimedByUs = claimedByUs;
   }
 
   /** Open and claim the DUML pipe. `verify` reads the identity XML first and refuses a
@@ -203,6 +207,32 @@ export class N3Root {
   /** A handler on a pipe the caller already claimed (the enable path's identity read). */
   static attach(d: USBDevice, pipe: Pipe, target: RootTarget): N3Root {
     return new N3Root(d, pipe, target);
+  }
+
+  /** Claim the DUML interface of a device another transport (WebADB) already opened and keeps
+   *  the ADB interface of. Only the DUML interface is released by release(); the caller keeps
+   *  owning the USB device. */
+  static async openShared(d: USBDevice, target: RootTarget, log?: (s: string) => void): Promise<N3Root> {
+    if (!d.opened) throw new Error("the goggles' USB connection is not open");
+    if (!d.configuration) await d.selectConfiguration(1);
+    let last: unknown;
+    for (const pipe of resolvePipes(d, enablePlan(firmware.adb_cmd_id, []).ports)) {
+      try {
+        log?.(`claiming DUML interface ${pipe.iface} (endpoints ${pipe.epOut}/${pipe.epIn})…`);
+        await d.claimInterface(pipe.iface);
+        return new N3Root(d, pipe, target, true);
+      } catch (e) {
+        last = e;
+      }
+    }
+    throw new Error(`could not claim the N3 log-export interface for writing /vendor${last ? ` (${last instanceof Error ? last.message : last})` : ""}; close other programs using the goggles and retry`);
+  }
+
+  /** Release only the interface openShared() claimed; leaves the shared USB device open. */
+  async release(): Promise<void> {
+    if (!this.claimedByUs || this.released) return;
+    this.released = true;
+    try { await this.d.releaseInterface(this.pipe.iface); } catch { /* device re-enumerated */ }
   }
 
   /** Run one command line through the handler (the contract's dedup prefix is added). */
@@ -246,6 +276,7 @@ export class N3Root {
   }
 
   async close(): Promise<void> {
+    this.released = true;
     try { await this.d.close(); } catch { /* re-enumerating */ }
   }
 }

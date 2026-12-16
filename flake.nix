@@ -44,6 +44,7 @@
               nodejs_24
               pnpm_12
               android-tools
+              gcc-arm-embedded
               gh
               git
               pkg-config
@@ -76,7 +77,7 @@
           common = {
             inherit version pnpmDeps;
             src = self;
-            nativeBuildInputs = [ pkgs.nodejs_24 pkgs.pnpm_12 pkgs.pnpmConfigHook ];
+            nativeBuildInputs = [ pkgs.nodejs_24 pkgs.pnpm_12 pkgs.pnpmConfigHook pkgs.gcc-arm-embedded ];
             ANDROID_NDK_HOME = ndkPath pkgs;
           };
           bundle = pkgs.stdenvNoCC.mkDerivation (common // {

@@ -25,7 +25,15 @@ _Static_assert(CVBS_OUT_W % 16 == 0 && CVBS_OUT_H_MAX % 2 == 0, "NV12 field dime
 static uint8_t picture[CVBS_OUT_W * CVBS_OUT_H_MAX * 3 / 2];
 static unsigned pos, lines, good, previous, height;
 
+#ifdef N3_BUILD
+#include "panel.h"
+static int panel, live;
+#endif
+
 static int send_field(unsigned rows) {
+#ifdef N3_BUILD
+    if (panel) return panel_present(picture, rows, live);
+#endif
     if (!rows) {
         if (fwrite("NONE", 1, 4, stdout) != 4) return 4;
     } else {
@@ -134,15 +142,15 @@ static int preview(int fd, const struct v4l2_sdr_format *fmt) {
     }
 }
 
-int main(int argc, char **argv) {
-    if (argc != 2) return 2;
-    if (!strcmp(argv[1], "probe-shared")) return shared_video(1);
-    if (!strcmp(argv[1], "preview-shared")) return shared_video(0);
-    if (!strcmp(argv[1], "fms8")) return fms8_recording(0);
-    if (!strcmp(argv[1], "fms8-ap")) return fms8_recording(1);
+static int decode(const char *mode) {
+    if (!strcmp(mode, "probe-shared")) return shared_video(1);
+
+    if (!strcmp(mode, "preview-shared")) return shared_video(0);
+    if (!strcmp(mode, "fms8")) return fms8_recording(0);
+    if (!strcmp(mode, "fms8-ap")) return fms8_recording(1);
     fm_cvbs_init(&demod, N3_RATE, 1);
-    int probe = !strcmp(argv[1], "probe");
-    if (probe || !strcmp(argv[1], "preview")) {
+    int probe = !strcmp(mode, "probe");
+    if (probe || !strcmp(mode, "preview")) {
         int fd = open(N3_SOURCE, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
         struct v4l2_sdr_format fmt = {0};
         unsigned rate = 0;
@@ -152,8 +160,8 @@ int main(int argc, char **argv) {
         if (fd >= 0) close(fd);
         return rc;
     }
-    const int iq = !strcmp(argv[1], "cs16");
-    if (!iq && strcmp(argv[1], "phase8")) return 2;
+    const int iq = !strcmp(mode, "cs16");
+    if (!iq && strcmp(mode, "phase8")) return 2;
     // Raw ADB exec cannot half-close stdin. Read exactly one window.
     do {
         unsigned n = WINDOW - pos < CVBS_PIECE ? WINDOW - pos : CVBS_PIECE;
@@ -161,4 +169,18 @@ int main(int argc, char **argv) {
         if (process(n, iq)) return 4;
     } while (pos);
     return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 2) return 2;
+#ifdef N3_BUILD
+    if (!strncmp(argv[1], "panel-", 6)) {
+        const char *mode = argv[1] + 6;
+        if (!strncmp(mode, "probe", 5)) return 2;
+        panel = 1;
+        live = !strcmp(mode, "preview") || !strcmp(mode, "preview-shared");
+        return panel_finish(decode(mode), live);
+    }
+#endif
+    return decode(argv[1]);
 }

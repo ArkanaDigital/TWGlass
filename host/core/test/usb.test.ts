@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { enablePlan, frame } from "../src/duml.ts";
 import { device, firmware } from "../src/contract.ts";
-import { enableAdb, resolvePipes, stockIdentity } from "../src/usb.ts";
+import { enableAdb, N3Root, resolvePipes, stockIdentity } from "../src/usb.ts";
+import { rootTarget } from "../src/targets.ts";
 
 type If = { n: number; cls: [number, number, number]; eps: [number, "in" | "out"][] };
 function fakeDevice(ifs: If[]): USBDevice {
@@ -153,6 +154,23 @@ test("stock mode: interface 4 with endpoints 4 OUT / 5 IN", () => {
     bulkIf(3, 3, 4), bulkIf(4, 4, 5), bulkIf(5, 5, 6), bulkIf(6, 6, 7), bulkIf(7, 7, 8),
   ]);
   assert.deepEqual(resolvePipes(d, ports)[0], { iface: 4, epOut: 4, epIn: 5 });
+});
+
+test("an already-open N3 device shares its DUML interface without closing the ADB transport", async () => {
+  const claims: number[] = [], releases: number[] = [];
+  let closed = 0;
+  const usb = Object.assign(fakeDevice([bulkIf(4, 4, 5), bulkIf(8, 9, 9, [0xff, 0x42, 1])]), {
+    vendorId: device.usb.vid, opened: true,
+    async claimInterface(n: number) { claims.push(n); },
+    async releaseInterface(n: number) { releases.push(n); },
+    async close() { closed++; },
+    async selectConfiguration() {},
+  });
+  const root = await N3Root.openShared(usb as unknown as USBDevice, rootTarget("zv300")!);
+  assert.deepEqual(claims, [4]);
+  await root.release();
+  assert.deepEqual(releases, [4]);
+  assert.equal(closed, 0);
 });
 
 test("tinkerglass mode: interface 4 keeps DUML but its endpoints move to 5 / 5", () => {

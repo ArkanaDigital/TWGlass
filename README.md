@@ -21,7 +21,7 @@ or push the joystick left from the home screen. [Preview the menu and reception 
 | Device setup | What runs | Requirements |
 |---|---|---|
 | Goggles 3 | TWGlass installer and on-device mods | Firmware `01.00.1600` |
-| [Goggles N3](docs/images/screenshots/n3.png) · experimental | Firmware check, USB debugging (session or every boot), standalone decoder, conditional USB preview | Build `29024` (`01.00.0900`). Decoder installation and synthetic video tested on one N3. Live radio reception unverified. |
+| [Goggles N3](docs/images/screenshots/n3.png) · experimental | Firmware check, USB debugging (session or every boot), N3 Analog receiver (internal radio, CP Fusion antennas, in-goggles menu/display, boot auto-start), standalone decoder and USB preview | Build `29024` (`01.00.0900`). Decoder installation and synthetic video tested on one N3. N3 Analog bundles the TamairNV/analog-n3 runtime; host/build tests cover the installer, not a physical N3 run of this integration. |
 | [Goggles 2](docs/images/screenshots/g2.png) · experimental | Root ADB, PC Display over stock DJI Virtual Flight | USB debugging from the site or `tg adb` writes the marker the boot reads (V01.05 only; DJI's updater then does not see the goggles). PC Display: desktop Chrome or Edge, H.264 encoding, USB data cable |
 
 On a stock N3 open **Firmware and USB debugging**. **Enable USB debugging** switches it
@@ -32,11 +32,32 @@ the decoder in temporary storage and checks synthetic NTSC and PAL signals. Test
 `.cs16` or `.phase8` recording, or a 10.24 or 15.36 MS/s [analog-n3](https://github.com/TamairNV/analog-n3) `.bbd` capture.
 These tests run without installing OpenN3Display. Leave the aircraft off for these checks.
 
-**Start preview** needs a preconfigured V4L2 SDR or an active SHM3 video source such as analog-n3.
-The read-only bench preview uses WebCodecs in Chrome or Edge. TWGlass cannot start or tune
-the N3 radio or put video on the goggles display on its own. [Bench limits and removal](docs/safety.md#n3-decoder).
+### N3 Analog receiver
 
-Under **Already running OpenN3Display?**, **Connect receiver** uses an active [OpenN3Display](https://github.com/nitinbngowda/OpenN3Display) SHM3 session.
+With **Connect N3** active, the **N3 Analog receiver** card installs the internal analog receiver
+from the vendored [TamairNV/analog-n3](https://github.com/TamairNV/analog-n3) stack: the volatile
+Sparrow2 AP/CP RAM hooks (rx-only; both Fusion antennas, `DUAL 2+3`), the ARM64 CVBS/display
+daemon, the in-goggles Cascade menu and the Switch Aircraft display mods. Choose a band, channel
+and antenna in the goggles (hold stick UP or press OK over the picture), tune or return to DJI O4
+from the web card too, and use the goggles' **EXIT TO DJI O4** / BACK item.
+
+- **Install receiver (RAM)** writes the flat runtime files to `/vendor` and state to
+  `/data/local/tmp/odji`, starts the modded UI and daemon now, and leaves the boot files alone; a
+  power-cycle returns to the stock boot and radio.
+- **Install + boot auto-start** also installs `/vendor/b.so` and `/vendor/odji_boot.sh` and patches
+  `/vendor/lib64/gps.default.so` (14 bytes, MD5-gated on the stock `01.00.0900` file). The stock
+  file is downloaded to your computer and kept on the goggles. **Remove** restores it; the **boot
+  kill switch** skips the boot hook without uninstalling. `/system` is never written.
+- The decoder and browser preview also read the receiver's SHM3 feed at `/data/local/tmp/o/shm`.
+  [N3 Analog safety and limits](docs/safety.md#n3-analog-receiver).
+
+**Start preview** needs a preconfigured V4L2 SDR or an active SHM3 video source such as analog-n3.
+The read-only bench preview uses WebCodecs in Chrome or Edge. The stand-alone bench decoder does
+not tune the radio or put video on the goggles display; use the N3 Analog receiver for those.
+[Bench limits and removal](docs/safety.md#n3-decoder).
+
+Under **OpenN3Display or the N3 Analog receiver running?**, **Connect receiver** uses an active
+[OpenN3Display](https://github.com/nitinbngowda/OpenN3Display) or N3 Analog SHM3 session.
 **Apply** requests the selected channel, video standard and antenna for that session.
 **Snapshot** reads a single frame into the page. Disconnecting leaves the receiver running.
 
@@ -67,7 +88,8 @@ unchanged until you choose to install an update.
 ### Run locally
 
 Use Node.js 24 or newer, pnpm and Git.
-Building the device bundle requires the Android NDK. With an authenticated GitHub CLI,
+Building the device bundle requires the Android NDK, and building the N3 Analog receiver bundle
+also requires `arm-none-eabi-gcc` (Arm GNU Toolchain). With an authenticated GitHub CLI,
 the launcher can fetch a matching CI bundle when one is available.
 
 ```sh

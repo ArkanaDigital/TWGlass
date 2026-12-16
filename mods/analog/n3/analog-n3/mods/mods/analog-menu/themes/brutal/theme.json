@@ -1,0 +1,18 @@
+{
+  "name": "Brutal",
+  "text": "#FFFFFF",
+  "data": "#FFFFFF",
+  "accent": "#FFE600",
+  "ground": "#0A0A0A",
+  "quiet": "#A0A0A0",
+  "border": "#FFFFFF",
+  "line": "#3A3A3A",
+  "bg_alpha": 255,
+  "panel": { "x": 300, "y": 90, "w": 1320, "h": 900 },
+  "font_scale": 2,
+  "radius": 0,
+  "border_w": 4,
+  "shadow": 1,
+  "select_fill": 1,
+  "header_fill": 1
+}

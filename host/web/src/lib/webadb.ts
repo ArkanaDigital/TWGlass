@@ -6,7 +6,8 @@ import AdbWebCredentialStore from "@yume-chan/adb-credential-web";
 import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager, type AdbDaemonWebUsbConnection } from "@yume-chan/adb-daemon-webusb";
 import { ConcatBufferStream, ReadableStream } from "@yume-chan/stream-extra";
 import { device as contract, type FirmwareInfo } from "#core/contract.ts";
-import { targets } from "#core/targets.ts";
+import { rootTarget, targets } from "#core/targets.ts";
+import { N3Root } from "#core/usb.ts";
 import { parseRc, sleep, wrapRc, type Device, type ShellResult } from "#core/device.ts";
 import { connected } from "#core/selinux.ts";
 
@@ -118,10 +119,21 @@ export class WebAdbDevice implements Device {
     if (!d) throw new Error(`Select ${label} with an authorized ADB session.`);
     const adb = await open(d);
     const dev = new WebAdbDevice(adb, d.serial, d.raw);
+    let rootSession: N3Root | undefined;
+    const root = async (command: string) => {
+      if (!rootSession) {
+        const target = rootTarget("zv300");
+        if (!target || target.transport !== "blackbox") throw new Error("The contract has no N3 log-export handler.");
+        rootSession = await N3Root.openShared(dev.usb, target);
+      }
+      return rootSession.run(command);
+    };
     return {
       sh: (cmd: string) => dev.sh(cmd),
       bytes: (cmd: string) => adb.subprocess.noneProtocol.spawnWait(cmd),
       push: (path: string, data: Uint8Array, mode?: number) => dev.push(path, data, mode),
+      pull: (path: string) => dev.pull(path),
+      root,
       async *stream(cmd: string, signal: AbortSignal) {
         const proc = await adb.subprocess.noneProtocol.spawn(cmd);
         const reader = proc.output.getReader();
@@ -159,7 +171,11 @@ export class WebAdbDevice implements Device {
           await proc.kill();
         }
       },
-      close: () => dev.close(),
+      async close() {
+        await rootSession?.release();
+        rootSession = undefined;
+        await dev.close();
+      },
     };
   }
 
@@ -170,9 +186,15 @@ export class WebAdbDevice implements Device {
   async push(path: string, data: Uint8Array, mode = 0o644): Promise<void> {
     const sync = await this.adb.sync();
     try {
+      const chunk = targets.zv300.analog.decoder.usbChunkBytes;
+      const parts: Uint8Array[] = [];
+      if (!data.length) parts.push(data);
+      for (let i = 0; i < data.length; i += chunk) parts.push(data.slice(i, i + chunk));
       await sync.write({
         filename: path,
-        file: new ReadableStream<Uint8Array>({ start(c) { c.enqueue(data); c.close(); } }),
+        file: new ReadableStream<Uint8Array>({
+          start(c) { for (const p of parts) c.enqueue(p); c.close(); },
+        }),
         permission: mode,
       });
     } finally {

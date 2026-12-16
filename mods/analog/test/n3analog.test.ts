@@ -1,0 +1,296 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { sha256Hex } from "#core/bundle.ts";
+import type { RootReply } from "#core/blackbox.ts";
+import { targets } from "#core/targets.ts";
+import {
+  appendAnalogCommands, inspectAnalog, installAnalog, n3AnalogConfig as cfg, removeAnalog, returnToDji,
+  setKillSwitch, tuneAnalog, validateAnalogManifest, type AnalogEntry, type AnalogManifest,
+} from "../web/n3analog.ts";
+import { md5Hex, patchGpsDefaultSoWith } from "../web/n3gps.ts";
+
+const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+
+test("N3 analog bundle validation rejects another target, firmware or unsafe paths", () => {
+  assert.throws(() => validateAnalogManifest(null), /compatible/);
+  assert.throws(() => validateAnalogManifest({ format: 1, version: "9", target: "zv902", firmware: "01.00.0900", entries: [] }), /compatible/);
+  const entry = { id: "vendor:/vendor/x", path: "x", remote: "/vendor/x", role: "vendor", mode: 0o644, size: 1, sha256: "0".repeat(64) };
+  assert.throws(() => validateAnalogManifest({ format: 1, version: "9", target: "zv300", firmware: "01.00.0900", entries: [{ ...entry, path: "../x" }] }), /Invalid/);
+  assert.throws(() => validateAnalogManifest({ format: 1, version: "9", target: "zv300", firmware: "01.00.0900", entries: [{ ...entry, remote: "/system/x" }] }), /Invalid/);
+  assert.throws(() => validateAnalogManifest({ format: 1, version: "9", target: "zv300", firmware: "01.00.0900", entries: [{ ...entry, role: "state", remote: "/vendor/x" }] }), /Invalid/);
+  assert.throws(() => validateAnalogManifest({ format: 1, version: "9", target: "zv300", firmware: "01.00.0900", entries: [{ ...entry, id: "x", sha256: "bad" }] }), /Invalid/);
+  assert.ok(validateAnalogManifest({ format: 1, version: "9", target: "zv300", firmware: "01.00.0900", entries: [entry] }).entries.length);
+});
+
+test("N3 gps.default.so 14-byte boot hook patch is gated and reversible", () => {
+  assert.equal(md5Hex(new TextEncoder().encode("")), "d41d8cd98f00b204e9800998ecf8427e");
+  assert.equal(md5Hex(new TextEncoder().encode("abc")), "900150983cd24fb0d6963f7d28e17f72");
+  const stock = syntheticGpsElf();
+  const patched = syntheticGpsElf("add");
+  const gates = { stock: md5Hex(stock), patched: md5Hex(patched) };
+  const add = patchGpsDefaultSoWith(stock, "add", gates.stock, gates.patched);
+  assert.equal(md5Hex(add.out), gates.patched);
+  assert.deepEqual([...add.out], [...patched]);
+  const back = patchGpsDefaultSoWith(add.out, "remove", gates.stock, gates.patched);
+  assert.equal(md5Hex(back.out), gates.stock);
+  assert.deepEqual([...back.out], [...stock]);
+  assert.throws(() => patchGpsDefaultSoWith(new Uint8Array(32), "add", gates.stock, gates.patched), /MD5 mismatch/);
+});
+
+test("N3 Analog RAM install stages, verifies, tunes, returns to DJI and removes", async () => {
+  const fake = makeFake();
+  const manifest = testManifest();
+  const fetched: string[] = [];
+  const progress: number[] = [];
+  await installAnalog(fake, manifest, {
+    mode: "ram", launch: false,
+    root: fake.root,
+    fetchBytes: async (entry) => { fetched.push(entry.path); return fake.bundle[entry.path]; },
+    log: (p) => progress.push(p.step),
+  });
+  assert.deepEqual([...new Set(fetched)].sort(), manifest.entries.filter((e) => e.role !== "boot").map((e) => e.path).sort().filter((v, i, a) => a.indexOf(v) === i));
+  assert.equal(readFileSync(join(fake.dir, "vendor/s2_sdr_daemon"), "utf8"), "daemon");
+  assert.equal(statSync(join(fake.dir, "vendor/s2_sdr_daemon")).mode & 0o777, 0o755);
+  assert.equal(readFileSync(join(fake.dir, "vendor/mod_analog_menu.so"), "utf8"), "menu");
+  assert.equal(existsSync(join(fake.dir, "vendor/b.so")), false);
+  assert.equal(existsSync(join(fake.dir, "vendor/odji_boot.sh")), false);
+  assert.equal(readFileSync(join(fake.dir, cfg.stateDir.slice(1), "ui_preload"), "utf8"), cfg.uiPreload);
+  assert.equal(readFileSync(join(fake.dir, cfg.config.slice(1)), "utf8"), cfg.defaultConfig);
+  for (const flag of cfg.flags) assert.equal(existsSync(join(fake.dir, cfg.stateDir.slice(1), flag)), true);
+  assert.equal(existsSync(join(fake.dir, cfg.stateDir.slice(1), "themes/brutal/theme.json")), true);
+  assert.equal(existsSync(join(fake.dir, cfg.stageDir.slice(1))), false);
+  assert.match(readFileSync(join(fake.dir, "proc/mounts"), "utf8"), /\sro[,\s]/);
+  assert.ok(progress.length > 0 && progress.every((s) => s >= 0));
+  assert.ok(fake.rootCommands.every((c) => new TextEncoder().encode(`foo;${c}`).length <= 254));
+
+  let state = await inspectAnalog(fake, manifest);
+  assert.equal(state.installed, true);
+  assert.equal(state.permanent, false);
+  assert.equal(state.running, false);
+  assert.equal(state.version, manifest.version);
+  const target = await tuneAnalog(fake, "R1", "NTSC", "Dual");
+  assert.equal(target.mhz, 5658);
+  assert.equal(readFileSync(join(fake.dir, cfg.commands.slice(1)), "utf8"),
+    "set-mode analog band R ch 1 freq 5658\nset-standard 1\nset-antenna dual\n");
+  await returnToDji(fake);
+  assert.match(readFileSync(join(fake.dir, cfg.commands.slice(1)), "utf8"), /set-mode digital\n$/);
+  await assert.rejects(appendAnalogCommands(fake, ["bad\nline"]), /Invalid/);
+  await assert.rejects(tuneAnalog(fake, "R1\nextra", "Auto", "Dual"), /Invalid/);
+
+  await setKillSwitch(fake, true);
+  state = await inspectAnalog(fake, manifest);
+  assert.equal(state.killSwitch, true);
+  await setKillSwitch(fake, false);
+  assert.equal((await inspectAnalog(fake, manifest)).killSwitch, false);
+
+  writeFileSync(join(fake.dir, cfg.status.slice(1)), "link=1\nsignal_db=-54\ntemp_c=42\nframes=99\nuptime_s=3\nversion=9.2.0\nant_active=DUAL2+3\ntuned_band=4\ntuned_ch=1\n");
+  state = await inspectAnalog(fake, manifest);
+  assert.equal(state.status.link, 1);
+  assert.equal(state.status.signal_db, -54);
+  assert.equal(state.status.ant_active, "DUAL2+3");
+
+  await removeAnalog(fake, manifest, { root: fake.root, settleMs: 0 });
+  state = await inspectAnalog(fake, manifest);
+  assert.equal(state.installed, false);
+  assert.equal(state.permanent, false);
+  assert.equal(existsSync(join(fake.dir, "vendor/s2_sdr_daemon")), false);
+  assert.equal(existsSync(join(fake.dir, cfg.stateDir.slice(1))), false);
+  assert.match(readFileSync(join(fake.dir, "proc/mounts"), "utf8"), /\sro[,\s]/);
+});
+
+test("N3 Analog refuses another model, build, ABI and checksum before writing files", async () => {
+  for (const change of [
+    { identity: ["zv902", "zv902", "29024", "arm64-v8a", "01.00.0900", "", ""] },
+    { identity: ["e3t_zv300", "zv300", "290240", "arm64-v8a", "01.00.0900", "", ""] },
+    { identity: ["e3t_zv300", "zv300", "29024", "armeabi-v7a", "01.00.0900", "", ""] },
+  ]) {
+    const fake = makeFake(change.identity);
+    await assert.rejects(installAnalog(fake, testManifest(), { mode: "ram", root: fake.root, fetchBytes: async () => new Uint8Array() }), /requires|CPU/);
+    assert.equal(fake.pushes.length, 0);
+    assert.equal(fake.rootCommands.length, 0);
+  }
+  const fake = makeFake();
+  const manifest = testManifest();
+  manifest.entries[0].sha256 = "f".repeat(64);
+  await assert.rejects(installAnalog(fake, manifest, { mode: "ram", root: fake.root, fetchBytes: async (e) => fake.bundle[e.path] }), /Checksum/);
+  assert.equal(fake.pushes.length, 0); // the checksum is checked before the upload
+  assert.equal(existsSync(join(fake.dir, "vendor/s2_sdr_daemon")), false);
+});
+
+test("N3 Analog permanent install backs up, patches gps.default.so and restores it on removal", async () => {
+  const fake = makeFake();
+  const stock = syntheticGpsElf();
+  const patched = syntheticGpsElf("add");
+  const gate = { stock: md5Hex(stock), patched: md5Hex(patched) };
+  writeFileSync(join(fake.dir, cfg.gps.slice(1)), stock);
+  const manifest = testManifest();
+  let backup: Uint8Array | undefined;
+  await installAnalog(fake, manifest, {
+    mode: "permanent", launch: false, root: fake.root, gate,
+    fetchBytes: async (e) => fake.bundle[e.path],
+    backup: (b) => { backup = b; },
+  });
+  assert.ok(backup && Buffer.from(backup).equals(Buffer.from(stock)));
+  assert.equal(md5Hex(readFileSync(join(fake.dir, cfg.gps.slice(1)))), gate.patched);
+  assert.equal(readFileSync(join(fake.dir, "vendor/b.so"), "utf8"), "bso");
+  assert.equal(readFileSync(join(fake.dir, "vendor/odji_boot.sh"), "utf8"), "#!/system/bin/sh\nboot\n");
+  assert.equal(md5Hex(readFileSync(join(fake.dir, "data/dji/n3analog-backup/gps.default.so.stock"))), gate.stock);
+  let state = await inspectAnalog(fake, manifest, gate);
+  assert.equal(state.installed, true);
+  assert.equal(state.permanent, true);
+  assert.equal(state.gps, "patched");
+
+  await removeAnalog(fake, manifest, { root: fake.root, settleMs: 0, gate });
+  state = await inspectAnalog(fake, manifest, gate);
+  assert.equal(state.installed, false);
+  assert.equal(state.permanent, false);
+  assert.equal(state.gps, "stock");
+  assert.deepEqual([...readFileSync(join(fake.dir, cfg.gps.slice(1)))], [...stock]);
+  assert.equal(existsSync(join(fake.dir, "vendor/b.so")), false);
+});
+
+test("N3 Analog permanent install rejects an unexpected gps.default.so and leaves /vendor ro", async () => {
+  const fake = makeFake();
+  writeFileSync(join(fake.dir, cfg.gps.slice(1)), new TextEncoder().encode("not the stock file"));
+  await assert.rejects(installAnalog(fake, testManifest(), {
+    mode: "permanent", launch: false, root: fake.root,
+    fetchBytes: async (e) => fake.bundle[e.path],
+  }), /Unexpected/);
+  assert.match(readFileSync(join(fake.dir, "proc/mounts"), "utf8"), /\sro[,\s]/);
+  assert.equal(existsSync(join(fake.dir, "vendor/s2_sdr_daemon")), false);
+  assert.equal(existsSync(join(fake.dir, cfg.stageDir.slice(1))), false);
+});
+
+function entry(role: AnalogEntry["role"], path: string, data: string, mode = 0o644): AnalogEntry & { data: string } {
+  const bytes = new TextEncoder().encode(data);
+  const remote = role === "vendor" || role === "boot" ? `/vendor/${path}`
+    : role === "theme" ? `${cfg.stateDir}/${path}` : `${cfg.stateDir}/${path}`;
+  return { id: `${role}:${remote}:${path}`, path, remote, role, mode, size: bytes.length, sha256: sha256(bytes), data };
+}
+
+interface TestManifest extends Omit<AnalogManifest, "entries"> { entries: (AnalogEntry & { data: string })[] }
+
+function testManifest(): TestManifest {
+  const boot = "#!/system/bin/sh\nboot\n";
+  return {
+    format: 1, version: "9.2.0", target: "zv300", firmware: "01.00.0900",
+    entries: [
+      entry("vendor", "s2_sdr_daemon", "daemon", 0o755),
+      entry("vendor", "libodji_loader.so", "loader"),
+      entry("vendor", "mod_analog_menu.so", "menu"),
+      entry("boot", "b.so", "bso", 0o755),
+      entry("boot", "odji_boot.sh", boot, 0o755),
+      entry("state", "odji_boot.sh", boot, 0o755),
+      entry("state", "s2_rf_switch.sh", "#!/system/bin/sh\n", 0o755),
+      entry("state", "s2_ap_hook_cp.bin", "ap-hook"),
+      entry("state", "s2_cp_hook_n3.bin", "cp-hook"),
+      entry("theme", "themes/brutal/theme.json", "{}"),
+    ],
+  };
+}
+
+/** A minimal ELF64 with PT_LOAD + PT_DYNAMIC, DT_STRTAB and DT_SONAME "gps.default.so". */
+function syntheticGpsElf(patch?: "add"): Uint8Array {
+  const b = new Uint8Array(0x300);
+  const v = new DataView(b.buffer);
+  b.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1], 0);
+  v.setBigUint64(0x20, 0x40n, true); // e_phoff
+  v.setUint16(0x36, 56, true); // e_phentsize
+  v.setUint16(0x38, 2, true); // e_phnum
+  // PT_LOAD: file 0x100..0x300 maps vaddr 0x1000..0x1200
+  v.setUint32(0x40, 1, true);
+  v.setBigUint64(0x48, 0x100n, true);
+  v.setBigUint64(0x50, 0x1000n, true);
+  v.setBigUint64(0x60, 0x200n, true);
+  // PT_DYNAMIC at file 0x180 (vaddr 0x1080), 3 entries
+  const ph = 0x40 + 56;
+  v.setUint32(ph, 2, true);
+  v.setBigUint64(ph + 8, 0x180n, true);
+  v.setBigUint64(ph + 16, 0x1080n, true);
+  v.setBigUint64(ph + 32, 48n, true);
+  // strings at file 0x200 (vaddr 0x1100)
+  const oldStr = new TextEncoder().encode("gps.default.so\0");
+  const newStr = new TextEncoder().encode("/vendor/b.so\0\0\0");
+  b.set(oldStr, 0x200);
+  if (patch) b.set(newStr, 0x200);
+  // dynamic entries
+  v.setBigInt64(0x180, 5n, true); v.setBigUint64(0x188, 0x1100n, true); // DT_STRTAB
+  v.setBigInt64(0x190, patch ? 1n : 14n, true); v.setBigUint64(0x198, 0n, true); // DT_SONAME / DT_NEEDED
+  v.setBigInt64(0x1a0, 0n, true);
+  return b;
+}
+
+function makeFake(identity = ["e3t_zv300", "zv300", "29024", "arm64-v8a", "01.00.0900", "", ""]) {
+  const root = mkdtempSync(join(tmpdir(), "tg-n3a-"));
+  mkdirSync(join(root, "proc"), { recursive: true });
+  mkdirSync(join(root, "vendor/lib64"), { recursive: true });
+  writeFileSync(join(root, "proc/mounts"), "tmpfs /vendor ext4 ro,seclabel 0 0\n");
+  writeFileSync(join(root, "vendor/lib64/gps.default.so"), "stock-placeholder");
+  const mount = (rw: boolean) => writeFileSync(join(root, "proc/mounts"), `tmpfs /vendor ext4 ${rw ? "rw" : "ro"},seclabel 0 0\n`);
+  const local = (cmd: string) => cmd
+    .replaceAll("/proc/mounts", join(root, "proc/mounts"))
+    .replaceAll("/data/local/tmp", join(root, "data/local/tmp"))
+    .replaceAll("/data/dji", join(root, "data/dji"))
+    .replaceAll("/vendor", join(root, "vendor"));
+  const pushes: string[] = [], rootCommands: string[] = [];
+  const fake = {
+    dir: root, pushes, rootCommands,
+    running: false,
+    bundle: Object.fromEntries(testManifest().entries.map((e) => [e.path, new TextEncoder().encode(e.data)])),
+    async push(path: string, data: Uint8Array) {
+      pushes.push(path);
+      const p = local(path);
+      mkdirSync(join(p, ".."), { recursive: true });
+      writeFileSync(p, data, { mode: 0o644 });
+    },
+    async pull(path: string) {
+      return new Uint8Array(readFileSync(local(path)));
+    },
+    async sh(cmd: string) {
+      if (cmd.startsWith("getprop")) return { code: 0, out: identity.join("\n") };
+      if (cmd === "mount -o remount,rw /vendor") { mount(true); return { code: 0, out: "" }; }
+      if (cmd === "mount -o remount,ro /vendor") { mount(false); return { code: 0, out: "" }; }
+      if (cmd.startsWith("pidof s2_sdr_daemon")) return { code: 0, out: fake.running ? "1" : "0" };
+      const m = cmd.match(/^test "\$\(sha256sum < '(.+)' \| cut -c1-64\)" = ([0-9a-f]{64})$/);
+      if (m) {
+        const p = local(m[1]);
+        const got = existsSync(p) ? sha256(new Uint8Array(readFileSync(p))) : "";
+        return { code: got === m[2] ? 0 : 1, out: "" };
+      }
+      if (cmd.startsWith("md5sum ")) {
+        const paths = [...cmd.matchAll(/'([^']+)'/g)].map((x) => x[1]);
+        const list = paths.length ? paths : cmd.slice(7).trim().split(/\s+/);
+        const out = list.flatMap((path) => {
+          const p = local(path);
+          return existsSync(p) ? [`${md5Hex(new Uint8Array(readFileSync(p)))}  ${path}`] : [];
+        }).join("\n");
+        return { code: out ? 0 : 1, out };
+      }
+      if (cmd.startsWith("sha256sum ")) {
+        const paths = [...cmd.matchAll(/'([^']+)'/g)].map((x) => x[1]);
+        const list = paths.length ? paths : cmd.slice(10).trim().split(/\s+/);
+        const out = list.flatMap((path) => {
+          const p = local(path);
+          return existsSync(p) ? [`${sha256(new Uint8Array(readFileSync(p)))}  ${path}`] : [];
+        }).join("\n");
+        return { code: 0, out };
+      }
+      const r = spawnSync("sh", ["-c", local(cmd)], { encoding: "utf8" });
+      return { code: r.status ?? -1, out: r.stdout ?? "" };
+    },
+    async root(cmd: string): Promise<RootReply> {
+      rootCommands.push(cmd);
+      if (cmd.startsWith("(sh ")) return "ran";
+      if (cmd === "sync") return "ran";
+      const mapped = local(cmd);
+      const r = spawnSync("sh", ["-c", mapped], { encoding: "utf8" });
+      return r.status === 0 ? "ran" : "failed";
+    },
+  };
+  return fake;
+}

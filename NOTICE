@@ -23,5 +23,10 @@ Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
 
 Licensed under the GNU Affero General Public License v3.0 or later. See LICENSE.
 
+The optional N3 Analog receiver runtime in mods/analog/n3/analog-n3 is from
+TamairNV/analog-n3 (https://github.com/TamairNV/analog-n3, commit 9c30240),
+GPL-3.0-or-later, with original OpenDJI parts under MIT (LAP87); see the license
+files in that directory and THIRD-PARTY-NOTICES.
+
 Not affiliated with, authorized, or endorsed by DJI. DJI, Goggles 3, and related
 product names are trademarks of SZ DJI Technology Co., Ltd.

@@ -41,7 +41,11 @@ static unsigned shared_field(int fd, const shared_header *h) {
 }
 
 static int shared_video(int probe) {
-    const char *paths[] = {N3_SHARED_VIDEO, N3_RECEIVER_VIDEO};
+    const char *paths[] = {N3_SHARED_VIDEO, N3_RECEIVER_VIDEO,
+#ifdef N3_ANALOG_VIDEO
+        N3_ANALOG_VIDEO
+#endif
+    };
     for (unsigned i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
         int fd = open(paths[i], O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
         if (fd < 0) continue;
