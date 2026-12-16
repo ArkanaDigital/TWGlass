@@ -103,11 +103,26 @@ on the device and again when starting. It uses the current channel without chang
 The browser shows up to five fields per second and clears the picture on sync loss.
 Stop the preview before removing the decoder. Use this on the bench only.
 
-No such driver has been confirmed on a physical N3. [DJI's N3 FAQ](https://www.dji.com/goggles-n3/faq)
-lists analog video as unsupported. A missing input leaves recording and synthetic tests available.
+[DJI's N3 FAQ](https://www.dji.com/goggles-n3/faq) lists analog video as unsupported.
 There is no standalone tuning or in-goggles output. Linux tests simulated the driver and signal
-loss. An ARM64 Linux build ran under QEMU and Chrome used simulated USB. The Android binary,
-radio input and N3 USB path still need hardware testing.
+loss. An ARM64 Linux build ran under QEMU and Chrome used simulated USB.
+
+#### Goggles N3 bench check · 2026-12-16
+
+One physical N3 reported firmware `01.00.0900`, build `29024` and `arm64-v8a`. The test used
+an existing USB debugging session, the TWGlass WebUSB libraries under Node and the production
+Android decoder from `ed14b3c`. The uploaded copy matched the published SHA-256 digest.
+
+- **Installer blocked.** The transferred file had mode `0644` despite the requested `0700`.
+  After setting the executable bit on the verified temporary copy, both test patterns passed.
+  The final hard link failed with permission denied. The web installation did not complete.
+- **Decoder passed in temporary storage.** Three synthetic PHASE8 runs per standard returned
+  identical fields within each standard. One synthetic CS16 run per standard also passed the
+  sync and luminance checks. NTSC returned 640×240 and PAL 640×288 NV12 fields. A flat input
+  returned `NONE`. The test removed its temporary files.
+- **Live reception unverified.** No V4L2 SDR node was visible to the session and the decoder
+  probe returned `UNAVAILABLE`. The test did not verify reception, live preview, in-goggles
+  display or camera-to-eye latency.
 
 ## TWGlass bench check · 2026-12-14
 
