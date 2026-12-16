@@ -102,6 +102,8 @@ static void confirmations(void) {
 }
 
 static void snapshots(void) {
+    focus(AM_CAT_SYSTEM, R_STARTUP);
+    assert(KEY(OK) == AM_RES_NONE && !ui.dirty && !settings.startup);
     focus(AM_CAT_ANALOG, R_QUICK);
     status.log_scanned = 1;
     am_status_parse("tuned_band=5\ntuned_ch=6\nrecording=1\narmed=1\nscan_mask=8000000000000000000001\n", &status);

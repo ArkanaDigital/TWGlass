@@ -10,7 +10,7 @@ static am_settings_t settings;
 static am_status_t status;
 
 static const char *const scenes[] = {
-    "rail", "mods", "analog", "picker", "hud", "audio", "display", "grid", "stats", "quick", "logs", "system",
+    "rail", "mods", "analog", "picker", "hud", "audio", "display", "grid", "stats", "quick", "logs", "system", "home",
 };
 
 static int row(int cat, int id) {
@@ -25,6 +25,10 @@ static am_ui_t scene(const char *name) {
     am_ui_t ui = { .cat = AM_CAT_ANALOG, .depth = AM_DEPTH_SUB,
                    .chan_band = settings.band, .chan_ch = settings.channel };
     if (!strcmp(name, "rail")) { ui.depth = AM_DEPTH_RAIL; ui.cat = AM_CAT_HOME; }
+    if (!strcmp(name, "home")) {
+        ui.cat = AM_CAT_HOME;
+        ui.sub_row[ui.cat] = row(ui.cat, R_TEMP);
+    }
     if (!strcmp(name, "mods")) ui.cat = AM_CAT_MODS;
     if (!strcmp(name, "logs")) ui.cat = AM_CAT_LOGS;
     if (!strcmp(name, "system")) ui.cat = AM_CAT_SYSTEM;
@@ -63,6 +67,17 @@ static void check(am_ui_t ui) {
         am_draw(reference, AM_FRAME_W, &theme, &settings, &status, &ui, 0);
         assert(!memcmp(frame, reference, sizeof frame));
         if (ui.depth == AM_DEPTH_RAIL) assert(frame[500*AM_FRAME_W + (side ? 1220 : 700)] == 0);
+        if (ui.cat == AM_CAT_HOME) {
+            int x = am_rail_rect(&settings).x + AM_RAIL_W/2 + 38;
+            int dot = (AM_TOP_Y + 174 - 42)*AM_FRAME_W + x;
+            uint32_t normal = frame[dot];
+            int saved = status.temp_c;
+            status.temp_c = TG_TEMP_CHIP_HOT;
+            memset(frame, 0, sizeof frame);
+            draw(&ui);
+            assert(frame[dot] != normal && frame[dot] == am_mix_rgb(normal, 0xffff6464u, 255));
+            status.temp_c = saved;
+        }
         int pixels = 0;
         for (int y = 0; y < AM_FRAME_H; ++y)
             for (int x = 0; x < AM_FRAME_W; ++x) if (frame[y*AM_FRAME_W + x]) {

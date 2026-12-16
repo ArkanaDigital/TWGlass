@@ -127,7 +127,7 @@ typedef struct {
     int scale_native;    /* 0 FULL 1080 (smooth 2.25x, 1440x1080), 1 NATIVE 2X (exact 1280x960 crisp, NTSC) */
     int antenna;         /* 0 AUTO, 1 ANT2, 2 ANT3, 3 RX0, 4 RX1, 5 DUAL MRC (ANT2+3) */
     int gain;            /* 0 AUTO, 1..10 */
-    int startup;         /* 0 ALWAYS DIGITAL, 1 REMEMBER */
+    int startup;         /* legacy preference, preserved on save; N3 starts in digital mode */
 
     /* Display & UI */
     int menu_side;       /* 0 LEFT, 1 RIGHT */
@@ -1019,7 +1019,7 @@ enum {
     /* Warnings & QoL */
     R_HIDE_CAL, R_STARTUP,
     /* System & Logs */
-    R_CLEAN_LOGS, R_STATS, R_DIAG, R_SD_SAFE_INFO, R_ABOUT, R_QUICK, R_SIGNAL, R_FPS,
+    R_CLEAN_LOGS, R_STATS, R_DIAG, R_SD_SAFE_INFO, R_ABOUT, R_QUICK, R_SIGNAL, R_FPS, R_TEMP,
     R_BANDWIDTH, R_PRESET, R_CLICK, R_HOLD, R_TEMPORAL,
     R_OPEN_ANALOG, R_OPEN_HUD, R_OPEN_AUDIO, R_OPEN_DISPLAY, R_OPEN_WARNINGS
 };
@@ -1055,14 +1055,14 @@ static const char *const AM_PRESETS[] = { "Custom", "Auto", "Sharp", "Rescue" };
 static const char *const AM_CLICKS[] = { "Auto", "Single samples", "Median 3", "Median 5" };
 
 static const int AM_CAT_ROWS[AM_CAT_COUNT][25] = {
-    { R_QUICK, R_STARTUP, R_ANTENNA, R_ASPECT, R_PRESET, R_HUD_SIDE,
-      R_HUD_SIZE, R_CLICK, R_HOLD, R_TEMPORAL, R_BANDWIDTH, R_VIDEO_MODE, R_SAT, R_DEINTERLACE,
+    { R_QUICK, R_BANDWIDTH, R_ANTENNA, R_ASPECT, R_PRESET, R_HUD_SIDE,
+      R_HUD_SIZE, R_CLICK, R_HOLD, R_TEMPORAL, R_VIDEO_MODE, R_SAT, R_DEINTERLACE,
       R_CH_GRID, R_SEARCH, R_BAND, R_CHANNEL, R_GAIN, R_STANDARD, R_FINE, R_DVR_REC, R_MODE, -1 },
     { R_HUD_SIDE, R_HUD_LAYOUT, R_HUD_FONT, R_HUD_SIZE, R_HUD_COLOR, R_TOP_BAR, -1 },
     { R_DJI_BEEPS, R_DJI_WARNS, R_ODJI_BEEPS, R_VOL_SLIDER, R_SOUND_PACK, R_SILENT_PRESET, -1 },
     { R_THEME, R_NIGHT_STOCK, R_MENU_SIDE, R_HOME_BG, R_IDLE_BG, R_BRIGHT, -1 },
     { R_DJI_WARNS, R_HIDE_CAL, -1 },
-    { R_QUICK, R_SIGNAL, R_FPS, R_DVR_REC, R_MODE, -1 },
+    { R_QUICK, R_SIGNAL, R_FPS, R_TEMP, R_DVR_REC, R_MODE, -1 },
     { R_OPEN_ANALOG, R_OPEN_HUD, R_OPEN_AUDIO, R_OPEN_DISPLAY, R_OPEN_WARNINGS, -1 },
     { R_STATS, R_DIAG, R_CLEAN_LOGS, -1 },
     { R_STARTUP, R_MENU_SIDE, R_THEME, R_SD_SAFE_INFO, R_ABOUT, -1 }
@@ -1103,6 +1103,7 @@ static am_row_meta_t am_row_meta(int id, const am_settings_t *s, const am_status
     case R_OPEN_ANALOG: case R_OPEN_HUD: case R_OPEN_AUDIO: case R_OPEN_DISPLAY: case R_OPEN_WARNINGS:
         return (am_row_meta_t){ AM_CAT_NAMES[id - R_OPEN_ANALOG], AM_RK_ACTION, 0 };
     case R_SIGNAL:        return (am_row_meta_t){ "Signal", AM_RK_INFO, 0 };
+    case R_TEMP:          return (am_row_meta_t){ "Chip temperature", AM_RK_INFO, 0 };
     case R_FPS:           return (am_row_meta_t){ "Frame rate", AM_RK_INFO, 0 };
     case R_QUICK:         return (am_row_meta_t){ "Band and channel", AM_RK_ACTION, 0 };
     case R_MODE:          return (am_row_meta_t){ s->mode ? "Exit Analog" : "Start Analog", AM_RK_ACTION, s->mode ? 1 : 0 };
@@ -1147,7 +1148,7 @@ static am_row_meta_t am_row_meta(int id, const am_settings_t *s, const am_status
     case R_BRIGHT:        return (am_row_meta_t){ "Glass opacity", AM_RK_CHOICE, 0 };
 
     case R_HIDE_CAL:      return (am_row_meta_t){ "O4 calibration notice", AM_RK_CHOICE, 0 };
-    case R_STARTUP:       return (am_row_meta_t){ "Remember last mode", AM_RK_TOGGLE, 0 };
+    case R_STARTUP:       return (am_row_meta_t){ "Power-on mode", AM_RK_INFO, 0 };
 
     case R_CLEAN_LOGS:    return (am_row_meta_t){ "Clear internal logs", AM_RK_ACTION, 0 };
     case R_STATS:         return (am_row_meta_t){ "Live stats", AM_RK_ACTION, 0 };
@@ -1178,7 +1179,6 @@ static int am_row_toggle_state(int id, const am_settings_t *s)
     case R_ODJI_BEEPS:  return s->odji_menu_beeps;
     case R_NIGHT_STOCK: return s->night_stock_ui;
     case R_MENU_SIDE:   return s->menu_side;
-    case R_STARTUP:     return s->startup;
     default:            return 0;
     }
 }
@@ -1274,7 +1274,7 @@ static void am_row_value(int id, const am_settings_t *s, const am_status_t *st,
     case R_BRIGHT:        snprintf(buf, n, "%+d", s->brightness); return;
 
     case R_HIDE_CAL:      snprintf(buf, n, "%s", AM_CAL_MODE_NAMES[am_clampi(s->hide_cam_cal, 0, 2)]); return;
-    case R_STARTUP:       snprintf(buf, n, "%s", s->startup ? "REMEMBER" : "DIGITAL"); return;
+    case R_STARTUP:       snprintf(buf, n, "DJI O4"); return;
 
     case R_CLEAN_LOGS:
         if (!st->log_scanned) snprintf(buf, n, "CLEAN NOW");
@@ -2116,6 +2116,9 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
     am_draw_glass_box(fb, stride, rail, t, base_alpha, t->border, 78);
     am_brand(fb, stride, rail.x+22, rail.y+30, t->header_fill ? t->ground : t->accent);
     am_label(fb, stride, rail.x+82, rail.y+42, "TWGlass", 2, am_hdr_text(t), rail.w-86);
+    char temp[24];
+    uint32_t tc = am_temperature(st, t, temp, sizeof temp);
+    int warn = st->temp_c >= TG_TEMP_CHIP_WARM && st->temp_c <= TG_TEMP_MAX_C;
     for (int i = AM_CAT_HOME; i < AM_CAT_COUNT; ++i) {
         int cy = rail.y+174+(i-AM_CAT_HOME)*174, cx = rail.x+rail.w/2;
         int active = i == am_tab(ui->cat);
@@ -2128,9 +2131,11 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
         }
         am_icon(fb, stride, cx-26, cy-48, i-AM_CAT_HOME, fg);
         am_center(fb, stride, cx, cy+30, AM_CAT_NAMES[i], 2, fg);
+        if (warn && i == AM_CAT_HOME)
+            am_round_blend_rect(fb, stride, cx+30, cy-50, 16, 16, 8, tc, 255);
     }
 
-    char chs[24], temp[24];
+    char chs[24];
     int fy = rail.y+rail.h-78;
     if (s->mode) snprintf(chs, sizeof chs, "%s%d", AM_BANDS[s->band], s->channel+1);
     else snprintf(chs, sizeof chs, "O4");
@@ -2138,7 +2143,6 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
                         s->mode && st->link ? am_rssi_color(st->signal_db, t) : t->quiet, 255);
     am_label(fb, stride, rail.x+36, fy, s->mode ? "Analog" : "DJI", 2, t->quiet, 110);
     am_label(fb, stride, rail.x+rail.w-16-am_text_w(chs,2), fy, chs, 2, t->data, 62);
-    uint32_t tc = am_temperature(st, t, temp, sizeof temp);
     am_icon(fb,stride,rail.x+8,fy+24,4,tc);
     const char *level = st->temp_c > TG_TEMP_MAX_C ? "SoC" : st->temp_c >= TG_TEMP_CHIP_HOT ? "Hot" :
                         st->temp_c >= TG_TEMP_CHIP_WARM ? "Warm" : "SoC";
@@ -2165,6 +2169,15 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
         char val[64];
         am_row_value(id,s,st,ui,val,sizeof val);
         int left = sub.x+32, right = sub.x+sub.w-32;
+        if (id == R_TEMP) {
+            am_icon(fb, stride, left, cy-14, 4, solid ? label : tc);
+            am_label(fb, stride, left+44, cy, m.label, 3, label, sub.w-290);
+            char reading[48];
+            if (warn) snprintf(reading, sizeof reading, "%s · %s", level, temp);
+            else snprintf(reading, sizeof reading, "%s", temp);
+            am_label(fb, stride, right-am_text_w(reading,3), cy, reading, 3, solid ? label : tc, 205);
+            continue;
+        }
         if (ui->cat == AM_CAT_MODS) {
             static const char *const subtitle[] = {
                 "Band, picture and recording", "Signal display and placement",
@@ -2205,7 +2218,7 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
             if (id == R_VOL_SLIDER)
                 am_draw_slider(fb,stride,right-132,cy-5,132,10,s->sound_vol,100,t->accent,t->border);
         }
-        if (s->mode && !solid && (id == R_ANTENNA || id == R_ASPECT ||
+        if (s->mode && !solid && m.kind != AM_RK_INFO && (id == R_ANTENNA || id == R_ASPECT ||
             id == R_VIDEO_MODE || id == R_SAT || id == R_DEINTERLACE || id == R_PRESET ||
             id == R_HOLD || id == R_TEMPORAL || id == R_CLICK) &&
             right-left-am_text_w(m.label,3) > 78) {
@@ -2830,11 +2843,6 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
                     s->menu_side ^= 1;
                     ui->dirty = 1;
                     am_toast(ui, s->menu_side ? "DOCKED TO RIGHT EDGE" : "DOCKED TO LEFT EDGE");
-                    return AM_RES_APPLY;
-                case R_STARTUP:
-                    s->startup ^= 1;
-                    ui->dirty = 1;
-                    am_toast(ui, s->startup ? "STARTUP: REMEMBER MODE" : "STARTUP: ALWAYS DIGITAL");
                     return AM_RES_APPLY;
                 }
                 return AM_RES_NONE;
