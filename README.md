@@ -29,7 +29,7 @@ to root ADB until power-off. `tg adb --persist` keeps it after every boot and `t
 **Check stock firmware** only reads the model and version. With USB debugging on, **Connect N3**
 checks the build, firmware and SDR input before installation. **Install & test decoder** installs
 the decoder in temporary storage and checks synthetic NTSC and PAL signals. Test a 15.36 MS/s
-recording in `.cs16`, `.phase8` or [analog-n3](https://github.com/TamairNV/analog-n3) `.bbd` format.
+`.cs16` or `.phase8` recording, or a 10.24 or 15.36 MS/s [analog-n3](https://github.com/TamairNV/analog-n3) `.bbd` capture.
 These tests run without installing OpenN3Display. Leave the aircraft off for these checks.
 
 **Start preview** needs a preconfigured V4L2 SDR or an active SHM3 video source such as analog-n3.

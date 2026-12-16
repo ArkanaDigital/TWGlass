@@ -1,10 +1,11 @@
 // A short recording goes directly to stdin. The decoder never stores it on the goggles.
 import { targets } from "#core/targets.ts";
 
-const { rate, captureMs } = targets.zv300.analog.decoder;
-export type Format = "phase8" | "cs16";
+const { rate, apRate, captureMs } = targets.zv300.analog.decoder;
+export type Format = "phase8" | "cs16" | "fms8" | "fms8-ap";
 export function sampleBytes(format: Format) {
-  if (format !== "cs16" && format !== "phase8") throw new Error("Unsupported N3 recording format.");
+  if (format === "fms8-ap") return apRate * captureMs / 1000;
+  if (format !== "cs16" && format !== "phase8" && format !== "fms8") throw new Error("Unsupported N3 recording format.");
   return rate * captureMs / 1000 * (format === "cs16" ? 4 : 1);
 }
 
@@ -13,8 +14,7 @@ export function sampleBytes(format: Format) {
 export async function recording(file: Blob, extension: string | undefined) {
   if (extension !== "bbd" && extension !== "phase8" && extension !== "cs16")
     throw new Error("Select a .bbd, .cs16 or .phase8 recording.");
-  const format: Format = extension === "cs16" ? "cs16" : "phase8";
-  const size = sampleBytes(format);
+  let format: Format = extension === "cs16" ? "cs16" : "phase8";
   let start = 0;
   if (extension === "bbd") {
     const h = new DataView(await file.slice(0, 40).arrayBuffer());
@@ -23,27 +23,11 @@ export async function recording(file: Blob, extension: string | undefined) {
     start = 40 + 24 * h.getUint32(24, true);
     if (h.getBigUint64(8, true) !== BigInt(file.size - start))
       throw new Error("Invalid BBD1 sample length or event table.");
+    format = file.size - start >= sampleBytes("fms8") ? "fms8" : "fms8-ap";
   }
+  const size = sampleBytes(format);
   if (file.size - start < size) throw new Error(`Recording must be at least ${captureMs} ms long.`);
   const input = new Uint8Array(await file.slice(start, start + size).arrayBuffer());
-  if (extension === "bbd") {
-    // 127 codes = half a turn. Keep fractional phase; long runs of
-    // either marker byte are missing samples, not a valid carrier.
-    let phase = 0;
-    for (let i = 0; i < input.length;) {
-      let end = i;
-      while (input[end] === 127 || input[end] === 128) end++;
-      if (end - i >= 256) {
-        input.fill(Math.round(phase / 127), i, end);
-        i = end;
-        continue;
-      }
-      do {
-        phase += (input[i] << 24 >> 24) * 128;
-        input[i++] = Math.round(phase / 127);
-      } while (i < end);
-    }
-  }
   return { format, input };
 }
 

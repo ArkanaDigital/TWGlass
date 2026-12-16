@@ -9,11 +9,13 @@
 #include "../view/sdr_read.h"
 #include <poll.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 #define WINDOW ((N3_RATE / 1000u) * N3_CAPTURE_MS)
 #define RECENT (N3_RATE / 40u)
+_Static_assert(N3_AP_RATE > 0 && N3_AP_RATE < N3_RATE, "N3 AP window must fit the full capture");
 static fm_cvbs_demod_t demod;
 static int16_t samples[CVBS_PIECE * 2];
 #ifdef N3_NOTICES
@@ -38,26 +40,28 @@ static int send_field(unsigned rows) {
 
 /* Keep the PLL running between pictures. Only publish a recent, completed
  * field, never the one the demodulator is still drawing. */
+static void field_done(int recent) {
+    unsigned total = demod.line_ctr - lines;
+    unsigned on_time = demod.hsync_on_time - good;
+    unsigned current = total >= 200 && on_time * 100 >= total * LINES_VIDEO ? demod.out_h : 0;
+    lines = demod.line_ctr;
+    good = demod.hsync_on_time;
+    if (recent) {
+        // A short field or a standard change must not expose rows from an older capture.
+        height = current == previous && demod.rendered_rows == current ? current : 0;
+        if (height) n3_nv12(demod.fb, picture, CVBS_OUT_W, height);
+    }
+    previous = current;
+    demod.rendered_rows = 0;
+}
+
 static int process(unsigned n, int iq) {
     // Publish in the final 25 ms. Render one full field earlier for either standard.
     demod.skip_pixels = pos + n + 2 * RECENT < WINDOW;
     int complete = iq ? fm_cvbs_process_i16(&demod, samples, n)
                       : fm_cvbs_process_phase8(&demod, (uint8_t *)samples, n);
     pos += n;
-    if (complete) {
-        unsigned total = demod.line_ctr - lines;
-        unsigned on_time = demod.hsync_on_time - good;
-        unsigned current = total >= 200 && on_time * 100 >= total * LINES_VIDEO ? demod.out_h : 0;
-        lines = demod.line_ctr;
-        good = demod.hsync_on_time;
-        if (pos + RECENT >= WINDOW) {
-            // A short field or a standard change must not expose rows from an older capture.
-            height = current == previous && demod.rendered_rows == current ? current : 0;
-            if (height) n3_nv12(demod.fb, picture, CVBS_OUT_W, height);
-        }
-        previous = current;
-        demod.rendered_rows = 0;
-    }
+    if (complete) field_done(pos + RECENT >= WINDOW);
     if (pos < WINDOW) return 0;
     if (!height) {
         // A different video standard can appear after a dropout.
@@ -67,6 +71,45 @@ static int process(unsigned n, int iq) {
     int rc = send_field(height);
     pos = height = 0;
     return rc;
+}
+
+// TamairNV/analog-n3 FM-S8: 127 signed codes per pi radians. Feed the
+// discriminator output to the line decoder directly, avoiding a trip through phase8.
+static void decode_fms8(const int8_t *data, unsigned rate) {
+    const unsigned window = rate / 1000u * N3_CAPTURE_MS, recent = rate / 40u;
+    cvbs_piece_t piece = {0};
+    fm_cvbs_init(&demod, rate, 1);
+    lines = good = previous = height = 0;
+    for (unsigned at = 0; at < window; at += piece.n) {
+        piece.n = window - at < CVBS_PIECE ? window - at : CVBS_PIECE;
+        for (unsigned i = 0; i < piece.n; ++i) {
+            int v = data[at+i];
+            piece.samples[i] = (v * 25736 + (v < 0 ? -63 : 63)) / 127; // pi in Q13
+        }
+        demod.skip_pixels = at + piece.n + 2 * recent < window;
+        if (fm_cvbs_finish(&demod, &piece)) field_done(at + piece.n + recent >= window);
+    }
+}
+
+static int fms8_recording(int short_window) {
+    const unsigned count = short_window ? N3_AP_RATE / 1000u * N3_CAPTURE_MS : WINDOW;
+    int8_t *data = malloc(count);
+    if (!data) return 3;
+    if (fread(data, 1, count, stdin) != count) { free(data); return 3; }
+    // BBD1 marks missing samples with runs of at least 256 extreme values.
+    // Preserve isolated peaks and the duration of each gap across piece boundaries.
+    for (unsigned i = 0; i < count;) {
+        unsigned start = i;
+        while (i < count && (data[i] == INT8_MIN || data[i] == INT8_MAX)) ++i;
+        if (i - start >= 256) memset(data + start, 0, i - start);
+        if (i == start) ++i;
+    }
+    // The recording has no sample clock. Retry at the N3 AP rate only on
+    // loss of sync, using the same bounded input and a fresh timing loop.
+    if (!short_window) decode_fms8(data, N3_RATE);
+    if (!height) decode_fms8(data, N3_AP_RATE);
+    free(data);
+    return send_field(height);
 }
 
 static int preview(int fd, const struct v4l2_sdr_format *fmt) {
@@ -95,6 +138,8 @@ int main(int argc, char **argv) {
     if (argc != 2) return 2;
     if (!strcmp(argv[1], "probe-shared")) return shared_video(1);
     if (!strcmp(argv[1], "preview-shared")) return shared_video(0);
+    if (!strcmp(argv[1], "fms8")) return fms8_recording(0);
+    if (!strcmp(argv[1], "fms8-ap")) return fms8_recording(1);
     fm_cvbs_init(&demod, N3_RATE, 1);
     int probe = !strcmp(argv[1], "probe");
     if (probe || !strcmp(argv[1], "preview")) {

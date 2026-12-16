@@ -13,10 +13,10 @@ const { test, before, after } = linuxC;
 const dir = tmpDir("tw-n3-");
 const bin = join(dir, "decoder");
 const shared = join(dir, "video");
-const { rate, captureMs, source, maxBuffer, timeoutMs } = targets.zv300.analog.decoder;
+const { rate, apRate, captureMs, source, maxBuffer, timeoutMs } = targets.zv300.analog.decoder;
 const flags = ["-std=gnu11", "-O3", "-Wall", "-Wextra",
   `-DN3_SHARED_VIDEO=${JSON.stringify(shared)}`, `-DN3_RECEIVER_VIDEO=${JSON.stringify(shared + ".secondary")}`,
-  `-DN3_RATE=${rate}`, `-DN3_CAPTURE_MS=${captureMs}`, `-DN3_SOURCE=${JSON.stringify(source)}`,
+  `-DN3_RATE=${rate}`, `-DN3_AP_RATE=${apRate}`, `-DN3_CAPTURE_MS=${captureMs}`, `-DN3_SOURCE=${JSON.stringify(source)}`,
   `-DN3_MAX_BUFFER=${maxBuffer}`, `-DN3_TIMEOUT_MS=${timeoutMs}`, "mods/analog/view/fm_cvbs_demod.c", "-lm"];
 
 before(() => {
@@ -31,19 +31,23 @@ function run(input: Uint8Array, format: Format = "phase8") {
 }
 
 for (const pal of [false, true]) {
-  test(`N3 reads analog-n3 BBD1 ${pal ? "PAL" : "NTSC"} with events and a sample gap`, async () => {
-    const ph = pattern(pal), h = Buffer.alloc(40 + 24);
-    h.write("BBD1");
-    h.writeUInt32LE(1, 4);
-    h.writeBigUInt64LE(BigInt(ph.length), 8);
-    h.writeUInt32LE(1, 24);
-    const deltas = ph.map((p, i) => Math.round(((p - (ph[i - 1] ?? 0)) << 24 >> 24) * 127 / 128));
-    deltas.fill(127, 4096, 4352);
-    const { input, format } = await recording(new Blob([h, deltas]), "bbd");
-    assert.equal(input.length, ph.length);
-    assert.ok(input.subarray(4096, 4352).every(p => p === input[4095]));
-    verifyPattern(run(input, format), pal);
-  });
+  for (const [hz, ms] of [[rate, captureMs], [apRate, captureMs], [apRate, captureMs * 2]]) {
+    test(`N3 native FM-S8 BBD1 ${pal ? "PAL" : "NTSC"} at ${hz} Hz for ${ms} ms`, async () => {
+      const ph = pattern(pal, hz, ms), h = Buffer.alloc(40 + 24);
+      h.write("BBD1");
+      h.writeUInt32LE(1, 4);
+      h.writeBigUInt64LE(BigInt(ph.length), 8);
+      h.writeUInt32LE(1, 24);
+      const deltas = ph.map((p, i) => Math.round(((p - (ph[i - 1] ?? 0)) << 24 >> 24) * 127 / 128));
+      deltas.fill(127, 4000, 4096);
+      deltas.fill(128, 4096, 4256);
+      const { input, format } = await recording(new Blob([h, deltas]), "bbd");
+      assert.equal(format, ms === captureMs && hz === apRate ? "fms8-ap" : "fms8");
+      assert.equal(input.length, (format === "fms8-ap" ? apRate : rate) * captureMs / 1000);
+      assert.ok(input.every((value, i) => value === deltas[i]));
+      verifyPattern(run(input, format), pal);
+    });
+  }
 
   test(`standalone N3 decoder: ${pal ? "PAL" : "NTSC"} from phase and signed I/Q`, () => {
     const ph = pattern(pal);
@@ -82,6 +86,14 @@ test("N3 never reports a picture from a carrier, a lost signal or a partial wind
   assert.equal(r.status, 3);
   assert.equal(r.stdout.length, 0);
   assert.throws(() => decodedField(Buffer.from("NTSC")), /Incomplete/);
+  for (const format of ["fms8", "fms8-ap"] as const) {
+    const raw = Buffer.alloc((format === "fms8" ? rate : apRate) * captureMs / 1000);
+    assert.throws(() => run(raw, format), /No stable/);
+    assert.throws(() => run(raw.fill(128), format), /No stable/);
+    const short = spawnSync(bin, [format], { input: raw.subarray(1) });
+    assert.equal(short.status, 3);
+    assert.equal(short.stdout.length, 0);
+  }
 });
 
 test("N3 never publishes stale rows when sync repeats before the last active line", () => {

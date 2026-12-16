@@ -11,7 +11,7 @@
   import Icon from "./Icon.svelte";
 
   const sha = import.meta.env.VITE_TG_N3_SHA256;
-  const { captureMs, rate, timeoutMs } = targets.zv300.analog.decoder;
+  const { captureMs, rate, apRate, timeoutMs } = targets.zv300.analog.decoder;
   let decoder = $state.raw<ReturnType<typeof n3Decoder>>();
   let installed = $state(false);
   let firmware = $state<string | null>(null);
@@ -227,7 +227,7 @@
       <p class="note">{input === "RATE" ? `Input must already run at ${rate / 1e6} MS/s.` : input === "FORMAT" ? "Unsupported sample format or buffer size." : input === "UNSUPPORTED" ? "Incompatible SDR interface." : "No accessible SDR input or active shared video."} Only recordings and synthetic tests are available. Leave the aircraft off.</p>
     {/if}
     {#if installed && !preview}
-      <p class="small muted">Decode the first {captureMs} ms of a {rate / 1e6} MS/s recording on the goggles.</p>
+      <p class="small muted">Decode {captureMs} ms on the goggles. Use {rate / 1e6} MS/s for raw recordings. BBD1 also supports {apRate / 1e6} MS/s.</p>
       <label>Recording (.bbd, .cs16 or .phase8)
         <input type="file" disabled={busy} accept=".bbd,.cs16,.phase8" onchange={(e) => {
           const f = e.currentTarget.files?.[0];

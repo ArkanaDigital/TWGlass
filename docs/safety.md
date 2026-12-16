@@ -82,13 +82,15 @@ SHA-256 digest and tests two synthetic inputs before publishing the file in temp
 It has no boot entry. **Remove decoder** deletes only the verified copy for the current site build.
 Keep USB connected throughout. An interrupted transfer can leave a temporary file.
 
-Recording mode reads the first 200 ms of a 15.36 MS/s recording. Use signed interleaved little-endian
-16-bit I/Q (`.cs16`), unsigned 8-bit phase in turns of 1/256 (`.phase8`) or
+Recording mode decodes the first 200 ms. Raw recordings use 15.36 MS/s signed interleaved
+little-endian 16-bit I/Q (`.cs16`) or unsigned 8-bit phase in turns of 1/256 (`.phase8`).
 [analog-n3 BBD1](https://github.com/TamairNV/analog-n3/blob/9c30240c25d56816880b861e708bebcf296d3dd3/sdr/cvbs/cvbs_replay.c)
-(`.bbd`). BBD1 does not specify the sample rate. Choose a 15.36 MS/s capture. The browser checks
-the header and sample length, skips the event table and integrates the signed FM increments
-into phase samples, holding phase constant across marked gaps. The page sends
-these samples over USB to stdin and displays one field. No recording is stored by TWGlass.
+captures (`.bbd`) contain signed FM-S8 samples without a sample rate. The browser checks
+the header and sample length, skips the event table and transfers up to 3,072,000 samples
+over USB. The N3 feeds the FM values directly to its line decoder and fills marked gaps
+with zero. It tries 15.36 MS/s when enough data is available and 10.24 MS/s if the first
+rate cannot lock or only the shorter window fits. The page displays one field.
+TWGlass never saves the recording on the goggles.
 The decoder and preview run without an OpenN3Display installation. The N3 build includes
 an adaptation of the [OpenN3Display color converter](https://github.com/nitinbngowda/OpenN3Display/blob/016d653b10208eb74a65771df4c1348b0698a79f/device/analog-sdr/n3_analog_disp.c)
 under its [MIT license](../host/web/static/OpenN3Display-MIT.txt). TWGlass sends unscaled
@@ -148,6 +150,15 @@ Android decoder from `ed14b3c`. The uploaded copy matched the published SHA-256 
   establish what the radio hardware can receive with different software. The production
   decoder passed the synthetic NTSC, PAL and flat-input checks again. Both live probes
   returned `UNAVAILABLE`. The diagnostic and decoder were removed after testing.
+- **FM-S8 bench on N3.** One temporary ARM64 test executable included the upstream
+  [FM discriminator](https://github.com/TamairNV/analog-n3/blob/9c30240c25d56816880b861e708bebcf296d3dd3/sdr/fm_s8_ap.h)
+  for comparison. Synthetic I/Q through that function and the TWGlass line decoder passed
+  NTSC and PAL sync and brightness checks at both rates. One 200 ms window per standard
+  took 167–172 ms at 10.24 MS/s and 226–241 ms at 15.36 MS/s for both stages together,
+  excluding USB. These measurements cover the main CPU only. Live receiver latency
+  remains untested. Four synthetic BBD1 captures with gaps also passed and a flat input
+  produced no picture. The test used temporary device storage and removed its executable.
+  Neither live input was available. No radio firmware was loaded or altered.
 
 ## TWGlass bench check · 2026-12-14
 

@@ -34,6 +34,7 @@
         "maxBuffer": 1048576,
         "timeoutMs": 2000,
         "rate": 15360000,
+        "apRate": 10240000,
         "captureMs": 200
       },
       "frames": "/data/local/tmp/odji/sdr-shm.bin",
