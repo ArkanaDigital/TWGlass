@@ -21,19 +21,20 @@ or push the joystick left from the home screen. [Preview the menu and reception 
 | Device setup | What runs | Requirements |
 |---|---|---|
 | Goggles 3 | TWGlass installer and on-device mods | Firmware `01.00.1600` |
-| [Goggles N3](docs/images/screenshots/n3.png) · experimental | Firmware check, USB debugging (session or every boot), standalone decoder, conditional USB preview | Build `29024` (`01.00.0900`). Root ADB comes from the stock log-export handler; `tg adb --persist` keeps it after every boot. Hardware support is unverified. |
+| [Goggles N3](docs/images/screenshots/n3.png) · experimental | Firmware check, USB debugging (session or every boot), standalone decoder, conditional USB preview | Build `29024` (`01.00.0900`). Decoder installation and synthetic video tested on one N3. Live radio reception unverified. |
 | [Goggles 2](docs/images/screenshots/g2.png) · experimental | Root ADB, PC Display over stock DJI Virtual Flight | USB debugging from the site or `tg adb` writes the marker the boot reads (V01.05 only; DJI's updater then does not see the goggles). PC Display: desktop Chrome or Edge, H.264 encoding, USB data cable |
 
 On a stock N3 open **Firmware and USB debugging**. **Enable USB debugging** switches it
 to root ADB until power-off. `tg adb --persist` keeps it after every boot and `tg adb --remove` undoes that.
 **Check stock firmware** only reads the model and version. With USB debugging on, **Connect N3**
 checks the build, firmware and SDR input before installation. **Install & test decoder** installs
-TWGlass in temporary storage and checks synthetic NTSC and PAL signals. You can also test a
-recording. These tests run without installing OpenN3Display. Radio reception requires a separate check.
+the decoder in temporary storage and checks synthetic NTSC and PAL signals. Test a 15.36 MS/s
+recording in `.cs16`, `.phase8` or [analog-n3](https://github.com/TamairNV/analog-n3) `.bbd` format.
+These tests run without installing OpenN3Display. Leave the aircraft off for these checks.
 
-**Start preview** appears only if a preconfigured V4L2 SDR passes the decoder's checks.
-The bench preview uses WebCodecs in Chrome or Edge. TWGlass cannot tune the N3 radio or put video on
-the goggles display on its own. [Bench limits and removal](docs/safety.md#n3-decoder).
+**Start preview** needs a preconfigured V4L2 SDR or an active SHM3 video source such as analog-n3.
+The read-only bench preview uses WebCodecs in Chrome or Edge. TWGlass cannot start or tune
+the N3 radio or put video on the goggles display on its own. [Bench limits and removal](docs/safety.md#n3-decoder).
 
 Under **Already running OpenN3Display?**, **Connect receiver** uses an active [OpenN3Display](https://github.com/nitinbngowda/OpenN3Display) SHM3 session.
 **Apply** requests the selected channel, video standard and antenna for that session.

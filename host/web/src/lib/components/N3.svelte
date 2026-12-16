@@ -7,7 +7,7 @@
   import { stockIdentity, enableAdb } from "#core/usb.ts";
   import { antennas, channels, connectReceiver, firmwareVersions, modes, type Receiver, type Reception } from "#mods/analog/web/n3.ts";
   import { n3Decoder } from "#mods/analog/web/n3install.ts";
-  import { sampleBytes } from "#mods/analog/web/decoder.ts";
+  import { recording } from "#mods/analog/web/decoder.ts";
   import Icon from "./Icon.svelte";
 
   const sha = import.meta.env.VITE_TG_N3_SHA256;
@@ -16,6 +16,7 @@
   let installed = $state(false);
   let firmware = $state<string | null>(null);
   let input = $state("");
+  const canPreview = $derived(input === "READY" || input === "SHARED");
   let preview = $state.raw<AbortController>();
   let receiver: Receiver | undefined;
   let controller = $state.raw<Awaited<ReturnType<typeof connectReceiver>>>();
@@ -84,7 +85,7 @@
   }
 
   async function watch() {
-    if (busy || !decoder || input !== "READY") return;
+    if (busy || !decoder || !canPreview) return;
     const session = new AbortController();
     preview = session;
     busy = true;
@@ -98,7 +99,7 @@
     };
     let deadline = setTimeout(expire, timeoutMs);
     try {
-      for await (const frame of decoder.preview(session.signal)) {
+      for await (const frame of decoder.preview(session.signal, input === "SHARED")) {
         if (session.signal.aborted || ended) break;
         clearTimeout(deadline);
         deadline = setTimeout(expire, timeoutMs);
@@ -187,11 +188,8 @@
         input = await decoder!.input(false);
         message = "Decoder removed.";
       } else if (action === "recording") {
-        const format = file?.name.toLowerCase().split(".").pop();
-        if (!file || (format !== "cs16" && format !== "phase8")) throw new Error("Select a .cs16 or .phase8 recording.");
-        const size = sampleBytes(format);
-        if (file.size < size) throw new Error(`Recording must be at least ${captureMs} ms long.`);
-        const input = new Uint8Array(await file.slice(0, size).arrayBuffer());
+        if (!file) return;
+        const { format, input } = await recording(file, file.name.toLowerCase().split(".").pop());
         if (ended || !decoder) return;
         const frame = await decoder.decode(format, input);
         show(frame);
@@ -219,15 +217,19 @@
     </div>
     {#if input === "READY"}
       <p>Compatible SDR input. Preview the current channel in this browser at up to {1000 / captureMs} fields/s. Bench use only.</p>
+    {:else if input === "SHARED"}
+      <p>Live SHM3 video detected. Read-only USB preview at up to {1000 / captureMs} fields/s. Bench use only.</p>
+    {:else if input === "SHARED_CANDIDATE"}
+      <p>Shared video file found. Install the decoder to check for live frames.</p>
     {:else if input === "CANDIDATE"}
       <p>SDR input found. Install the decoder to check its format and sample rate.</p>
     {:else}
-      <p class="note">{input === "RATE" ? `Input must already run at ${rate / 1e6} MS/s.` : input === "FORMAT" ? "Unsupported sample format or buffer size." : input === "UNSUPPORTED" ? "Incompatible SDR interface." : "No accessible SDR input."} Only recordings and synthetic tests are available.</p>
+      <p class="note">{input === "RATE" ? `Input must already run at ${rate / 1e6} MS/s.` : input === "FORMAT" ? "Unsupported sample format or buffer size." : input === "UNSUPPORTED" ? "Incompatible SDR interface." : "No accessible SDR input or active shared video."} Only recordings and synthetic tests are available. Leave the aircraft off.</p>
     {/if}
     {#if installed && !preview}
       <p class="small muted">Decode the first {captureMs} ms of a {rate / 1e6} MS/s recording on the goggles.</p>
-      <label>Raw recording (.cs16 or .phase8)
-        <input type="file" disabled={busy} accept=".cs16,.phase8" onchange={(e) => {
+      <label>Recording (.bbd, .cs16 or .phase8)
+        <input type="file" disabled={busy} accept=".bbd,.cs16,.phase8" onchange={(e) => {
           const f = e.currentTarget.files?.[0];
           e.currentTarget.value = "";
           if (f) void run("recording", f);
@@ -240,7 +242,7 @@
       {#if preview}
         <button class="primary" onclick={() => preview?.abort()}>Stop preview</button>
       {:else if installed}
-        {#if input === "READY"}
+        {#if canPreview}
           <button class="primary" disabled={busy} onclick={watch}>Start preview</button>
         {/if}
         <button disabled={busy} onclick={() => run("test")}>Test decoder</button>
@@ -303,7 +305,7 @@
       </details>
       <details>
         <summary>What can I preview?</summary>
-        <p class="small muted">Bench use only. The decoder needs an active V4L2 SDR input for live video in your browser. Stock N3 support is unverified. The decoder cannot tune the radio or show video in the goggles.</p>
+        <p class="small muted">Bench use only. Live browser preview needs a configured V4L2 SDR input or a running SHM3 video source such as analog-n3. The decoder cannot tune the radio or show video in the goggles.</p>
       </details>
       <details>
         <summary>Already running OpenN3Display?</summary>

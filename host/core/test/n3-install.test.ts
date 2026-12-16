@@ -95,6 +95,23 @@ test("N3 install, removal and tests reject another device, build or ABI before t
   }
 });
 
+test("N3 checks the uploaded digest before chmod and stops before decoding on failure", async () => {
+  const d = device(), sh = d.sh.bind(d);
+  const calls: string[] = [];
+  d.sh = async cmd => {
+    if (cmd.startsWith("getprop")) return sh(cmd);
+    calls.push(cmd);
+    if (cmd.startsWith("if test")) return { code: 0, out: "absent" };
+    return { code: cmd.startsWith("rm -f ") ? 0 : 1, out: "" };
+  };
+  await assert.rejects(n3Decoder(d, sha).install(binary), /Verification failed/);
+  assert.equal(d.writes, 1); // upload only
+  assert.equal(calls.length, 3);
+  const stage = calls[2].slice("rm -f ".length);
+  assert.ok(stage.includes(".part") && !stage.includes(sha));
+  assert.ok(calls[1].includes(`test ! -L ${stage} && test "$(sha256sum < ${stage} | cut -c1-64)" = ${sha} && chmod 700 ${stage} && test -x ${stage}`));
+});
+
 test("N3 checks access before install and gates the input probe and stream by digest", async () => {
   const d = device(), sh = d.sh.bind(d);
   let available = false, status = "READY", probes = 0, closed = false;
@@ -106,6 +123,7 @@ test("N3 checks access before install and gates the input probe and stream by di
         assert.ok(cmd.includes(targets.zv300.analog.decoder.source));
         return { code: available ? 0 : 1, out: "" };
       }
+      if (cmd.startsWith("(test -f ")) return { code: 1, out: "" };
       assert.ok(cmd.includes("sha256sum") && cmd.includes(sha) && cmd.endsWith(" probe"));
       probes++;
       return { code: 0, out: status };
@@ -128,6 +146,37 @@ test("N3 checks access before install and gates the input probe and stream by di
   stop.abort();
   assert.equal((await frames.next()).done, true);
   assert.ok(closed);
+  assert.equal(d.writes, 0);
+});
+
+test("N3 can watch an existing SHM3 producer without radio control or a V4L2 node", async () => {
+  const d = device(), sh = d.sh.bind(d);
+  let probes = 0;
+  const decoder = n3Decoder({
+    ...d,
+    async sh(cmd) {
+      if (cmd.startsWith("getprop")) return sh(cmd);
+      if (cmd.startsWith("test -c ")) return { code: 1, out: "" };
+      if (cmd.startsWith("(test -f ")) {
+        assert.ok(cmd.includes(targets.zv300.analog.decoder.sharedVideo) && cmd.includes(targets.zv300.analog.frames));
+        return { code: 0, out: "" };
+      }
+      assert.ok(cmd.includes(sha) && cmd.endsWith(" probe-shared"));
+      probes++;
+      return { code: 0, out: "SHARED" };
+    },
+    async *stream(cmd) {
+      assert.ok(cmd.includes(sha) && cmd.endsWith(" preview-shared"));
+      yield Buffer.from("NONE");
+    },
+  }, sha);
+  assert.equal(await decoder.input(false), "SHARED_CANDIDATE");
+  assert.equal(probes, 0);
+  assert.equal(await decoder.input(true), "SHARED");
+  assert.equal(probes, 1);
+  const frames = decoder.preview(new AbortController().signal, true);
+  assert.equal((await frames.next()).value, null);
+  await assert.rejects(frames.next(), /Input stopped/);
   assert.equal(d.writes, 0);
 });
 

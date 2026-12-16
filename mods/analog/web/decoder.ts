@@ -8,6 +8,45 @@ export function sampleBytes(format: Format) {
   return rate * captureMs / 1000 * (format === "cs16" ? 4 : 1);
 }
 
+// BBD1 from TamairNV/analog-n3 stores signed FM increments after a fixed
+// header and event table. Only read one window, even for very large captures.
+export async function recording(file: Blob, extension: string | undefined) {
+  if (extension !== "bbd" && extension !== "phase8" && extension !== "cs16")
+    throw new Error("Select a .bbd, .cs16 or .phase8 recording.");
+  const format: Format = extension === "cs16" ? "cs16" : "phase8";
+  const size = sampleBytes(format);
+  let start = 0;
+  if (extension === "bbd") {
+    const h = new DataView(await file.slice(0, 40).arrayBuffer());
+    if (h.byteLength !== 40 || h.getUint32(0, true) !== 0x31444242 || h.getUint32(4, true) !== 1)
+      throw new Error("Expected an analog-n3 BBD1 recording.");
+    start = 40 + 24 * h.getUint32(24, true);
+    if (h.getBigUint64(8, true) !== BigInt(file.size - start))
+      throw new Error("Invalid BBD1 sample length or event table.");
+  }
+  if (file.size - start < size) throw new Error(`Recording must be at least ${captureMs} ms long.`);
+  const input = new Uint8Array(await file.slice(start, start + size).arrayBuffer());
+  if (extension === "bbd") {
+    // 127 codes = half a turn. Keep fractional phase; long runs of
+    // either marker byte are missing samples, not a valid carrier.
+    let phase = 0;
+    for (let i = 0; i < input.length;) {
+      let end = i;
+      while (input[end] === 127 || input[end] === 128) end++;
+      if (end - i >= 256) {
+        input.fill(Math.round(phase / 127), i, end);
+        i = end;
+        continue;
+      }
+      do {
+        phase += (input[i] << 24 >> 24) * 128;
+        input[i++] = Math.round(phase / 127);
+      } while (i < end);
+    }
+  }
+  return { format, input };
+}
+
 function fieldHeight(bytes: Uint8Array) {
   const tag = new TextDecoder().decode(bytes.subarray(0, 4));
   if (tag === "NONE") return 0;

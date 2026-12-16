@@ -82,8 +82,12 @@ SHA-256 digest and tests two synthetic inputs before publishing the file in temp
 It has no boot entry. **Remove decoder** deletes only the verified copy for the current site build.
 Keep USB connected throughout. An interrupted transfer can leave a temporary file.
 
-Recording mode reads the first 200 ms of a raw 15.36 MS/s recording. Use signed interleaved little-endian
-16-bit I/Q (`.cs16`) or unsigned 8-bit phase in turns of 1/256 (`.phase8`). The page sends
+Recording mode reads the first 200 ms of a 15.36 MS/s recording. Use signed interleaved little-endian
+16-bit I/Q (`.cs16`), unsigned 8-bit phase in turns of 1/256 (`.phase8`) or
+[analog-n3 BBD1](https://github.com/TamairNV/analog-n3/blob/9c30240c25d56816880b861e708bebcf296d3dd3/sdr/cvbs/cvbs_replay.c)
+(`.bbd`). BBD1 does not specify the sample rate. Choose a 15.36 MS/s capture. The browser checks
+the header and sample length, skips the event table and integrates the signed FM increments
+into phase samples, holding phase constant across marked gaps. The page sends
 these samples over USB to stdin and displays one field. No recording is stored by TWGlass.
 The decoder and preview run without an OpenN3Display installation. The N3 build includes
 an adaptation of the [OpenN3Display color converter](https://github.com/nitinbngowda/OpenN3Display/blob/016d653b10208eb74a65771df4c1348b0698a79f/device/analog-sdr/n3_analog_disp.c)
@@ -96,18 +100,47 @@ near the end. A short or unstable field can leave the preview blank until a comp
 field with the same height as the previous locked field arrives. Synthetic NTSC and
 PAL tests cover this path. Live reception and recovery from interference are unverified.
 
-**Start preview** requires the first [Linux V4L2 SDR](https://docs.kernel.org/userspace-api/media/v4l/dev-sdr.html)
+**Start preview** uses the first [Linux V4L2 SDR](https://docs.kernel.org/userspace-api/media/v4l/dev-sdr.html)
 input on the platform bus, readable with the existing session's permissions. TWGlass checks
 the capture and read capabilities, sample format (CS8, CU8 or CU16LE) and ADC rate (15.36 MS/s)
 on the device and again when starting. It uses the current channel without changing radio settings.
+If that input is inaccessible, TWGlass can read an existing
+[SHM3 v1 feed](https://github.com/TamairNV/analog-n3/blob/9c30240c25d56816880b861e708bebcf296d3dd3/mods/mods/sdr-view/sdr_shm3.h)
+from a compatible producer. It requires advancing commits in analog mode and rejects incomplete
+or recycled slots. It takes one field from a full frame. The reader never starts the producer,
+loads radio firmware or sends receiver commands. Both format readers are independent implementations
+based on the interfaces documented by TamairNV/analog-n3.
 The browser shows up to five fields per second and clears the picture on sync loss.
 Stop the preview before removing the decoder. Use this on the bench only.
 
-No such driver has been confirmed on a physical N3. [DJI's N3 FAQ](https://www.dji.com/goggles-n3/faq)
-lists analog video as unsupported. A missing input leaves recording and synthetic tests available.
+[DJI's N3 FAQ](https://www.dji.com/goggles-n3/faq) lists analog video as unsupported.
 There is no standalone tuning or in-goggles output. Linux tests simulated the driver and signal
-loss. An ARM64 Linux build ran under QEMU and Chrome used simulated USB. The Android binary,
-radio input and N3 USB path still need hardware testing.
+loss. An ARM64 Linux build ran under QEMU and Chrome used simulated USB.
+
+#### Goggles N3 bench check · 2026-12-16
+
+One physical N3 reported firmware `01.00.0900`, build `29024` and `arm64-v8a`. The test used
+an existing USB debugging session, the TWGlass WebUSB libraries under Node and the production
+Android decoder from `ed14b3c`. The uploaded copy matched the published SHA-256 digest.
+
+- **Installer passed after two fixes.** USB sync wrote `0644` despite the requested `0700`
+  and the N3 refused hard links. The installer now verifies the temporary file before setting
+  its mode, tests both standards and publishes with a same-directory, no-clobber move.
+  Install, repeat install, status and removal passed using the web transport in Node.
+  One large transfer timed out before the change to 64 KiB writes. Both CS16 transfers
+  passed with bounded writes. The device chooser and browser UI were not part of this test.
+- **Decoder passed in temporary storage.** Three synthetic PHASE8 runs per standard returned
+  identical fields within each standard. One synthetic CS16 run per standard also passed the
+  sync and luminance checks. NTSC returned 640×240 and PAL 640×288 NV12 fields. A flat input
+  returned `NONE`. The test removed its temporary files.
+- **New Android build.** The same device passed all eight synthetic PHASE8 and CS16 checks
+  again plus one synthetic BBD1 recording per standard, each with a gap. A separate SHM3
+  test build used isolated paths and a synthetic writer. Seven NTSC fields and seven PAL
+  frames passed through the USB preview with the expected brightness. The preview stopped
+  when the producer stopped advancing. The test removed the reader, writer and test data.
+- **Live reception unverified.** The deployed input paths had no visible V4L2 SDR or active
+  SHM3 producer. Both probes returned `UNAVAILABLE`. The test did not verify the analog-n3
+  producer, actual radio reception, in-goggles display or camera-to-eye latency.
 
 ## TWGlass bench check · 2026-12-14
 

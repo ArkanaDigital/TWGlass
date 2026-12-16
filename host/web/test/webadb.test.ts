@@ -1,9 +1,44 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AdbDaemonTransport } from "@yume-chan/adb";
+import { AdbDaemonTransport, AdbNoneProtocolSpawner } from "@yume-chan/adb";
 import { AdbDaemonWebUsbDeviceManager } from "@yume-chan/adb-daemon-webusb";
 import { AdbGoggles } from "#core/goggles.ts";
+import { targets } from "#core/targets.ts";
+import { ReadableStream } from "@yume-chan/stream-extra";
 import { HANDSHAKE_MS, WebAdbDevice } from "../src/lib/webadb.ts";
+
+test("N3 exchange respects backpressure and preserves a short final chunk", async t => {
+  const size = targets.zv300.analog.decoder.usbChunkBytes;
+  const input = Uint8Array.from({ length: 2 * size + 7 }, (_, i) => i % 251);
+  let pending = false, killed = false, released = false;
+  const chunks: Uint8Array[] = [];
+  const proc = {
+    stdin: { getWriter: () => ({
+      async write(chunk: Uint8Array) {
+        assert.ok(!pending);
+        pending = true;
+        await Promise.resolve();
+        chunks.push(chunk);
+        pending = false;
+      },
+      releaseLock() { released = true; },
+    }) },
+    output: new ReadableStream<Uint8Array>({ start(c) { c.enqueue(Uint8Array.of(7)); c.close(); } }),
+    async kill() { killed = true; },
+  };
+  const device = { raw: {}, async connect() { return {}; } };
+  const saved = Object.getOwnPropertyDescriptor(AdbDaemonWebUsbDeviceManager, "BROWSER")!;
+  Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", { value: { async requestDevice() { return device; } } });
+  t.after(() => Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", saved));
+  t.mock.method(AdbDaemonTransport, "authenticate", async () => ({ clientFeatures: [], async close() {} }));
+  const dev = await WebAdbDevice.pickReceiver();
+  t.mock.method(AdbNoneProtocolSpawner.prototype, "spawn", async () => proc);
+  assert.deepEqual(await dev.exchange("fixture", input), Uint8Array.of(7));
+  assert.deepEqual(chunks.map(c => c.length), [size, size, 7]);
+  assert.ok(Buffer.concat(chunks).equals(input));
+  assert.ok(released && killed);
+  await dev.close();
+});
 
 test("an in-place WebADB reconnect cannot swap the goggles behind revealed settings", async (t) => {
   const opened: string[] = [];

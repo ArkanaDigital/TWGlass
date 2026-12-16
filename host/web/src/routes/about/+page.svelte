@@ -18,6 +18,8 @@
   <ul>
     <li><strong>toolya</strong> — <a href="https://toolya.dev">https://toolya.dev</a>, by grom-labs (AGPL-3.0)</li>
     <li><strong>natartos</strong>, by grom-labs (AGPL-3.0)</li>
+    <li><a href="https://github.com/TamairNV/analog-n3">TamairNV/analog-n3</a>
+      — reference for BBD1 recordings and SHM3 video on N3 (GPL-3.0-or-later)</li>
     <li><a href="https://github.com/nitinbngowda/OpenN3Display">OpenN3Display</a> contributors
       — USB debugging readiness, firmware checks and N3 preview color conversion
       (<a href={asset("OpenN3Display-MIT.txt")}>MIT license</a>)</li>
