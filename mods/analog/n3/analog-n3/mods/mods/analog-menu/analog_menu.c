@@ -28,6 +28,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -429,6 +430,7 @@ int am_theme_parse(const char *json, am_theme_t *t)
 
 /** Style knobs of the theme being drawn; set once per frame by am_draw() so primitives need no theme argument. */
 static am_theme_t g_am_style = { .radius = -1, .border_w = 1 };
+static int g_empty_sheets;
 
 /** Copies the style knobs of @p t for the primitives drawn this frame. */
 static void am_style_set(const am_theme_t *t) { g_am_style = *t; }
@@ -508,16 +510,25 @@ static uint32_t am_mix_rgb(uint32_t c1, uint32_t c2, int t256)
     return 0xFF000000u | rb | g;
 }
 
-static void am_round_blend_rect(uint32_t *fb, int stride, int x, int y, int w,
-                                int h, int r, uint32_t c, int a)
+static void am_round_rect(uint32_t *fb, int stride, int x, int y, int w,
+                          int h, int r, uint32_t c, int a, int empty)
 {
     if (w <= 0 || h <= 0) return;
     r = am_style_r(r);
     if (r < 0) r = 0;
     if (r > w / 2) r = w / 2;
     if (r > h / 2) r = h / 2;
-    if (r == 0) { am_blend_rect(fb, stride, x, y, w, h, c, a); return; }
-    for (int row = 0; row < h; row++) {
+    // On the cleared overlay, the sheet interior can be stored without reading pixels.
+    if (empty) {
+        uint32_t px = ((uint32_t)am_clampi(a, 0, 255) << 24) | (c & 0xffffffu);
+        am_rect(fb, stride, x, y+r, w, h-2*r, px);
+    } else if (r == 0) {
+        am_blend_rect(fb, stride, x, y, w, h, c, a);
+        return;
+    }
+    int rows = empty ? 2*r : h;
+    for (int k = 0; k < rows; ++k) {
+        int row = empty && k >= r ? k + h - 2*r : k;
         int inset = 0;
         if (row < r) {
             int dy = r - 1 - row, dx = 0;
@@ -531,6 +542,12 @@ static void am_round_blend_rect(uint32_t *fb, int stride, int x, int y, int w,
         int rw = w - 2 * inset;
         if (rw > 0) am_blend_rect(fb, stride, x + inset, y + row, rw, 1, c, a);
     }
+}
+
+static void am_round_blend_rect(uint32_t *fb, int stride, int x, int y, int w,
+                                int h, int r, uint32_t c, int a)
+{
+    am_round_rect(fb, stride, x, y, w, h, r, c, a, 0);
 }
 
 static void am_shadow_rect(uint32_t *fb, int stride, int x, int y, int w, int h, int r)
@@ -1651,7 +1668,7 @@ static void am_draw_glass_box(uint32_t *fb, int stride, am_rect_t r,
     uint32_t hdr_tint = am_mix_rgb(t->ground, t->accent, 34);
     uint32_t rim_hi   = am_mix_rgb(rim_col, 0xFFFFFFFFu, 52);
     am_shadow_rect(fb, stride, r.x, r.y, r.w, r.h, 10);
-    am_round_blend_rect(fb, stride, r.x, r.y, r.w, r.h, 10, t->ground, alpha);
+    am_round_rect(fb, stride, r.x, r.y, r.w, r.h, 10, t->ground, alpha, g_empty_sheets);
     if (hdr_h > 0 && t->header_fill)
         am_rect(fb, stride, r.x, r.y, r.w, hdr_h + 2, t->text);
     else if (hdr_h > 0 && !t->row_sel)
@@ -1975,12 +1992,23 @@ static int am_tab(int cat)
     return cat < AM_CAT_HOME ? AM_CAT_MODS : cat;
 }
 
-static void am_icon(uint32_t *fb, int stride, int x, int y, int size, int icon, uint32_t color)
+// The rail and thermometer have fixed geometry. Reuse coverage across colors and themes.
+// Like the drawing style, this cache is only touched under the menu state lock.
+static void am_icon(uint32_t *fb, int stride, int x, int y, int slot, uint32_t color)
 {
+    static const int icons[] = { TG_ICON_HOME, TG_ICON_APPS, TG_ICON_LOGS, TG_ICON_SYSTEM, TG_ICON_THERMOMETER };
+    static uint8_t ready[sizeof icons/sizeof *icons], mask[sizeof icons/sizeof *icons][52*52];
+    int size = icons[slot] == TG_ICON_THERMOMETER ? 28 : 52;
+    if (!ready[slot]) {
+        for (int j = 0; j < size; ++j)
+            for (int i = 0; i < size; ++i)
+                mask[slot][j*size+i] = icon_coverage(icons[slot], 4, i, j, size);
+        ready[slot] = 1;
+    }
     for (int j = 0; j < size; ++j) {
         uint32_t *row = fb + (long)(y+j)*stride + x;
         for (int i = 0; i < size; ++i) {
-            unsigned a = icon_coverage(icon, 4, i, j, size);
+            unsigned a = mask[slot][j*size+i];
             if (a) row[i] = a == 255 ? color : am_mix_rgb(row[i], color, a);
         }
     }
@@ -2088,7 +2116,6 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
     am_draw_glass_box(fb, stride, rail, t, base_alpha, t->border, 78);
     am_brand(fb, stride, rail.x+22, rail.y+30, t->header_fill ? t->ground : t->accent);
     am_label(fb, stride, rail.x+82, rail.y+42, "TWGlass", 2, am_hdr_text(t), rail.w-86);
-    static const int icons[] = { TG_ICON_HOME, TG_ICON_APPS, TG_ICON_LOGS, TG_ICON_SYSTEM };
     for (int i = AM_CAT_HOME; i < AM_CAT_COUNT; ++i) {
         int cy = rail.y+174+(i-AM_CAT_HOME)*174, cx = rail.x+rail.w/2;
         int active = i == am_tab(ui->cat);
@@ -2099,7 +2126,7 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
         } else if (active) {
             am_blend_rect(fb, stride, rail.x+2, cy-87, rail.w-4, 174, t->row_sel ? 0xff0c1c32 : t->line, 255);
         }
-        am_icon(fb, stride, cx-26, cy-48, 52, icons[i-AM_CAT_HOME], fg);
+        am_icon(fb, stride, cx-26, cy-48, i-AM_CAT_HOME, fg);
         am_center(fb, stride, cx, cy+30, AM_CAT_NAMES[i], 2, fg);
     }
 
@@ -2112,7 +2139,7 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
     am_label(fb, stride, rail.x+36, fy, s->mode ? "Analog" : "DJI", 2, t->quiet, 110);
     am_label(fb, stride, rail.x+rail.w-16-am_text_w(chs,2), fy, chs, 2, t->data, 62);
     uint32_t tc = am_temperature(st, t, temp, sizeof temp);
-    am_icon(fb,stride,rail.x+8,fy+24,28,TG_ICON_THERMOMETER,tc);
+    am_icon(fb,stride,rail.x+8,fy+24,4,tc);
     const char *level = st->temp_c > TG_TEMP_MAX_C ? "SoC" : st->temp_c >= TG_TEMP_CHIP_HOT ? "Hot" :
                         st->temp_c >= TG_TEMP_CHIP_WARM ? "Warm" : "SoC";
     am_label(fb, stride, rail.x+38, fy+38, level, 2, tc, 76);
@@ -2272,9 +2299,10 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
 
 static void am_draw(uint32_t *fb, int stride, const am_theme_t *t,
                     const am_settings_t *s, const am_status_t *st,
-                    const am_ui_t *ui, const am_image_t *bg, long now_ms)
+                    const am_ui_t *ui, int clear_overlay)
 {
-    (void)bg; (void)now_ms;
+    // Opaque DJI backgrounds and shadowed themes still require the full blend.
+    g_empty_sheets = clear_overlay && t->shadow == 2;
     am_style_set(t);
     if (ui->quick) {
         am_draw_quick(fb, stride, t, s, st, ui);
@@ -3092,7 +3120,6 @@ static am_theme_t g_theme;
 static am_settings_t g_set;
 static am_status_t g_st;
 static am_ui_t g_ui;
-static am_image_t g_bg;
 static volatile int g_on;
 static int g_pre_push_registered;
 static int (*g_repush)(void);
@@ -3533,19 +3560,10 @@ ODJI_MOD_API_EXPORT int odji_analog_menu_composite_rect(uint32_t *fb, int stride
     unsigned long rev = g_menu_rev;
     if (g_layer_rev != rev) {
         am_rect_t r = am_effective_cascade_rect(&g_set, &g_ui, g_theme_count);
-        if (g_layer_rect.w > 0 && g_layer_rect.h > 0) {
-            int oy0 = g_layer_rect.y < 0 ? 0 : g_layer_rect.y;
-            int oy1 = g_layer_rect.y + g_layer_rect.h > AM_FRAME_H ? AM_FRAME_H : g_layer_rect.y + g_layer_rect.h;
-            int ox0 = g_layer_rect.x < 0 ? 0 : g_layer_rect.x;
-            int ox1 = g_layer_rect.x + g_layer_rect.w > AM_FRAME_W ? AM_FRAME_W : g_layer_rect.x + g_layer_rect.w;
-            if (ox1 > ox0) {
-                for (int py = oy0; py < oy1; py++)
-                    memset(g_canvas + (long)py * AM_FRAME_W + ox0, 0, (size_t)(ox1 - ox0) * 4u);
-            }
-        }
+        // Only r is sampled below. Clear it once, even when it overlaps the old sheet.
         for (int py = r.y; py < r.y + r.h; py++)
             memset(g_canvas + (long)py * AM_FRAME_W + r.x, 0, (size_t)r.w * 4u);
-        am_draw(g_canvas, AM_FRAME_W, &g_theme, &g_set, &g_st, &g_ui, &g_bg, am_now_ms());
+        am_draw(g_canvas, AM_FRAME_W, &g_theme, &g_set, &g_st, &g_ui, 1);
         g_layer_rect = r;
         int rx0_c = r.x < 0 ? 0 : r.x;
         int ry0_c = r.y < 0 ? 0 : r.y;
@@ -3700,7 +3718,7 @@ static void am_paint(int on, int was_on)
                 else
                     for (int i = 0; i < g_panel.w; i++) row[i] = 0xFF000000u;
             }
-            am_draw(g_canvas, AM_FRAME_W, &g_theme, &g_set, &g_st, &g_ui, &g_bg, now);
+            am_draw(g_canvas, AM_FRAME_W, &g_theme, &g_set, &g_st, &g_ui, 0);
             g_last_render = now;
             g_paint_rev = rev;
             g_layer_rev = 0;
@@ -3835,14 +3853,12 @@ static void *am_worker(void *arg)
             if (am_expire(&g_ui, ms)) g_menu_rev++;
             pthread_mutex_unlock(&g_state_mtx);
         }
-        am_paint(on, was_on);
-        was_on = on;
 
         if (on) {
             if (fd0 < 0) fd0 = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
             if (fd2 < 0) fd2 = open("/dev/input/event2", O_RDONLY | O_NONBLOCK);
             if (fd3 < 0) fd3 = open("/dev/input/event3", O_RDONLY | O_NONBLOCK);
-            for (int k = 0; k < 3; k++) {
+            for (int k = 0; on && k < 3; k++) {
                 int f = (k == 0) ? fd0 : (k == 1 ? fd2 : fd3);
                 if (f < 0) continue;
                 struct {
@@ -3863,8 +3879,22 @@ static void *am_worker(void *arg)
                     g_menu_rev++;
                     pthread_mutex_unlock(&g_state_mtx);
                     am_handle_result(r);
+                    if (r == AM_RES_CLOSE || r == AM_RES_APPLY_CLOSE) {
+                        on = g_on = 0;
+                        break;
+                    }
                 }
             }
+        }
+        // Drain a burst before painting once. Wake immediately on the next key
+        // while retaining the existing 10 ms timeout for status and dismissal.
+        if (on || was_on) am_paint(on, was_on);
+        was_on = on;
+        if (on) {
+            struct pollfd keys[] = { {fd0, POLLIN, 0}, {fd2, POLLIN, 0}, {fd3, POLLIN, 0} };
+            int ready = poll(keys, 3, 10);
+            if (ready == 0 || (ready > 0 && ((keys[0].revents | keys[1].revents | keys[2].revents) & POLLIN)))
+                continue;
         }
         struct timespec ts = {0, 10 * 1000 * 1000};
         nanosleep(&ts, NULL);
@@ -3926,7 +3956,6 @@ static void am_stop(void)
     g_run = 0;
     pthread_join(g_thread, NULL);
     am_drop_backups();
-    am_image_free(&g_bg);
     free(g_canvas);
     g_canvas = NULL;
     am_log("exit");

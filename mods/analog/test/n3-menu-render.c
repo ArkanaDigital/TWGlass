@@ -44,7 +44,7 @@ static am_ui_t scene(const char *name) {
 }
 
 static void draw(const am_ui_t *ui) {
-    am_draw(frame, AM_FRAME_W, &theme, &settings, &status, ui, NULL, 1000);
+    am_draw(frame, AM_FRAME_W, &theme, &settings, &status, ui, 1);
 }
 
 static void check(am_ui_t ui) {
@@ -58,6 +58,11 @@ static void check(am_ui_t ui) {
         }
         memset(frame, 0, sizeof frame);
         draw(&ui);
+        static uint32_t reference[AM_FRAME_W * AM_FRAME_H];
+        memset(reference, 0, sizeof reference);
+        am_draw(reference, AM_FRAME_W, &theme, &settings, &status, &ui, 0);
+        assert(!memcmp(frame, reference, sizeof frame));
+        if (ui.depth == AM_DEPTH_RAIL) assert(frame[500*AM_FRAME_W + (side ? 1220 : 700)] == 0);
         int pixels = 0;
         for (int y = 0; y < AM_FRAME_H; ++y)
             for (int x = 0; x < AM_FRAME_W; ++x) if (frame[y*AM_FRAME_W + x]) {
