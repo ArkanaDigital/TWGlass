@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Run from the repo root. A named scene emits one 1920x1080 ARGB frame.
+#define ODJI_ANALOG_TEST
+#include "../n3/analog-n3/mods/mods/analog-menu/analog_menu.c"
+#include <assert.h>
+
+static uint32_t frame[AM_FRAME_W * AM_FRAME_H];
+static am_theme_t theme;
+static am_settings_t settings;
+static am_status_t status;
+
+static const char *const scenes[] = {
+    "rail", "mods", "analog", "picker", "hud", "audio", "display", "grid", "stats", "quick", "logs", "system",
+};
+
+static int row(int cat, int id) {
+    int n;
+    const int *rows = am_cat_rows(cat, &n);
+    for (int i = 0; i < n; ++i) if (rows[i] == id) return i;
+    fprintf(stderr, "Missing menu row %d in category %d\n", id, cat);
+    exit(1);
+}
+
+static am_ui_t scene(const char *name) {
+    am_ui_t ui = { .cat = AM_CAT_ANALOG, .depth = AM_DEPTH_SUB,
+                   .chan_band = settings.band, .chan_ch = settings.channel };
+    if (!strcmp(name, "rail")) { ui.depth = AM_DEPTH_RAIL; ui.cat = AM_CAT_HOME; }
+    if (!strcmp(name, "mods")) ui.cat = AM_CAT_MODS;
+    if (!strcmp(name, "logs")) ui.cat = AM_CAT_LOGS;
+    if (!strcmp(name, "system")) ui.cat = AM_CAT_SYSTEM;
+    if (!strcmp(name, "grid")) ui.channel_panel = 1;
+    if (!strcmp(name, "stats")) ui.stats = 1;
+    if (!strcmp(name, "audio")) ui.cat = AM_CAT_AUDIO;
+    if (!strcmp(name, "display")) ui.cat = AM_CAT_DISPLAY;
+    if (!strcmp(name, "quick")) { ui.quick = 1; ui.quick_tile = 2; }
+    if (!strcmp(name, "hud")) ui.cat = AM_CAT_HUD;
+    int id = ui.cat == AM_CAT_HUD ? R_HUD_COLOR : R_ASPECT;
+    if (ui.cat == AM_CAT_HUD || ui.cat == AM_CAT_ANALOG) ui.sub_row[ui.cat] = row(ui.cat, id);
+    if (!strcmp(name, "picker") || !strcmp(name, "hud")) {
+        ui.depth = AM_DEPTH_PICK;
+        ui.pick_idx = am_pick_current(id, &settings);
+    }
+    return ui;
+}
+
+static void draw(const am_ui_t *ui) {
+    am_draw(frame, AM_FRAME_W, &theme, &settings, &status, ui, NULL, 1000);
+}
+
+static void check(am_ui_t ui) {
+    assert(am_text_w("TWGlass", 2) > 85 && am_text_w("WW", 2) > am_text_w("ii", 2));
+    for (int side = 0; side < 2; ++side) {
+        settings.menu_side = side;
+        am_rect_t r = am_effective_cascade_rect(&settings, &ui, 1);
+        if (ui.cat == AM_CAT_HUD && ui.depth == AM_DEPTH_PICK) {
+            am_rect_t hud = am_hud_preview_rect(&settings, &ui), pop = am_pop_rect(&settings, G3H_COL_COUNT);
+            assert(side ? hud.x + hud.w + AM_COL_GAP <= pop.x : pop.x + pop.w + AM_COL_GAP <= hud.x);
+        }
+        memset(frame, 0, sizeof frame);
+        draw(&ui);
+        int pixels = 0;
+        for (int y = 0; y < AM_FRAME_H; ++y)
+            for (int x = 0; x < AM_FRAME_W; ++x) if (frame[y*AM_FRAME_W + x]) {
+                assert(x >= r.x && x < r.x+r.w && y >= r.y && y < r.y+r.h);
+                ++pixels;
+            }
+        assert(pixels > 0);
+    }
+}
+
+static uint64_t nanos(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+static int compare(const void *a, const void *b) {
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return (x > y) - (x < y);
+}
+
+static void bench(const char *name, am_ui_t ui) {
+    enum { WARMUP = 30, RUNS = 300 };
+    uint64_t times[RUNS];
+    uint32_t hash = 2166136261u;
+    for (int i = -WARMUP; i < RUNS; ++i) {
+        if (!strcmp(name, "analog")) am_input(&ui, &settings, &status, i % 2 ? 108 : 103, 1000, 1);
+        memset(frame, 0, sizeof frame);
+        uint64_t start = nanos();
+        draw(&ui);
+        uint64_t elapsed = nanos() - start;
+        if (i >= 0) times[i] = elapsed;
+        // Fingerprint both cursor positions outside the timed section.
+        if (i == 0 || i == 1)
+            for (size_t j = 0; j < sizeof frame / sizeof *frame; ++j)
+                hash = (hash ^ frame[j]) * 16777619u;
+    }
+    qsort(times, RUNS, sizeof *times, compare);
+    printf("%s median=%.1fus p95=%.1fus checksum=%08x\n", name,
+           (times[RUNS/2 - 1] + times[RUNS/2]) / 2000.0, times[RUNS*95/100 - 1] / 1000.0, hash);
+}
+
+int main(int argc, char **argv) {
+    if (argc != 2) return 2;
+    const char *path = "mods/analog/n3/analog-n3/mods/mods/analog-menu/themes/twglass/theme.json";
+    FILE *f = fopen(path, "rb");
+    if (!f) { perror(path); return 1; }
+    char json[8192];
+    size_t n = fread(json, 1, sizeof json, f);
+    int failed = ferror(f);
+    fclose(f);
+    if (failed || !n || n == sizeof json) return 1;
+    json[n] = 0;
+    if (am_theme_parse(json, &theme)) return 1;
+    am_settings_defaults(&settings);
+    am_status_defaults(&status);
+    settings.mode = settings.startup = status.link = status.has_perf = 1;
+    settings.antenna = 5;
+    status.fps = 50;
+    status.signal_db = -58;
+    status.temp_c = 46;
+    int benchmark = !strcmp(argv[1], "bench"), verify = !strcmp(argv[1], "check");
+    for (size_t i = 0; i < sizeof scenes / sizeof *scenes; ++i) {
+        if (verify) check(scene(scenes[i]));
+        else if (benchmark) bench(scenes[i], scene(scenes[i]));
+        else if (!strcmp(argv[1], scenes[i])) {
+            am_ui_t ui = scene(scenes[i]);
+            draw(&ui);
+            return fwrite(frame, sizeof frame, 1, stdout) != 1;
+        }
+    }
+    return benchmark || verify ? 0 : 2;
+}

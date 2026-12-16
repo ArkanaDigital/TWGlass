@@ -55,6 +55,7 @@ void cvbs_init(cvbs_t *d, const cvbs_cfg_t *cfg)
 void cvbs_config(cvbs_t *d, const cvbs_cfg_t *cfg)
 {
     int restart = cfg->fs != d->cfg.fs || cfg->std != d->cfg.std || cfg->invert != d->cfg.invert;
+    if (cfg->no_tnr != d->cfg.no_tnr) d->yh_ok[0] = d->yh_ok[1] = 0;
     apply_cfg(d, cfg);
     if (!restart) return;
     if (cfg->std) cvbs_set_std(d, cfg->std == CVBS_PAL ? &CVBS_STD_PAL_BG : &CVBS_STD_NTSC_M);

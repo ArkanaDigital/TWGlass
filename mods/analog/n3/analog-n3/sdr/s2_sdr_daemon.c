@@ -33,6 +33,7 @@ typedef unsigned long      size_t;
 #define NULL ((void *)0)
 
 #include "cvbs/cvbs.h"
+#include "cvbs/picture.h"
 #include "dvr_mjpeg.h"
 #include "dvr_mp4.h"
 #include "sdr_gain.h"
@@ -724,7 +725,7 @@ static s32 read_soc_temp_c(void)
         if (v > 1000) v /= 1000;
         if (v >= 0 && v <= 125) return v;
     }
-    return 42;
+    return -1;  /* Missing telemetry must not look like a valid 42 C reading. */
 }
 
 /* ---- Atomic file writer ---- */
@@ -841,6 +842,7 @@ static int g_sat_pct = 60;            /* analog.cmd set-sat: colour saturation, 
 /* analog.cmd "set-clickmed off|3|5|auto [t3 t5]": decoder FM click filter (cvbs_cfg_t.click_med). Auto switches to
  * a median of 3 / 5 samples above t3 / t5 clicks per 10000 samples (weak signal: ~+2.5-3 dB offline). */
 static int g_click_med = -1, g_cm_t3 = 30, g_cm_t5 = 100;
+static int g_picture_preset = N3_CUSTOM, g_temporal = 1;
 static int g_fp16_on = 1;             /* analog.cmd set-fp16 0|1: half-precision decode where the CPU has it (A/B) */
 static int g_ntsc_vflip = 1;          /* analog.cmd set-ntsc-vflip: NTSC V axis sign, 1 = SMPTE 170M */
 static int g_aspect_16_9  = 0;        /* 0 = 4:3 native FPV (480x360), 1 = 16:9 widescreen (640x360) */
@@ -1696,7 +1698,9 @@ static void write_analog_status_now(int link, s32 signal_db, u32 frames, u32 upt
     p = buf_str(p, "link=");      p = buf_u64(p, (u64)(link ? 1 : 0)); p = buf_str(p, "\n");
     p = buf_str(p, "armed=0\n");
     p = buf_str(p, "signal_db="); p = buf_s64(p, signal_db);           p = buf_str(p, "\n");
-    p = buf_str(p, "temp_c=");    p = buf_s64(p, tc);                  p = buf_str(p, "\n");
+    if (tc >= 0) {
+        p = buf_str(p, "temp_c="); p = buf_s64(p, tc); p = buf_str(p, "\n");
+    }
     p = buf_str(p, "frames=");    p = buf_u64(p, frames);              p = buf_str(p, "\n");
     p = buf_str(p, "uptime_s=");  p = buf_u64(p, uptime_s);            p = buf_str(p, "\n");
     p = buf_str(p, "recording="); p = buf_u64(p, (u64)(__atomic_load_n(&g_dvr_recording, __ATOMIC_ACQUIRE) ? 1 : 0)); p = buf_str(p, "\n");
@@ -2455,6 +2459,15 @@ static void load_analog_conf(u32 *band, u32 *ch, u32 *freq, u32 *ant)
                 int v = parse_dec(dv);
                 if (v >= 0 && v <= 3) __atomic_store_n(&g_deinterlace, v, __ATOMIC_RELAXED);
             }
+        } else if (starts_with(line, "picture_preset=")) {
+            int preset = parse_dec(line + 15);
+            g_picture_preset = preset >= N3_CUSTOM && preset <= N3_RESCUE ? preset : N3_CUSTOM;
+        } else if (starts_with(line, "click_filter=")) {
+            g_click_med = n3_click_width(parse_dec(line + 13));
+        } else if (starts_with(line, "temporal_filter=")) {
+            g_temporal = parse_dec(line + 16) != 0;
+        } else if (starts_with(line, "hold_lost_lines=")) {
+            g_nzhide = parse_dec(line + 16) != 0;
         } else if (starts_with(line, "rx_bw=")) {
             g_rx_bw20 = (parse_dec(line + 6) == 10) ? 0 : 1;
         } else if (starts_with(line, "cp=")) {
@@ -3786,15 +3799,20 @@ static void demod_ensure_config(u32 vmode, int reset_demod, u32 ant_sel)
     c.invert     = g_invert_fm;
     c.ntsc_vsign = g_ntsc_vflip ? 1 : -1;
     c.parfor     = g_par_ok ? parfor_dispatch : NULL;
-    c.no_tnr     = 0;
-    c.no_nzhide  = g_nzhide ? 0 : 1;
+    c.no_tnr     = !__atomic_load_n(&g_temporal, __ATOMIC_RELAXED);
+    c.no_nzhide  = !__atomic_load_n(&g_nzhide, __ATOMIC_RELAXED);
     c.sat_pct    = g_sat_pct;
     c.sharp_pct  = g_sharp_pct;
     c.fp16       = g_fp16_on && cpu_has_fp16();
-    c.click_med  = g_click_med;
-    c.cm_t3      = g_cm_t3;
-    c.cm_t5      = g_cm_t5;
-    if (reset_demod || !g_cv_inited || g_cv_fs != want_fs) {
+    c.click_med  = __atomic_load_n(&g_click_med, __ATOMIC_RELAXED);
+    c.cm_t3      = __atomic_load_n(&g_cm_t3, __ATOMIC_RELAXED);
+    c.cm_t5      = __atomic_load_n(&g_cm_t5, __ATOMIC_RELAXED);
+    static int rescue;
+    int fresh = reset_demod || !g_cv_inited || g_cv_fs != want_fs;
+    if (fresh) rescue = 0;
+    int preset = __atomic_load_n(&g_picture_preset, __ATOMIC_RELAXED);
+    n3_picture(&c, preset, fresh || preset != N3_AUTO ? 0 : cvbs_stats(g_cv)->click_rate, &rescue);
+    if (fresh) {
         cvbs_init(g_cv, &c);
         g_cv_inited = 1;
         g_cv_fs = want_fs;
@@ -5342,23 +5360,31 @@ int c_main(int argc, char **argv)
                             g_ntsc_vflip = parse_dec(line + 15) ? 1 : 0;
                         } else if (starts_with(line, "set-fp16 ")) {
                             g_fp16_on = parse_dec(line + 9) ? 1 : 0;
+                        } else if (starts_with(line, "set-preset ")) {
+                            int p = parse_dec(line + 11);
+                            if (p >= N3_CUSTOM && p <= N3_RESCUE)
+                                __atomic_store_n(&g_picture_preset, p, __ATOMIC_RELAXED);
+                        } else if (starts_with(line, "set-tnr ")) {
+                            __atomic_store_n(&g_temporal, parse_dec(line + 8) != 0, __ATOMIC_RELAXED);
                         } else if (starts_with(line, "set-clickmed ")) {
                             const char *cp = line + 13;
-                            if (starts_with(cp, "off"))       g_click_med = 0;
+                            int width;
+                            if (starts_with(cp, "off")) width = 0;
                             else if (starts_with(cp, "auto")) {
-                                g_click_med = -1;
+                                width = -1;
                                 cp += 4;
                                 while (*cp == ' ') cp++;
                                 if (*cp >= '0' && *cp <= '9') {
-                                    g_cm_t3 = parse_dec(cp);
+                                    __atomic_store_n(&g_cm_t3, parse_dec(cp), __ATOMIC_RELAXED);
                                     while (*cp >= '0' && *cp <= '9') cp++;
                                     while (*cp == ' ') cp++;
-                                    if (*cp >= '0' && *cp <= '9') g_cm_t5 = parse_dec(cp);
+                                    if (*cp >= '0' && *cp <= '9') __atomic_store_n(&g_cm_t5, parse_dec(cp), __ATOMIC_RELAXED);
                                 }
                             } else {
                                 s32 m = parse_dec(cp);
-                                g_click_med = (m == 3 || m == 5) ? m : 0;
+                                width = (m == 3 || m == 5) ? m : 0;
                             }
+                            __atomic_store_n(&g_click_med, width, __ATOMIC_RELAXED);
                             char cb[96], *q = cb;
                             q = buf_str(q, "[clickmed] mode=");
                             if (g_click_med < 0) q = buf_str(q, "auto");
@@ -5372,8 +5398,7 @@ int c_main(int argc, char **argv)
                             g_sharp_pct = sp < 0 ? 0 : sp > 200 ? 200 : sp;
                             if (g_cv_inited) cvbs_set_sharp(g_cv, g_sharp_pct);
                         } else if (starts_with(line, "set-nzhide ")) {
-                            g_nzhide = parse_dec(line + 11) ? 1 : 0;
-                            if (g_cv_inited) cvbs_set_nzhide(g_cv, g_nzhide);
+                            __atomic_store_n(&g_nzhide, parse_dec(line + 11) != 0, __ATOMIC_RELAXED);
                         } else if (starts_with(line, "set-sat ")) {
                             s32 sp = parse_dec(line + 8);
                             g_sat_pct = sp < 0 ? 0 : sp > 200 ? 200 : sp;
