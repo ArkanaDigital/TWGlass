@@ -153,9 +153,10 @@ static void scan_insert(scan_t *out, const ent_t *e)
     for (int i = 0; i < out->n; i++)     /* a repeated channel replaces its row */
         if (out->e[i].band == e->band && out->e[i].ch == e->ch) {
             out->hits -= out->e[i].hit;
-            out->e[i] = *e;
-            out->hits += e->hit;
-            return;
+            /* A newer reading may change both its video flag and its rank. */
+            out->n--;
+            memmove(&out->e[i], &out->e[i + 1], (size_t)(out->n - i) * sizeof *e);
+            break;
         }
     if (out->n >= SCAN_MAX) return;
     int at = out->n;

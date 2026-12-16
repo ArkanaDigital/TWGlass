@@ -381,3 +381,13 @@ test("digital: the remembered channel is the last one, and a refusal shows in th
   assert.equal(after[0], "screen\tAnalog channels\tRefused: O4 armed\t1");
   assert.equal(cmd(r), "");
 });
+
+test("a repeated scan row takes its new signal rank without duplicating the channel", () => {
+  const r = root({ conf: ON_AIR, scan: SCAN + "R 5 5806 0x1e 5.00 -80 1\n" });
+  const text = join(r, "ui.txt");
+  run(r, "EXIT", [], text);
+  const hits = rows(screens(text).at(-1)!).filter(row => row.detail.startsWith("Video"));
+  assert.deepEqual(hits.map(row => row.label), ["B3  ·  5771 MHz", "R5  ·  5806 MHz"]);
+  assert.equal(hits[1].detail, "Video  ·  -80 dBm");
+  assert.equal(cmd(r), "");
+});
