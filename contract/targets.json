@@ -56,6 +56,7 @@
         "commands": "/data/local/tmp/odji/analog.cmd",
         "status": "/data/local/tmp/odji/analog.status",
         "config": "/data/local/tmp/odji/analog.conf",
+        "launch": "n3analog-start.sh",
         "killSwitch": "/data/local/tmp/odji/DISABLED",
         "uiPreload": "mod_display_hook.so:mod_input_guard.so:mod_sounds.so:mod_background.so",
         "flags": ["n3_cp", "n3_zero_seize"],

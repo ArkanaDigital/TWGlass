@@ -147,7 +147,7 @@ export async function connectReceiver(dev: Receiver) {
     },
     async snapshot() {
       // Check the slot generation after transfer. Never present a mixture of two frames.
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 12; i++) {
         const h = await status();
         if (!h.picture) throw new Error("No complete NTSC or PAL frame.");
         const size = width * h.rows * 4;

@@ -194,9 +194,43 @@ The receiver writes the following on the N3, only for firmware `01.00.0900` (bui
 The upstream receiver is receive-only: its radio hooks block the transmit path and nothing is
 flashed to Sparrow2. The integration in TWGlass is covered by host tests (manifest validation,
 two-domain staging/removal, MD5-gated boot patch and inverse, simulated `/vendor` remount) and a
-successful local NDK/ARM GCC build; it has **not** been run on a physical N3 in this change. The
-boot hook patch is boot-critical: keep the downloaded backup and be prepared to restore the stock
-file or power-cycle. Analog-n3 itself reports live verification on `01.00.0900`; follow its
+local NDK/ARM GCC build.
+
+**Bench check on a physical N3 · 2026-12-16.** One N3 (firmware `01.00.0900`, build `29024`,
+`arm64-v8a`, root ADB) ran the vendored bundle:
+
+- **RAM install and live radio status passed.** The installer staged, verified SHA-256 and modes,
+  wrote the runtime files to `/vendor`, started the modded UI and daemon, and confirmed `/vendor`
+  was read-only. `pidof` cannot see `dji_services` processes from root ADB, so status now treats a
+  fresh `/data/local/tmp/odji/analog.status` (≤10 s) as running. Tuning R1 (`5658 MHz`) loaded the
+  volatile Sparrow2 AP/CP hooks and the receiver reported `die=Sparrow2-Analog-RX`, `link=1`,
+  advancing `frames` and `signal_db` around −75 to −95 dB; the presenter mapped SHM3 zero-copy and
+  `display-hook` pushes advanced. **Return to DJI O4** restored stock digital RF
+  (`die=Stock-O4-Digital`, `link=0`). No analog VTX or recording source was attached, so actual
+  video content, in-goggles menu interaction and camera-to-eye latency remain unverified.
+- **Boot auto-start install, kill switch and removal passed.** Permanent install wrote
+  `/vendor/b.so` and `/vendor/odji_boot.sh`, patched `/vendor/lib64/gps.default.so` to MD5
+  `18512db0aee96d3ad6d94292423e35f3`, backed up the stock file (MD5
+  `3d16501de7a4ed0d7232eb4611dccd03`) and returned `/vendor` to read-only. The kill switch created
+  and removed `DISABLED`. **Remove** restored the stock `gps.default.so`, removed the runtime
+  files, state and backup, remounted `/vendor` read-only and restored `dji.glasses_service=1`.
+  A cold power-cycle was not tested because ADB reboot does not reboot the N3; the boot hook's
+  next-boot behavior is therefore unverified on hardware.
+- **Device quirks encoded in the installer.** A log-export command string ending in `&` ran
+  twice, so the receiver is started from a staged `n3analog-start.sh` (setsid plus full stdio
+  redirection) invoked without a trailing `&`; the script also sets `dji.glasses_service=1`
+  before launching. `mv -f` over an existing `/vendor` file left stale metadata/mode for a
+  moment, so files are written with direct `cp` plus `chmod` as in analog-n3's flasher. The
+  log-export reader keeps one persistent IN reader and a per-session random sequence, and retries
+  `busy` replies.
+- **Snapshot limitation over USB.** At the live ~37 fps field rate, a 614 KB `snapshot()` transfer
+  took longer than the three-slot SHM3 rotation window, so the generation re-check rejected every
+  attempt (`The frame changed during transfer`). The decoder/preview path itself passed the
+  synthetic SHM3 bench checks; snapshot against a live high-rate producer remains unverified.
+  The device was left stock at the end of the test.
+
+The boot hook patch is boot-critical: keep the downloaded backup and be prepared to restore the
+stock file or power-cycle. Analog-n3 itself reports live verification on `01.00.0900`; follow its
 warnings and keep the aircraft disarmed on the bench.
 
 ## TWGlass bench check · 2026-12-14

@@ -5,7 +5,7 @@
 // and drives the same analog.cmd / analog.status interface the in-goggles menu uses.
 import { sha256Hex } from "#core/bundle.ts";
 import { replyNote, type RootReply } from "#core/blackbox.ts";
-import { shOk, shq, type Device } from "#core/device.ts";
+import { shOk, shq, sleep, type Device } from "#core/device.ts";
 import { rootTarget, targets } from "#core/targets.ts";
 import { antennas, channels, checkModel, modes } from "./n3.ts";
 import { md5Hex, patchGpsDefaultSoWith } from "./n3gps.ts";
@@ -85,6 +85,8 @@ export interface InstallAnalogOptions {
   log?: (p: AnalogProgress) => void;
   /** The contract's MD5 gate; tests substitute a synthetic ELF's gate. */
   gate?: GpsGate;
+  /** Time to let the radio revert to DJI before stopping a running receiver. */
+  stopWaitMs?: number;
 }
 
 const defaultGate = (): GpsGate => ({ stock: cfg.gpsStockMd5, patched: cfg.gpsPatchedMd5 });
@@ -118,13 +120,43 @@ const rceTarget = () => {
   return root;
 };
 
-async function rceRun(root: (command: string) => Promise<RootReply>, command: string) {
+async function rceRun(root: (command: string) => Promise<RootReply>, command: string,
+  opts: { retrySilent?: boolean; silentOk?: boolean } = {}) {
   const target = rceTarget();
   const full = `${target.dedup_prefix ?? "foo;"}${command}`;
   if (new TextEncoder().encode(full).length > (target.string_max ?? 254))
     throw new Error("N3 analog: the log-export command is too long.");
-  const reply = await root(command);
-  if (reply !== "ran") throw new Error(`The N3 log-export handler did not run: ${replyNote(reply)}`);
+  let reply: RootReply = "busy";
+  for (let i = 0; i < 10; i++) {
+    if (i) await sleep(300);
+    reply = await root(command);
+    if (reply === "ran" || (reply === "silent" && opts.silentOk)) return;
+    if (reply === "busy" || (reply === "silent" && opts.retrySilent)) continue;
+    break;
+  }
+  throw new Error(`The N3 log-export handler did not run: ${replyNote(reply)}`);
+}
+
+async function stopRuntime(dev: AnalogDevice, root: (command: string) => Promise<RootReply>, settleMs = 5500) {
+  const st = await dev.sh(`cat ${shq(cfg.status)} 2>/dev/null`).catch(() => ({ out: "" }));
+  if (!st.out.includes("version=")) return;
+  if (/(^|\n)link=1(\n|$)/.test(st.out)) {
+    await dev.sh(`printf 'set-mode digital\\n' >> ${shq(cfg.commands)}`).catch(() => {});
+    if (settleMs > 0) await sleep(settleMs);
+  }
+  await rceRun(root, "pkill -x s2_sdr_daemon >/dev/null 2>&1; pkill -x dji_glasses >/dev/null 2>&1; true").catch(() => {});
+  if (settleMs > 0) await sleep(600);
+}
+
+async function bestEffort(dev: AnalogDevice, command: string) {
+  for (let i = 0; i < 6; i++) {
+    if (i) await sleep(400);
+    try {
+      const r = await dev.sh(command);
+      if (r.code === 0) return true;
+    } catch { /* retry while USB settles */ }
+  }
+  return false;
 }
 
 async function pushVerified(dev: AnalogDevice, path: string, bytes: Uint8Array, mode: number, sha256?: string) {
@@ -199,6 +231,7 @@ export async function installAnalog(dev: AnalogDevice, manifest: AnalogManifest,
   if (firmware && firmware !== manifest.firmware)
     throw new Error(`Analog receiver needs firmware ${manifest.firmware}; this N3 reports ${firmware}.`);
   const log = opts.log ?? (() => {});
+  await stopRuntime(dev, opts.root, opts.stopWaitMs ?? 5500);
   await ensureDirs(dev);
   const wanted = manifest.entries.filter((e) => opts.mode === "permanent" || e.role !== "boot");
   const unique = [...new Set(wanted.map((e) => e.path))];
@@ -235,6 +268,10 @@ export async function installAnalog(dev: AnalogDevice, manifest: AnalogManifest,
       if (r.code !== 0) throw new Error(`Could not verify ${entry.remote}.`);
     }
     await pushVerified(dev, `${cfg.stateDir}/ui_preload`, new TextEncoder().encode(cfg.uiPreload), 0o644);
+    // Start from a script file: a trailing '&' in the log-export client string runs twice on
+    // the N3's sh; inside a script the detached launcher runs once.
+    const launchScript = `#!/system/bin/sh\nsetprop dji.glasses_service 1\nsetsid sh ${shq(cfg.stateDir + "/odji_boot.sh")} >/dev/null 2>&1 </dev/null &\n`;
+    await pushVerified(dev, `${cfg.stateDir}/${cfg.launch}`, new TextEncoder().encode(launchScript), 0o755);
     await shOk(dev, `[ -f ${shq(cfg.config)} ] || printf '%s' ${shq(cfg.defaultConfig)} > ${shq(cfg.config)}`);
     await shOk(dev, `[ -f ${shq(cfg.commands)} ] || : > ${shq(cfg.commands)}`);
     const flags = cfg.flags.map((f) => shq(`${cfg.stateDir}/${f}`)).join(" ");
@@ -249,24 +286,19 @@ export async function installAnalog(dev: AnalogDevice, manifest: AnalogManifest,
       const vendorEntries = wanted.filter((e) => e.role === "vendor" || e.role === "boot");
       for (const entry of vendorEntries) {
         log({ step, total, detail: `Installing ${entry.remote}` });
-        const tmp = `${entry.remote}.n3a.tmp`;
-        const command = `cp ${shq(staged.get(entry.path)!)} ${shq(tmp)} && mv -f ${shq(tmp)} ${shq(entry.remote)} && chmod ${octal(entry.mode)} ${shq(entry.remote)}`;
-        await rceRun(opts.root, command);
+        // Direct overwrite: the N3's toybox mv over an existing /vendor file leaves the
+        // previous metadata in place for a moment, so cp + chmod is used like analog-n3's flasher.
+        const command = `cp ${shq(staged.get(entry.path)!)} ${shq(entry.remote)} && chmod ${octal(entry.mode)} ${shq(entry.remote)}`;
+        await rceRun(opts.root, command, { retrySilent: true });
         step++;
       }
       if (gpsStage) {
         log({ step, total, detail: `Installing ${cfg.gps}` });
-        const tmp = `${cfg.gps}.n3a.tmp`;
-        const command = `cp ${shq(gpsStage)} ${shq(tmp)} && chmod 644 ${shq(tmp)} && mv -f ${shq(tmp)} ${shq(cfg.gps)} && sync`;
-        await rceRun(opts.root, command);
+        await rceRun(opts.root, `cp ${shq(gpsStage)} ${shq(cfg.gps)} && chmod 644 ${shq(cfg.gps)}`, { retrySilent: true });
         step++;
       }
-      await rceRun(opts.root, "sync");
     } finally {
-      if (rw) {
-        await shOk(dev, "mount -o remount,ro /vendor").catch(() => {});
-        rw = false;
-      }
+      if (rw && await bestEffort(dev, "mount -o remount,ro /vendor")) rw = false;
     }
     const ro = await dev.sh("grep ' /vendor ' /proc/mounts");
     if (ro.out.trim() && !/\sro[,\s]/.test(ro.out)) throw new Error("Could not confirm /vendor is read-only after installing.");
@@ -282,6 +314,14 @@ export async function installAnalog(dev: AnalogDevice, manifest: AnalogManifest,
         if (m) got.set(m[2].trim(), m[1]);
       }
       for (const e of checks) if (got.get(e.remote) !== e.sha256) throw new Error(`Verification failed for ${e.remote}.`);
+      const modes = await dev.sh(`stat -c '%a %n' ${checks.map((e) => shq(e.remote)).join(" ")}`);
+      for (const line of modes.out.split(/\r?\n/)) {
+        const m = line.trim().match(/^([0-7]{3,4})\s+(.+)$/);
+        if (!m) continue;
+        const want = checks.find((e) => e.remote === m[2].trim());
+        if (want && Number.parseInt(m[1], 8) !== want.mode)
+          throw new Error(`Installed mode mismatch for ${want.remote}: expected ${octal(want.mode)}, got ${m[1]}.`);
+      }
     }
     if (opts.mode === "permanent") {
       const r = await dev.sh(`md5sum ${shq(cfg.gps)}`);
@@ -291,13 +331,13 @@ export async function installAnalog(dev: AnalogDevice, manifest: AnalogManifest,
 
     if (opts.launch !== false) {
       log({ step, total, detail: "Starting the analog receiver" });
-      // Run detached: odji_boot.sh waits for the modded UI to exit.
-      await rceRun(opts.root, `(sh ${shq(cfg.stateDir + "/odji_boot.sh")} >/dev/null 2>&1 </dev/null &)`);
+      // The script detaches with setsid and returns; odji_boot.sh waits for the modded UI.
+      await rceRun(opts.root, `sh ${shq(cfg.stateDir + "/" + cfg.launch)}`, { silentOk: true });
     }
     return { version: manifest.version, permanent: opts.mode === "permanent" };
   } finally {
-    if (rw) await dev.sh("mount -o remount,ro /vendor").catch(() => {});
-    await dev.sh(`rm -rf ${shq(cfg.stageDir)}`).catch(() => {});
+    if (rw) await bestEffort(dev, "mount -o remount,ro /vendor");
+    await bestEffort(dev, `rm -rf ${shq(cfg.stageDir)}`);
   }
 }
 
@@ -335,15 +375,17 @@ export async function inspectAnalog(dev: AnalogDevice, manifest: AnalogManifest,
   const gpsMd5 = gpsR.out.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
   const gps: AnalogState["gps"] = gpsMd5 === gate.stock ? "stock" : gpsMd5 === gate.patched ? "patched" : "unknown";
   const dis = await dev.sh(`test -f ${shq(cfg.killSwitch)} && echo 1 || echo 0`);
-  const pid = await dev.sh("pidof s2_sdr_daemon >/dev/null 2>&1 && echo 1 || echo 0");
   const statusText = (await dev.sh(`cat ${shq(cfg.status)} 2>/dev/null`)).out.trim();
   const status = parseStatus(statusText);
+  // pidof is blind across SELinux domains on the N3; the daemon refreshes its status file.
+  const age = await dev.sh(`test -f ${shq(cfg.status)} && echo $(( $(date +%s) - $(stat -c %Y ${shq(cfg.status)}) )) || echo 99999`);
+  const running = Number.isFinite(Number.parseInt(age.out.trim(), 10)) && Number.parseInt(age.out.trim(), 10) <= 10 && statusText.length > 0;
   return {
     installed,
     permanent: installed && bootOk && gps === "patched",
     gps,
     killSwitch: dis.out.trim() === "1",
-    running: pid.out.trim() === "1",
+    running,
     version: installed ? manifest.version : null,
     status,
     statusText,
@@ -395,10 +437,7 @@ export async function removeAnalog(dev: AnalogDevice, manifest: AnalogManifest,
   await ensureDirs(dev);
   try {
     const settle = opts.settleMs ?? 5500;
-    if (settle > 0) {
-      await dev.sh(`test -f ${shq(cfg.status)} && printf 'set-mode digital\\n' >> ${shq(cfg.commands)}`).catch(() => {});
-      await new Promise((r) => setTimeout(r, settle));
-    }
+    await stopRuntime(dev, opts.root, settle);
     const current = await dev.pull(cfg.gps).catch(() => null);
     if (current?.length && md5Hex(current) === gate.patched) {
       const stock = patchGpsDefaultSoWith(current, "remove", gate.stock, gate.patched).out;
@@ -412,8 +451,7 @@ export async function removeAnalog(dev: AnalogDevice, manifest: AnalogManifest,
     rw = true;
     try {
       if (gpsStage) {
-        const tmp = `${cfg.gps}.n3a.tmp`;
-        await rceRun(opts.root, `cp ${shq(gpsStage)} ${shq(tmp)} && chmod 644 ${shq(tmp)} && mv -f ${shq(tmp)} ${shq(cfg.gps)} && sync`);
+        await rceRun(opts.root, `cp ${shq(gpsStage)} ${shq(cfg.gps)} && chmod 644 ${shq(cfg.gps)}`, { retrySilent: true });
       }
       const remotes = [...new Set(manifest.entries.filter((e) => e.role === "vendor" || e.role === "boot").map((e) => e.remote))];
       for (let i = 0; i < remotes.length;) {
@@ -422,19 +460,19 @@ export async function removeAnalog(dev: AnalogDevice, manifest: AnalogManifest,
         while (i < remotes.length && line.length + remotes[i].length + 1 < 220) {
           group.push(remotes[i]); line += ` ${remotes[i++]}`;
         }
-        await rceRun(opts.root, line);
+        await rceRun(opts.root, line, { retrySilent: true });
       }
-      await rceRun(opts.root, "sync");
     } finally {
-      if (rw) { await shOk(dev, "mount -o remount,ro /vendor").catch(() => {}); rw = false; }
+      if (rw && await bestEffort(dev, "mount -o remount,ro /vendor")) rw = false;
     }
-    log({ step: 2, total: 3, detail: "Stopping receiver" });
-    await rceRun(opts.root, "pkill -x s2_sdr_daemon; true");
-    await rceRun(opts.root, "pkill -x dji_glasses; true");
-    await shOk(dev, `rm -rf ${shq(cfg.stateDir)} ${shq(cfg.stageDir)} ${shq(cfg.backupDir)} ${shq(cfg.sharedDir)}`);
+    const ro = await dev.sh("grep ' /vendor ' /proc/mounts");
+    if (ro.out.trim() && !/\sro[,\s]/.test(ro.out)) throw new Error("Could not confirm /vendor is read-only after removal.");
+    log({ step: 2, total: 3, detail: "Cleaning state" });
+    await bestEffort(dev, `rm -rf ${shq(cfg.stateDir)} ${shq(cfg.stageDir)} ${shq(cfg.backupDir)} ${shq(cfg.sharedDir)}`);
+    await rceRun(opts.root, "setprop dji.glasses_service 1 >/dev/null 2>&1; true", { retrySilent: true }).catch(() => {});
     log({ step: 3, total: 3, detail: "Removed" });
   } finally {
-    if (rw) await dev.sh("mount -o remount,ro /vendor").catch(() => {});
+    if (rw) await bestEffort(dev, "mount -o remount,ro /vendor");
   }
 }
 

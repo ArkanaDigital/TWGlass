@@ -132,6 +132,35 @@ test("an N3 is switched to ADB through the log-export handler", async () => {
   assert.match(text, /rndis,mass_storage,bulk,acm,adb/);
 });
 
+test("N3 log-export commands keep their replies separate on one session", async () => {
+  const identity = new TextEncoder().encode(`<dji><device id="zv300" formal="01.00.0900"/></dji>`);
+  const sent: Uint8Array[] = [];
+  const answers: Uint8Array[] = [];
+  let wake: (() => void) | undefined;
+  const usb = Object.assign(fakeDevice([bulkIf(4, 4, 5)]), {
+    vendorId: device.usb.vid, opened: false,
+    async open() { this.opened = true; },
+    async close() { this.opened = false; },
+    async claimInterface() {},
+    async transferIn() {
+      if (!answers.length) await new Promise<void>((r) => { wake = r; });
+      const b = answers.shift() ?? identity;
+      return { data: new DataView(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)) };
+    },
+    async transferOut(_: number, b: Uint8Array) {
+      sent.push(b);
+      const seq = b[6] | (b[7] << 8);
+      answers.push(frame([0x5d, 0x0a, seq & 0xff, seq >> 8, 0x40, 0x19, 0x31, sent.length === 1 ? 0xe8 : 0x00]));
+      wake?.(); wake = undefined;
+    },
+  });
+  const root = await N3Root.open(usb as unknown as USBDevice, rootTarget("zv300")!, { verify: false });
+  assert.equal(await root.run("first"), "ran");
+  assert.equal(await root.run("second"), "ran");
+  await root.close();
+  assert.equal(sent.filter((b) => b[9] === 0x19 && b[10] === 0x31).length, 2);
+});
+
 test("an absent N3 handler is reported, not retried as a success", async () => {
   const { usb } = n3(0xe0);
   await assert.rejects(enableAdb({} as USB, { pick: async () => usb, log: () => {}, installerOnly: false, confirmFirmware: async () => true }),

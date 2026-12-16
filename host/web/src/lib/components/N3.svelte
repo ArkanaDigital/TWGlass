@@ -363,6 +363,9 @@
           <div class="row">
             <button class="primary" disabled={busy || !channel} onclick={() => analogAction("tune")}>Tune</button>
             <button disabled={busy} onclick={() => analogAction("return")}>Return to DJI O4</button>
+            {#if !analogState.permanent}
+              <button disabled={busy} onclick={() => analogAction("permanent")}>Add boot auto-start</button>
+            {/if}
             {#if analogState.permanent || analogState.gps === "patched"}
               <button disabled={busy} onclick={() => analogAction("kill")}>
                 {analogState.killSwitch ? "Disable boot kill switch" : "Enable boot kill switch"}

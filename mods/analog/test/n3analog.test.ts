@@ -93,6 +93,7 @@ test("N3 Analog RAM install stages, verifies, tunes, returns to DJI and removes"
   assert.equal(state.status.link, 1);
   assert.equal(state.status.signal_db, -54);
   assert.equal(state.status.ant_active, "DUAL2+3");
+  assert.equal(state.running, true);
 
   await removeAnalog(fake, manifest, { root: fake.root, settleMs: 0 });
   state = await inspectAnalog(fake, manifest);
@@ -280,7 +281,19 @@ function makeFake(identity = ["e3t_zv300", "zv300", "29024", "arm64-v8a", "01.00
         }).join("\n");
         return { code: 0, out };
       }
-      const r = spawnSync("sh", ["-c", local(cmd)], { encoding: "utf8" });
+      if (cmd.startsWith("stat -c '%a %n' ")) {
+        const list = [...cmd.matchAll(/'([^']+)'/g)].map((x) => x[1]);
+        const out = list.flatMap((path) => {
+          const p = local(path);
+          return existsSync(p) ? [`${(statSync(p).mode & 0o777).toString(8)} ${path}`] : [];
+        }).join("\n");
+        return { code: out ? 0 : 1, out };
+      }
+      const withMtime = cmd.replaceAll(/\$\(stat -c %Y '([^']+)'\)/g, (_, path: string) => {
+        const p = local(path);
+        return existsSync(p) ? String(Math.floor(statSync(p).mtimeMs / 1000)) : "0";
+      });
+      const r = spawnSync("sh", ["-c", local(withMtime)], { encoding: "utf8" });
       return { code: r.status ?? -1, out: r.stdout ?? "" };
     },
     async root(cmd: string): Promise<RootReply> {

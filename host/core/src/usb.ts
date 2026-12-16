@@ -164,10 +164,14 @@ export class N3Root {
   readonly target: RootTarget;
   private readonly d: USBDevice;
   private readonly pipe: Pipe;
-  private seq = 0xe000;
+  // A fresh start keeps a late answer to a previous session (same fixed sequence) out.
+  private seq = 0x1000 + Math.floor(Math.random() * 0xd000);
 
   private claimedByUs = false;
   private released = false;
+  private rx: Uint8Array<ArrayBufferLike> = new Uint8Array(0);
+  private reader?: Promise<void>;
+  private waiting?: { match: (f: DumlFrame) => boolean; done: (f: DumlFrame | null) => void };
 
   private constructor(d: USBDevice, pipe: Pipe, target: RootTarget, claimedByUs = false) {
     for (const k of ["source", "destination", "cmd_set", "cmd_id", "type"] as const)
@@ -240,39 +244,73 @@ export class N3Root {
     const { destination: dst, cmd_set: cs, cmd_id: cid, type, source: src } = this.target;
     const seq = this.seq++ & 0xffff;
     const pkt = makePkt(dst!, cs!, cid!, clientStringPayload(this.target, prefixed(this.target, command)), type!, seq, src!);
+    this.ensureReader();
     try {
       await this.d.transferOut(this.pipe.epOut, pkt as BufferSource);
     } catch {
       return "silent";
     }
-    const frame = await this.readReply((f: DumlFrame) => f.seq === seq && f.src === dst && f.dst === src && f.cmdSet === cs && f.cmdId === cid);
+    const frame = await this.waitFor((f) => f.seq === seq && f.src === dst && f.dst === src && f.cmdSet === cs && f.cmdId === cid, 5000);
     return classify(frame?.payload ?? null);
   }
 
-  /** Frames that arrive inside `ms`, stopping at the first that matches. */
-  private async readReply(match: (f: DumlFrame) => boolean, ms = 5000): Promise<DumlFrame | null> {
-    const chunks: Uint8Array[] = [];
-    let reading = true;
-    const reader = (async () => {
-      while (reading) {
+  /** One reader for the whole session: a transferIn left pending after a reply would otherwise
+   *  consume the next command's answer. Complete frames are matched to the active command. */
+  private ensureReader(): void {
+    if (this.reader) return;
+    this.reader = (async () => {
+      while (!this.released && (this.d as { opened?: boolean }).opened !== false) {
+        let got = false;
         try {
           const r = await this.d.transferIn(this.pipe.epIn, 1024);
-          if (r.data?.byteLength) chunks.push(new Uint8Array(r.data.buffer.slice(r.data.byteOffset, r.data.byteOffset + r.data.byteLength)));
+          if (r.data?.byteLength) {
+            got = true;
+            this.feed(new Uint8Array(r.data.buffer.slice(r.data.byteOffset, r.data.byteOffset + r.data.byteLength)));
+          }
         } catch { break; }
         // a transport that answers at once (a fake, or a device with a backlog) must not
         // turn this into a busy loop while the caller waits for its deadline
         await sleep(5);
+        if (!got && (this.d as { opened?: boolean }).opened === false) break;
       }
     })();
-    const end = Date.now() + ms;
-    let found: DumlFrame | null = null;
-    while (!found && Date.now() < end) {
-      await sleep(50);
-      found = parseFrames(concat(chunks)).find(match) ?? null;
+  }
+
+  private feed(chunk: Uint8Array): void {
+    const buf = concat([this.rx, chunk]);
+    let i = 0;
+    while (i + 13 <= buf.length) {
+      if (buf[i] !== 0x55) { i++; continue; }
+      const len = buf[i + 1] | ((buf[i + 2] & 0x03) << 8);
+      if (len < 13) { i++; continue; }
+      if (i + len > buf.length) break;
+      const frame: DumlFrame = {
+        src: buf[i + 4], dst: buf[i + 5], seq: buf[i + 6] | (buf[i + 7] << 8),
+        type: buf[i + 8], cmdSet: buf[i + 9], cmdId: buf[i + 10],
+        payload: buf.slice(i + 11, i + len - 2),
+      };
+      const w = this.waiting;
+      if (w && w.match(frame)) {
+        this.waiting = undefined;
+        w.done(frame);
+      }
+      i += len;
     }
-    reading = false;
-    void reader;
-    return found;
+    this.rx = i ? buf.slice(i) : buf;
+  }
+
+  private waitFor(match: (f: DumlFrame) => boolean, ms: number): Promise<DumlFrame | null> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.waiting?.done === done) this.waiting = undefined;
+        resolve(null);
+      }, ms);
+      const done = (frame: DumlFrame | null) => {
+        clearTimeout(timer);
+        resolve(frame);
+      };
+      this.waiting = { match, done };
+    });
   }
 
   async close(): Promise<void> {
