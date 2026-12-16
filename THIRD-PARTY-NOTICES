@@ -554,3 +554,13 @@ with the Android NDK and arm-none-eabi-gcc in host/cli/src/build.ts.
 Manrope (host/web/src/manrope.woff2)
 Copyright 2019 The Manrope Project Authors (https://github.com/googlefonts/manrope)
 SIL Open Font License 1.1. Full text in host/web/static/manrope-OFL.txt.
+
+===================================================================
+HDZero FPV (mods/hdzero)
+===================================================================
+Adapted from 0x796935/tinkerglass-mod-hdzero, AGPL-3.0-or-later.
+https://github.com/0x796935/tinkerglass-mod-hdzero/tree/2fe579a2b441f63706706b657ecc95fc0a518a08
+The optional build uses the receiver sources and DSP assets at that revision.
+See mods/hdzero/NOTICE for the original credits, including fpvDROID and kepyur
+(GPL-2.0-or-later) and OpenDJI (MIT, LAP87 and contributors). The OpenDJI
+license text is reproduced above.

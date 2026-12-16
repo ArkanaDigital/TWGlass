@@ -1,0 +1,65 @@
+# HDZero FPV for TWGlass
+
+**Alpha, bench only.** This optional receiver targets DJI Goggles 3 (`zv902`) on
+firmware `01.00.1600`, build `38460`. Live reception from an HDZero VTX, latency,
+temperature and O4 recovery on the goggles still need testing. Keep aircraft
+disarmed. Scanning and viewing interrupt the DJI video and control links.
+
+## Build
+
+From the TWGlass root, with pnpm dependencies and the Android NDK installed,
+choose one build. Each includes the core modules and only the optional mods named.
+
+```sh
+TG_VERSION_SUFFIX=hdzero-alpha ./tg dev build --only=hdzero
+TG_VERSION_SUFFIX=analog-hdzero-alpha ./tg dev build --only=analog,hdzero
+```
+
+To preview the ZIP locally, substitute its path in this command.
+
+```sh
+VITE_TG_SOURCE=preview VITE_TG_DEV=1 ./tg web --bundle=out/twglass-0.3.0-hdzero-alpha.zip
+```
+
+Enable **Developer mode** to see alpha mods and explicitly select **HDZero FPV**.
+For a bench session use **Just try it (until restart)** and leave boot start off.
+Other installed mods are hidden during a RAM session unless selected in this bundle.
+The standard build excludes HDZero. A full `--experimental` build includes
+all alpha mods and currently exceeds TWGlass's 3 MiB code budget.
+
+## On the goggles
+
+1. Exit Analog first. In **Mods → HDZero FPV**, choose **Receiver** and **RF Band**.
+   CPU with Auto probes the selected channel. Sparrow2 DSP needs **Wide** or
+   **Narrow**, or a detection from **Scan Now** in the current channel picker.
+   A saved scan is for reference only.
+2. Open **Apps → HDZero FPV** or **Select Aircraft → HDZERO**. Select a channel
+   and press **OK**. A scan uses the CPU receiver with either setting.
+3. **Back** cancels a scan or exits the viewer. Wait for O4 to restart and
+   verify DJI video and control before using them. If either is missing, power-cycle
+   the goggles and verify again. See [safety notes](../../docs/safety.md#hdzero-fpv-on-goggles-3).
+
+The CPU path processes radio samples on the host. The DSP path runs demodulation
+on Sparrow2 and leaves video decoding and OSD rendering on the host. The stock
+aircraft menu entry is optional at runtime. Apps remains the entry point if the
+menu layout cannot be matched. See the HDZero log on Home for viewer diagnostics
+and `./tg logs --mod=hdzero` for preload messages.
+
+## Sources and checks
+
+The [DSP branch](https://github.com/0x796935/tinkerglass-mod-hdzero/tree/sparrow2-rxdfe-dsp)
+includes the [CPU baseline](https://github.com/0x796935/tinkerglass-mod-hdzero/tree/607810f358017667fe98b7027d370677bf1271b8).
+TWGlass pins [2fe579a](https://github.com/0x796935/tinkerglass-mod-hdzero/tree/2fe579a2b441f63706706b657ecc95fc0a518a08).
+The [build helper](../../host/cli/src/hdzero.ts) downloads that archive on the first
+HDZero build, verifies SHA-256 on every use, and caches it in `~/.cache/twglass/`.
+It stages the decoder, receive code and DSP assets in the temporary build tree,
+then overlays this directory. The viewer, launcher, UI integration and safety
+checks are maintained here. The unfinished upstream L1C Lite mode is excluded.
+See [NOTICE](NOTICE) and [third-party licenses](../../THIRD-PARTY-NOTICES).
+
+The Linux tests cover the menu row, receiver settings, build and firmware selection,
+O4 status checks and mutual exclusion with Analog. The upstream synthetic decoder
+tests passed against [fpvDROID](https://github.com/Auburn/fpvDROID/tree/bb1a06afccedd6b8b5908754195d70ddf3c42217).
+The two-antenna DSP simulation decoded 13 matching frames at 720p60 with zero
+drops and 19 matching frames at 540p90 with two drops. Rebuilding both DSP
+assets from the pinned source reproduced their bytes. These are offline checks.

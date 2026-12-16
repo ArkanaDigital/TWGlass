@@ -1,0 +1,18 @@
+{
+  "$comment": "HDZero FPV on Goggles 3.",
+  "hdzero": {
+    "build_prop": "/system/build.prop",
+    "build_line": "ro.build.version.incremental=38460",
+    "conf_file": "hdzero.conf",
+    "status_file": "status",
+    "log_file": "hdzero.log",
+    "view_lock": "view.lock",
+    "ready_lock": "hdzero/o4-idle.lock",
+    "scan_file": "scan-results.txt",
+    "viewer": "/mods/hdzero/bin/hdzero_view",
+    "assets": "/mods/hdzero/assets/",
+    "default_freq": 5658,
+    "link_grace_ms": 10000,
+    "sample_age_ms": 750
+  }
+}

@@ -27,6 +27,24 @@ Host tests cover simulated sensor records, stale and partial lines, alert transi
 navigation and HUD placement. Live sensor values, update cadence, alert thresholds and
 the new layout have not been tested on physical goggles.
 
+## HDZero FPV on Goggles 3
+
+[HDZero FPV](../mods/hdzero) is an opt-in bench experiment for firmware
+`01.00.1600` build `38460`. Keep aircraft disarmed. Both Scan Now and live
+view use the goggles' radio and interrupt O4 video and control. The HDZero
+viewer and the Analog service share an exclusive lock. Avoid running standalone
+radio tools during either session.
+
+The HDZero launcher requires recent O4 status from the stock UI. It refuses
+to switch while the motors are running and for ten seconds after losing an
+armed aircraft. These checks depend on the goggles' telemetry. A forced stop
+can interrupt O4 recovery. Verify video and control after exiting, and power-cycle
+the goggles if recovery fails.
+
+Only host tests, synthetic decoding and cross-builds have been run for this
+integration. RF reception, the goggles UI, thermal behavior, latency and O4
+recovery have not been verified on hardware.
+
 ## Multi-device web preview
 
 Only Goggles 3 uses the mod installer. The host checks model identity on the stock USB

@@ -7,6 +7,8 @@
 #define SERVICE_MS(x) ((x) / 20 + 1)
 static char g_settings[128];
 #define SERVICE_SETTINGS g_settings
+static char g_radio_lock[128];
+#define TG_RADIO_LOCK g_radio_lock
 static _Atomic int g_up = 1000000;      /* ms since the goggles' start */
 #define SERVICE_UP_MS() g_up
 #include "../view/service.c"
@@ -331,6 +333,28 @@ static void only_one(void) {
     end();
 }
 
+static void one_receiver_at_a_time(void) {
+    const int hd = tg_radio_claim();
+    CHECK(hd >= 0);
+    start(R5, "good");
+    pthread_join(T, NULL);
+    CHECK(g_rc == 1 && !g_loads && !g_stocks && !g_quiets);
+    CHECK(has("analog.status", "state=failed") && files_missing(F.cmd) && has("analog.conf", "mode=0"));
+    close(hd);
+
+    start("search all\n", "good");
+    CHECK(until("analog.status", "state=searched"));
+    CHECK(tg_radio_claim() < 0 && errno == EWOULDBLOCK);
+    file("analog.cmd", R5);
+    CHECK(until("analog.status", "name=R5"));
+    CHECK(tg_radio_claim() < 0 && errno == EWOULDBLOCK);
+    end();
+    CHECK(g_stocks == 1);
+    const int next = tg_radio_claim();
+    CHECK(next >= 0);
+    close(next);
+}
+
 /* After 20 MHz the radio gives 10 MHz nothing until it is loaded again */
 static void narrow_after_wide_gets_a_fresh_radio(void) {
     start(R5, "good");                          /* 20 MHz: no settings file */
@@ -443,11 +467,13 @@ int main(int argc, char **argv) {
     if (!freopen("/dev/null", "w", stderr)) return 1;
     snprintf(g_dir, sizeof g_dir, "/tmp/tg-service-XXXXXX");
     if (!mkdtemp(g_dir)) return 1;
+    snprintf(g_radio_lock, sizeof g_radio_lock, "%s/%s", g_dir, TG_FILE_RADIO_LOCK);
     snprintf(g_settings, sizeof g_settings, "%s/settings.conf", g_dir);
     setenv("SETTINGS", g_settings, 1);
     giving_up_keeps_unknown_keys();
     log_stays_small(); log_stays_small_while_viewing(); linked_radio_is_loaded_again(); no_command_is_lost(); half_a_command_is_taken_back(); giving_up_spares_a_newer_choice(); an_armed_aircraft_keeps_its_radio(); nor_is_it_taken_by_a_second_try(); commands(); view_retune_leave(); search_then_choose(); crashes_end_in_digital(); hang_is_restarted();
     stop_always_restores(); radio_that_does_not_load(); after_a_killed_service(); only_one(); list_gets_the_plane();
+    one_receiver_at_a_time();
     narrow_after_wide_gets_a_fresh_radio(); search_without_samples_gets_a_fresh_radio();
     module_is_quiet_while_analog_is_on(); module_is_left_to_the_updater_at_the_start(); module_comes_back_after_a_killed_service();
     module_comes_back_for_an_armed_aircraft(); module_that_stays_is_no_reason_to_stop();

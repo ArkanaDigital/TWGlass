@@ -22,6 +22,7 @@
 #include "scan.h"
 #include "settings.h"
 #include "tg_contract.h"
+#include "tg_radio.h"
 
 #ifndef SERVICE_MS                      /* the host test runs on a faster clock */
 #define SERVICE_MS(x) (x)
@@ -202,6 +203,15 @@ int service(const char *dir, const char *self, const char *hook, volatile int *s
         if (lock >= 0) close(lock);
         return 0;
     }
+    const int radio = tg_radio_claim();
+    if (radio < 0) {
+        say("cannot take the radio: %s", strerror(errno));
+        take(&want);                    /* don't switch unexpectedly when another receiver exits */
+        forget_mode();
+        state("failed");
+        close(lock);
+        return 1;
+    }
     taken = same_boot();                /* by a service that was killed: its child may still be there */
     if (!taken) unlink(F.radio);
     spent = taken;                      /* how a killed service's child streamed is not known */
@@ -285,6 +295,7 @@ int service(const char *dir, const char *self, const char *hook, volatile int *s
     }
     if (rc) forget_mode();
     state(rc ? "failed" : "digital");
+    close(radio);
     close(lock);
     return rc;
 }

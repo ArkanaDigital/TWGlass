@@ -1,0 +1,128 @@
+{
+  "schema": 3,
+  "sdk": "^1.0.0",
+  "id": "hdzero",
+  "name": "HDZero FPV",
+  "version": "0.1.0",
+  "summary": "HDZero 5.8 GHz digital FPV receiver using the goggles' own Sparrow2 radio.",
+  "description": "Experimental receive-only HDZero viewer for DJI Goggles 3, firmware 01.00.1600 build 38460. Uses the internal radio in place of O4. Live video and latency on G3 are unverified. For bench testing only.",
+  "authors": [{ "name": "0x796935" }],
+  "license": "AGPL-3.0-or-later",
+  "links": {
+    "source": "https://github.com/0x796935/tinkerglass-mod-hdzero",
+    "issues": "https://github.com/0x796935/tinkerglass-mod-hdzero/issues"
+  },
+  "platforms": { "zv902": "1.0.1600" },
+  "default": false,
+  "maturity": "alpha",
+  "capabilities": [
+    "temporarily takes the internal radio away from DJI video and control links",
+    "scans for HDZero and displays the selected channel, OSD and reception HUD",
+    "adds HDZero FPV to Apps and HDZERO to Select Aircraft",
+    "attempts to restore the DJI radio on exit"
+  ],
+  "assets": ["NOTICE", "assets/icon.rgba", "assets/dsp_boot.bin", "assets/dsp_rpc.bin"],
+  "build": {
+    "preload": { "src": ["entry.c", "clip_poll.c", "stock_ui.c", "aircraft.c"] },
+    "bins": {
+      "channels": { "src": ["channels.c"], "use": ["ui"] },
+      "hdzero_view": {
+        "src": ["view/*.c"],
+        "libs": ["dl", "m"],
+        "cflags": ["-O3", "-ffast-math", "-mcpu=cortex-a55"]
+      }
+    },
+    "images": {
+      "radio_hook.bin": { "src": "hook/hook.c", "ld": "hook/hook.ld", "max": 24576 },
+      "cp_hook.bin": { "src": "hook/cp_hook.c", "ld": "hook/cp_hook.ld", "max": 6912 },
+      "ap_hdz.bin": { "src": "hook/ap_hdz.c", "ld": "hook/ap_hdz.ld", "max": 163840 },
+      "cp_hdz.bin": { "src": "hook/cp_hdz.c", "ld": "hook/cp_hdz.ld", "max": 32768 }
+    }
+  },
+  "config": {
+    "engine": {
+      "type": "enum",
+      "label": "Receiver",
+      "default": "CPU",
+      "options": ["CPU", "Sparrow2 DSP"],
+      "help": "CPU uses the original receiver. DSP moves demodulation to the radio. For DSP, select a bandwidth or scan first."
+    },
+    "band": {
+      "type": "enum",
+      "label": "RF Band",
+      "default": "Auto",
+      "options": ["Auto", "Wide", "Narrow"],
+      "help": "Use Narrow for 540p60 and Wide for 720p60, 540p90 or 1080p30. Auto on DSP uses a fresh scan."
+    },
+    "osd": {
+      "type": "bool",
+      "label": "HDZero OSD",
+      "default": true,
+      "live": true,
+      "help": "Decode and display the flight controller's MSP DisplayPort OSD from the HDZero data link."
+    },
+    "gain": {
+      "type": "int",
+      "label": "RF Gain",
+      "default": 12,
+      "min": 0,
+      "max": 35,
+      "step": 1,
+      "unit": " dB",
+      "help": "Receiver gain in dB (0 = automatic/low, 12 = typical bench, up to 35 dB for weak signals)."
+    },
+    "diversity": {
+      "type": "enum",
+      "label": "Antennas",
+      "default": "Diversity",
+      "options": ["Diversity", "Single (strongest)"],
+      "live": true,
+      "help": "Diversity uses four antennas on CPU and two on DSP. Single uses one antenna."
+    },
+    "hud_side": {
+      "type": "enum",
+      "label": "Reception HUD",
+      "default": "Center",
+      "options": ["Center", "Right", "Left", "Off"],
+      "live": true,
+      "help": "Active antenna, channel, signal level, mode, and goggles battery. Center draws a slim single-row strip at the top or bottom edge (top center by default); hides under DJI menus."
+    },
+    "hud_vpos": {
+      "type": "enum",
+      "label": "HUD position",
+      "default": "Top",
+      "options": ["Top", "Middle", "Bottom"],
+      "live": true,
+      "help": "Top, Middle or Bottom when on the Left or Right side; with Center, Bottom moves the strip to the bottom edge."
+    },
+    "hud_size": {
+      "type": "enum",
+      "label": "HUD size",
+      "default": "Medium",
+      "options": ["Small", "Medium", "Large", "Extra large"],
+      "live": true,
+      "help": "The reception HUD's size."
+    }
+  },
+  "menu": [
+    {
+      "label": "HDZero FPV",
+      "subtitle": "Watch HDZero 5.8 GHz channels",
+      "run": "channels",
+      "page_label": "Channels",
+      "priority": 210,
+      "icon": "assets/icon.rgba"
+    }
+  ],
+  "page": { "status": true },
+  "home": {
+    "order": 26,
+    "glyph": "signal",
+    "idle": "Off",
+    "hint": "Open HDZero FPV in Apps to pick a channel",
+    "card": true,
+    "footer": "HDZero",
+    "pills": ["signal"],
+    "logs": [{ "label": "HDZero", "file": "hdzero.log" }]
+  }
+}

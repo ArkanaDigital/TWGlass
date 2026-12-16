@@ -10,6 +10,7 @@ import { BUNDLE_SCHEMA, sha256Hex, writeBundle, type BundleMeta, type BundleMod,
 import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import targets from "../../../contract/targets.json" with { type: "json" };
+import { prepareHDZero } from "./hdzero.ts";
 import { gen, genMod, MOD_CONTRACT } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
 import { allSettledOrThrow, exec, ObjCache, toolchainId } from "./objcache.ts";
@@ -407,6 +408,8 @@ export async function build(
   mkdirSync(stage, { recursive: true });
   mkdirSync(objs, { recursive: true });
 
+  const hdz = mods.find(m => m.manifest.id === "hdzero");
+  if (hdz) hdz.dir = await prepareHDZero(hdz.dir, objs);
   const sdk = join(root, "device/sdk");
   const common = join(root, "device/runtime/common");
   const COMMON = ["-O2", "-g0", "-Wall", "-Wextra", "-Wno-unused-parameter", "-std=gnu11", "-ffunction-sections",
