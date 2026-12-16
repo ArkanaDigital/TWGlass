@@ -219,14 +219,15 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string): N3Anal
   const armHook = (name: string, cflags: string[], source: string, ld: string, max: number) => {
     const elf = join(tmp, `${name}.elf`);
     const bin = join(tmp, `${name}.bin`);
-    run(arm, ["-mcpu=cortex-m7", "-mthumb", "-Os", ...cflags, "-ffreestanding", "-fno-builtin", "-nostdlib",
+    run(arm, ["-mcpu=cortex-m7", "-mthumb", "-Os", "-ffunction-sections", "-fdata-sections", ...cflags,
+      "-ffreestanding", "-fno-builtin", "-nostdlib", "-Wl,--gc-sections",
       "-Wall", "-Wextra", "-T", join(src, "sdr", ld), join(src, "sdr", source), "-o", elf]);
     run(objcopy, ["-O", "binary", elf, bin]);
     const data = readFileSync(bin);
     if (!data.length || data.length > max) throw new Error(`N3 analog: ${name} is ${data.length} bytes (limit ${max})`);
     outputs.set(name, { data, mode: 0o644, role: "state", remote: `${cfg.stateDir}/${name}` });
   };
-  armHook("s2_ap_hook_cp.bin", ["-DENABLE_CP_OFFLOAD"], "s2_ap_hook.c", "s2_ap_hook.ld", 24576);
+  armHook("s2_ap_hook_cp.bin", ["-DENABLE_CP_OFFLOAD", "-DODJI_N3_RX_ONLY"], "s2_ap_hook.c", "s2_ap_hook.ld", 24576);
   armHook("s2_cp_hook_n3.bin", ["-fno-stack-protector"], "s2_cp_hook_n3.c", "s2_cp_hook.ld", 6912);
 
   const bso = join(tmp, "b.so");

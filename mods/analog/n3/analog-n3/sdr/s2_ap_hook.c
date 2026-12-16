@@ -175,7 +175,7 @@ static uint32_t g_diag[8 + 16 * 16] __attribute__((section(".bss.odji_diag")));
  * [0] dcf_update, [1] discriminator on the dcf path, [2] samples on the dcf path, [3] segments,
  * [4] DC-step cuts, [5] whole burst_pack_fm_i8_dc (old path), [6] samples on the old path. */
 static volatile uint32_t g_fm_cost[8] __attribute__((used));
-static uint8_t  g_stream_buf[65536]; /* 64 KiB TX packing buffer in former LK SRAM */
+static uint8_t  g_stream_buf[65536] __attribute__((unused)); /* 64 KiB TX packing buffer in former LK SRAM */
 #define FM_FIELD_MAX_BYTES 327680u   /* 320 KiB = 21.33 ms @ 15.36 MSPS = full 288-line PAL / 240-line NTSC field */
 static uint8_t  g_fm_field[FM_FIELD_MAX_BYTES];
 
@@ -1140,8 +1140,8 @@ static void dcache_invalidate_range(uint32_t addr, uint32_t len)
     __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
 }
 
-static void dcache_invalidate_ring(uint32_t ring_base, uint32_t ring_len,
-                                   uint32_t off, uint32_t len)
+static __attribute__((unused)) void dcache_invalidate_ring(uint32_t ring_base, uint32_t ring_len,
+                                                           uint32_t off, uint32_t len)
 {
     if (len >= ring_len) {
         dcache_invalidate_range(ring_base, ring_len);
@@ -2036,7 +2036,7 @@ static __attribute__((noinline)) void burst_pack_fm_i8_dc(
 /* Direct AXI INCR8 burst raw int8 I/Q packer (ZERO FM math on M7 — 100% E3T demod!).
  * Reads 4 complex 16-bit I/Q samples (8 words) via LDMIA directly into registers,
  * shifts by sh, saturates to int8, and writes 2 packed uint32_t words (>40 MSPS!). */
-static __attribute__((noinline)) int32_t burst_pack_iq_i8(const uint32_t *src, uint32_t *dst32,
+static __attribute__((noinline, unused)) int32_t burst_pack_iq_i8(const uint32_t *src, uint32_t *dst32,
                                                           uint32_t n_groups4, uint32_t sh,
                                                           int track_pk)
 {
@@ -2103,6 +2103,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
 static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, uint32_t sf_count,
                                uint32_t timeout_ms, uint32_t *out_st);
 
+#ifndef ODJI_N3_RX_ONLY
 static __attribute__((noinline)) void run_iq_stream_i8(void *dev, uint32_t ant_sel, uint32_t decim,
                              uint32_t total_out_bytes, uint32_t shift)
 {
@@ -2282,6 +2283,7 @@ stop:
     rxdfe_stop_dma(base);
 #endif
 }
+#endif /* !ODJI_N3_RX_ONLY */
 
 /* Drop-free full-field 15.36 MSPS / 7.68 MSPS int8 FM-CVBS capture into HOOK_RAM (g_fm_field).
  * flags:
@@ -3199,7 +3201,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
 }
 
 /* Zero-copy continuous raw 16-bit I/Q DMA streamer (CMD_IQ_STREAM_RAW) */
-
+#ifndef ODJI_N3_RX_ONLY
 #ifdef TARGET_G3_1400
 static __attribute__((noinline)) void run_iq_stream_raw(void *dev, uint32_t total_out_bytes, uint32_t ant_mask,
                               uint32_t bw_code, uint32_t tap_sel)
@@ -3442,6 +3444,7 @@ stop_raw:
     rxdfe_stop_dma(base);
 }
 #endif
+#endif /* !ODJI_N3_RX_ONLY */
 
 static int usb_send_all(void *dev, const uint8_t *src, uint32_t len)
 {
@@ -3645,6 +3648,7 @@ static void odji_sdr_task(void *arg)
             send_rsp(opened, CMD_IQ_CAPTURE, st, (const void *)(uintptr_t)IQ_DUMP_DST, cap_len);
             break;
         }
+#ifndef ODJI_N3_RX_ONLY
         case CMD_BENCH_TX: {
             /* Stream a0 total bytes in <=1 MiB chunks strictly inside IQ_DUMP_DST..+IQ_DUMP_MAX (adv25 F4) */
             uint32_t total = req->a0 ? req->a0 : 0x00400000u;
@@ -3675,6 +3679,7 @@ static void odji_sdr_task(void *arg)
             send_rsp(opened, CMD_IQ_ARM_ONLY, st, res, sizeof(res));
             break;
         }
+#endif
         case CMD_W32_BATCH: {
             uint32_t pairs = req->a0;
             if (pairs > 64u) pairs = 64u;
@@ -3790,6 +3795,7 @@ static void odji_sdr_task(void *arg)
             send_rsp(opened, CMD_SCAN_CH, (nf == 0u || cur == nf) ? 0u : 0xe0000003u, res, sizeof(res));
             break;
         }
+#ifndef ODJI_N3_RX_ONLY
         case CMD_IQ_STREAM_I8: {
             run_iq_stream_i8(opened, req->a0, req->a1, req->a2, req->a3);
             break;
@@ -3798,6 +3804,7 @@ static void odji_sdr_task(void *arg)
             run_iq_stream_raw(opened, req->a0, req->a1, req->a2, req->a3);
             break;
         }
+#endif
         case CMD_RESTORE_DIGITAL: {
             restore_digital_stock();
             uint32_t ok = REG32(L1C_SCAN_BW);

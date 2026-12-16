@@ -29,8 +29,6 @@
 #include <stddef.h>
 #include "s2_cp_offload.h"
 
-static const char __attribute__((used)) s_n3_cp_id[] = "TNV/n3cp";
-
 #define REG32(addr) (*(volatile uint32_t *)(uintptr_t)(addr))
 
 #define SCB_CPUID     0xe000ed00u
@@ -255,7 +253,7 @@ static inline void cp_dcache_invalidate(uintptr_t addr, uint32_t len)
     __asm__ volatile("dsb sy\n\tisb sy" ::: "memory");
 }
 
-static inline void cp_mpu_r10_set(int enable)
+static __attribute__((noinline)) void cp_mpu_r10_set(int enable)
 {
     if (enable) {
         /* N3 SHARERAM I/Q ring is 0x731d8000..0x733bffff:
@@ -599,22 +597,42 @@ static __attribute__((noinline)) uint32_t cp_demod_block(
 
     const uint32_t word_stride = dup2 ? 4u : 2u;
     const uint32_t b_off       = dup2 ? 3u : 1u;
+    const uint32_t mode = (!dual_mrc ? 0u : (dup2 ? 2u : 1u)) + (bw_decim2 ? 3u : 0u);
 
     cp_mpu_r10_set(1);
     cp_dcache_invalidate((uintptr_t)src, n_samps * (word_stride * 4u));
 
     const uint32_t n_seg = seg ? seg->n_seg : 0u;
+    uint32_t ma_a, ma_b;
     if (n_seg) {
         const uint32_t ma = seg->seg_ma;
-        g_st.ma_a   = ma >> 16;
-        g_st.ma_b   = dual_mrc ? (ma & 0xffffu) : 0u;
+        ma_a = ma >> 16;
+        ma_b = dual_mrc ? (ma & 0xffffu) : 0u;
+        g_st.ma_a   = ma_a;
+        g_st.ma_b   = ma_b;
         g_st.seeded = 0;   /* the mean tracker is stale: set-dcfit 0 must cold-seed it */
-        uint32_t ma_m = (g_st.ma_a >= g_st.ma_b) ? g_st.ma_a : g_st.ma_b;
-        if (ma_m > 2048u) ma_m = 2048u;
-        g_st.click_thr = (do_click && ma_m >= 24u) ? ((ma_m * ma_m) >> 3) : 0u;
-        const uint32_t mode = (!dual_mrc ? 0u : (dup2 ? 2u : 1u)) + (bw_decim2 ? 3u : 0u);
+    } else {
+        g_st.dc_a = cp_update_dc(src, word_stride, n_samps,
+                                 &g_st.dc_ai_q10, &g_st.dc_aq_q10, &g_st.ma_a, cold_seed);
+        if (dual_mrc) {
+            g_st.dc_b = cp_update_dc(src + b_off, word_stride, n_samps,
+                                     &g_st.dc_bi_q10, &g_st.dc_bq_q10, &g_st.ma_b, cold_seed);
+        } else {
+            g_st.dc_b = 0u;
+            g_st.ma_b = 0u;
+        }
+        if (cold_seed) g_st.seeded = 1;
+        ma_a = g_st.ma_a;
+        ma_b = g_st.ma_b;
+    }
+    uint32_t ma_m = (ma_a >= ma_b) ? ma_a : ma_b;
+    if (ma_m > 2048u) ma_m = 2048u;
+    g_st.click_thr = (do_click && ma_m >= 24u) ? ((ma_m * ma_m) >> 3) : 0u;
+
+    uint32_t done = n_samps;
+    if (n_seg) {
         uint8_t *d = (uint8_t *)dst;
-        uint32_t done = 0u;
+        done = 0u;
         for (uint32_t i = 0u; i < n_seg && i < CP_MAX_SEG; i++) {
             uint32_t len = seg->seg[i][0] & ~3u;
             if (len > n_samps - done) len = n_samps - done;
@@ -625,49 +643,11 @@ static __attribute__((noinline)) uint32_t cp_demod_block(
             d    += bw_decim2 ? (len >> 1) : len;
             done += len;
         }
-        cp_mpu_r10_set(0);
-        return bw_decim2 ? (done >> 1) : done;
-    }
-
-    g_st.dc_a = cp_update_dc(src, word_stride, n_samps,
-                             &g_st.dc_ai_q10, &g_st.dc_aq_q10, &g_st.ma_a, cold_seed);
-    if (dual_mrc) {
-        g_st.dc_b = cp_update_dc(src + b_off, word_stride, n_samps,
-                                 &g_st.dc_bi_q10, &g_st.dc_bq_q10, &g_st.ma_b, cold_seed);
     } else {
-        g_st.dc_b = 0u;
-        g_st.ma_b = 0u;
+        cp_demod_asm(src, dst, n_samps >> 2, &g_st, g_lut64, mode);
     }
-    if (cold_seed) g_st.seeded = 1;
-
-    uint32_t ma_max = (g_st.ma_a >= g_st.ma_b) ? g_st.ma_a : g_st.ma_b;
-    uint32_t ma_c   = (ma_max > 2048u) ? 2048u : ma_max;
-    g_st.click_thr  = (do_click && ma_c >= 24u) ? ((ma_c * ma_c) >> 3) : 0u;
-
-    uint32_t mode = (!dual_mrc ? 0u : (dup2 ? 2u : 1u)) + (bw_decim2 ? 3u : 0u);
-    cp_demod_asm(src, dst, n_samps >> 2, &g_st, g_lut64, mode);
     cp_mpu_r10_set(0);
-    return bw_decim2 ? (n_samps >> 1) : n_samps;
-}
-
-static __attribute__((noinline)) void cp_run_bench(cp_ctrl_t *c)
-{
-    static const uint8_t bf[5] = {
-        CP_FLG_CLICK_BLANK,
-        CP_FLG_DUAL_MRC | CP_FLG_CLICK_BLANK,
-        CP_FLG_DUAL_MRC | CP_FLG_DUP2 | CP_FLG_CLICK_BLANK,
-        CP_FLG_DUAL_MRC | CP_FLG_CLICK_BLANK,
-        CP_FLG_DUAL_MRC | CP_FLG_DUP2 | CP_FLG_CLICK_BLANK
-    };
-    const uint32_t *src = (const uint32_t *)(uintptr_t)(c->src_addr ? c->src_addr : 0x732a0000u);
-    void *dst = (void *)0x611e8000u;
-    cp_reset_state();
-    (void)cp_demod_block(src, dst, 256u, CP_FLG_DUAL_MRC | CP_FLG_SEED_DC, 0, NULL);
-    for (uint32_t i = 0u; i < 5u; i++) {
-        uint32_t t0 = REG32(DWT_CYCCNT);
-        (void)cp_demod_block(src, dst, 4096u, bf[i], (i >= 3u) ? 1 : 0, NULL);
-        c->bench[i] = REG32(DWT_CYCCNT) - t0;
-    }
+    return bw_decim2 ? (done >> 1) : done;
 }
 
 __attribute__((section(".text.entry"), noreturn, used))
@@ -707,9 +687,7 @@ void cp_hook_idle(void)
                 uint32_t t0 = REG32(DWT_CYCCNT);
                 uint32_t op = c->op;
                 uint32_t out_n = 0u;
-                if (op == CP_OP_BENCH) {
-                    cp_run_bench(c);
-                } else if (op == CP_OP_RESET_STATE) {
+                if (op == CP_OP_RESET_STATE) {
                     cp_reset_state();
                 } else if (op == CP_OP_DEMOD_15M || op == CP_OP_DEMOD_7M_BW) {
                     const uint32_t *src = (const uint32_t *)(uintptr_t)c->src_addr;

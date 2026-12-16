@@ -28,5 +28,12 @@ Changes made locally:
   (compact 52 px-scaled icon in the right pillar bar at y 455, `MRC`/`AUTO`/`FIX` label, signal
   rows, channel and dB, no duplicated battery block).
 - `mods/mods/menu-inject/menu_inject.c`: the stock menu row is titled `TWGlass` (`Mods`).
+- `sdr/s2_ap_hook.c`: the N3 build defines `ODJI_N3_RX_ONLY` and omits the debug IQ
+  streamer/benchmark commands from the AP hook so it fits the 24 KiB ITCM region with the
+  older `arm-none-eabi-gcc` versions used in CI; the receiver command path is unchanged.
+- `sdr/s2_cp_hook_n3.c`: removes the unused CP benchmark op and shares the segment/click
+  threshold setup so the CP hook stays under its 6,912-byte ITCM limit on GCC 12–16.
 
-`host/cli/src/build.ts` supplies the shared UI includes, fonts and timing limits to the menu only.
+`host/cli/src/build.ts` supplies the shared UI includes, fonts and timing limits to the menu
+and builds the two Sparrow2 hooks with unused-section removal (`-ffunction-sections
+-fdata-sections -Wl,--gc-sections`).
