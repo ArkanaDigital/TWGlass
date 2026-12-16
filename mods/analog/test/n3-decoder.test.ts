@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { targets } from "#core/targets.ts";
 import { sha256Hex } from "#core/bundle.ts";
@@ -67,7 +67,8 @@ test("install, verify, decode and remove in an isolated shell without a receiver
   const binary = readFileSync(bin), sha = await sha256Hex(binary);
   const prefix = targets.zv300.analog.decoder.prefix;
   const local = (s: string) => s.replaceAll(prefix, join(dir, "tw-"));
-  let corrupt = false, uploads = 0;
+  let corrupt = false, uploads = 0, collision = false;
+  const installed = local(prefix + sha);
   const decoder = n3Decoder({
     async sh(cmd) {
       if (cmd.startsWith("getprop")) return { code: 0, out: "e3t_zv300\nzv300\n29024\narm64-v8a\n01.00.0900\n\n" };
@@ -77,7 +78,9 @@ test("install, verify, decode and remove in an isolated shell without a receiver
     async push(path, data, mode) {
       assert.ok(path.startsWith(prefix));
       uploads++;
-      writeFileSync(local(path), corrupt ? data.subarray(0, 4) : data, { mode, flag: "wx" });
+      assert.equal(mode, 0o700);
+      writeFileSync(local(path), corrupt ? data.subarray(0, 4) : data, { mode: 0o644, flag: "wx" });
+      if (collision) writeFileSync(installed, "other upload", { flag: "wx" });
     },
     async exchange(cmd, input) {
       const r = spawnSync("sh", ["-c", local(cmd)], { input });
@@ -91,16 +94,22 @@ test("install, verify, decode and remove in an isolated shell without a receiver
   assert.deepEqual(readdirSync(dir), ["decoder"]);
   corrupt = false;
   verifyPattern(await decoder.install(binary), true);
+  assert.equal(statSync(installed).mode & 0o777, 0o700);
   assert.equal((await decoder.status()).installed, true);
   verifyPattern(await decoder.install(binary), true);
   assert.equal(uploads, 2);
   verifyPattern(await decoder.decode("phase8", pattern(false)), false);
   await decoder.remove();
   assert.deepEqual(readdirSync(dir), ["decoder"]);
+  collision = true;
+  await assert.rejects(decoder.install(binary), /could not be confirmed/);
+  assert.equal(readFileSync(installed, "utf8"), "other upload");
+  rmSync(installed);
+  assert.deepEqual(readdirSync(dir), ["decoder"]);
   symlinkSync(bin, local(prefix + sha));
   await assert.rejects(decoder.install(binary), /No file was replaced/);
   await assert.rejects(decoder.remove(), /removal/);
-  assert.equal(uploads, 2);
+  assert.equal(uploads, 3);
 });
 
 const cross = ["aarch64-linux-gnu-gcc", "qemu-aarch64"].every(tool =>

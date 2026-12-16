@@ -29,6 +29,7 @@
         "prefix": "/data/local/tmp/twglass-n3-",
         "abi": "arm64-v8a",
         "source": "/dev/swradio0",
+        "usbChunkBytes": 65536,
         "maxBuffer": 1048576,
         "timeoutMs": 2000,
         "rate": 15360000,

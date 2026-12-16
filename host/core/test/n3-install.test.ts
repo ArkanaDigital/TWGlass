@@ -95,6 +95,23 @@ test("N3 install, removal and tests reject another device, build or ABI before t
   }
 });
 
+test("N3 checks the uploaded digest before chmod and stops before decoding on failure", async () => {
+  const d = device(), sh = d.sh.bind(d);
+  const calls: string[] = [];
+  d.sh = async cmd => {
+    if (cmd.startsWith("getprop")) return sh(cmd);
+    calls.push(cmd);
+    if (cmd.startsWith("if test")) return { code: 0, out: "absent" };
+    return { code: cmd.startsWith("rm -f ") ? 0 : 1, out: "" };
+  };
+  await assert.rejects(n3Decoder(d, sha).install(binary), /Verification failed/);
+  assert.equal(d.writes, 1); // upload only
+  assert.equal(calls.length, 3);
+  const stage = calls[2].slice("rm -f ".length);
+  assert.ok(stage.includes(".part") && !stage.includes(sha));
+  assert.ok(calls[1].includes(`test ! -L ${stage} && test "$(sha256sum < ${stage} | cut -c1-64)" = ${sha} && chmod 700 ${stage} && test -x ${stage}`));
+});
+
 test("N3 checks access before install and gates the input probe and stream by digest", async () => {
   const d = device(), sh = d.sh.bind(d);
   let available = false, status = "READY", probes = 0, closed = false;

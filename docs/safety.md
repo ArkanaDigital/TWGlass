@@ -113,9 +113,12 @@ One physical N3 reported firmware `01.00.0900`, build `29024` and `arm64-v8a`. T
 an existing USB debugging session, the TWGlass WebUSB libraries under Node and the production
 Android decoder from `ed14b3c`. The uploaded copy matched the published SHA-256 digest.
 
-- **Installer blocked.** The transferred file had mode `0644` despite the requested `0700`.
-  After setting the executable bit on the verified temporary copy, both test patterns passed.
-  The final hard link failed with permission denied. The web installation did not complete.
+- **Installer passed after two fixes.** USB sync wrote `0644` despite the requested `0700`
+  and the N3 refused hard links. The installer now verifies the temporary file before setting
+  its mode, tests both standards and publishes with a same-directory, no-clobber move.
+  Install, repeat install, status and removal passed using the web transport in Node.
+  One large transfer timed out before the change to 64 KiB writes. Both CS16 transfers
+  passed with bounded writes. The device chooser and browser UI were not part of this test.
 - **Decoder passed in temporary storage.** Three synthetic PHASE8 runs per standard returned
   identical fields within each standard. One synthetic CS16 run per standard also passed the
   sync and luminance checks. NTSC returned 640×240 and PAL 640×288 NV12 fields. A flat input

@@ -21,7 +21,7 @@ or push the joystick left from the home screen. [Preview the menu and reception 
 | Device setup | What runs | Requirements |
 |---|---|---|
 | Goggles 3 | TWGlass installer and on-device mods | Firmware `01.00.1600` |
-| [Goggles N3](docs/images/screenshots/n3.png) · experimental | Firmware check, USB debugging (session or every boot), standalone decoder, conditional USB preview | Build `29024` (`01.00.0900`). Root ADB comes from the stock log-export handler; `tg adb --persist` keeps it after every boot. Hardware support is unverified. |
+| [Goggles N3](docs/images/screenshots/n3.png) · experimental | Firmware check, USB debugging (session or every boot), standalone decoder, conditional USB preview | Build `29024` (`01.00.0900`). Decoder installation and synthetic video tested on one N3. Live radio reception unverified. |
 | [Goggles 2](docs/images/screenshots/g2.png) · experimental | Root ADB, PC Display over stock DJI Virtual Flight | USB debugging from the site or `tg adb` writes the marker the boot reads (V01.05 only; DJI's updater then does not see the goggles). PC Display: desktop Chrome or Edge, H.264 encoding, USB data cable |
 
 On a stock N3 open **Firmware and USB debugging**. **Enable USB debugging** switches it

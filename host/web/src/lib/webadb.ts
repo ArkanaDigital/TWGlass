@@ -6,6 +6,7 @@ import AdbWebCredentialStore from "@yume-chan/adb-credential-web";
 import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager, type AdbDaemonWebUsbConnection } from "@yume-chan/adb-daemon-webusb";
 import { ConcatBufferStream, ReadableStream } from "@yume-chan/stream-extra";
 import { device as contract, type FirmwareInfo } from "#core/contract.ts";
+import { targets } from "#core/targets.ts";
 import { parseRc, sleep, wrapRc, type Device, type ShellResult } from "#core/device.ts";
 import { connected } from "#core/selinux.ts";
 
@@ -144,9 +145,13 @@ export class WebAdbDevice implements Device {
         // exec: closes both directions together. The decoder reads a fixed window.
         const timer = setTimeout(() => void proc.kill(), 30000);
         try {
-          const [output] = await Promise.all([
-            proc.output.pipeThrough(new ConcatBufferStream()), writer.write(input),
-          ]);
+          // A single multi-megabyte write can stall on N3, especially for CS16.
+          const send = async () => {
+            const size = targets.zv300.analog.decoder.usbChunkBytes;
+            for (let i = 0; i < input.length; i += size)
+              await writer.write(input.subarray(i, i + size));
+          };
+          const [output] = await Promise.all([proc.output.pipeThrough(new ConcatBufferStream()), send()]);
           return output;
         } finally {
           clearTimeout(timer);

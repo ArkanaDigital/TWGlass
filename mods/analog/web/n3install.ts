@@ -21,8 +21,9 @@ async function checkTarget(dev: DecoderDevice) {
 export function n3Decoder(dev: DecoderDevice, sha: string) {
   if (!/^[0-9a-f]{64}$/.test(sha)) throw new Error("No N3 decoder in this build.");
   const file = shq(profile.prefix + sha);
-  const verify = (path: string) =>
-    `test -f ${path} && test ! -L ${path} && test -x ${path} && test "$(sha256sum < ${path} | cut -c1-64)" = ${sha}`;
+  const matches = (path: string) =>
+    `test -f ${path} && test ! -L ${path} && test "$(sha256sum < ${path} | cut -c1-64)" = ${sha}`;
+  const verify = (path: string) => `${matches(path)} && test -x ${path}`;
 
   async function status() {
     const firmware = await checkTarget(dev);
@@ -75,14 +76,18 @@ export function n3Decoder(dev: DecoderDevice, sha: string) {
       if (!binary.length || await sha256Hex(binary) !== sha)
         throw new Error("N3 decoder checksum mismatch. Reload the page.");
       if ((await status()).installed) return test(file);
-      // Do not publish a partial or untested executable. A hard link also refuses to overwrite.
       const tmp = profile.prefix + crypto.randomUUID() + ".part";
       const stage = shq(tmp);
       try {
         await dev.push(tmp, binary, 0o700);
+        // N3 sync can ignore the requested mode. Only make our verified upload executable.
+        await checkTarget(dev);
+        const ready = await dev.sh(`${matches(stage)} && chmod 700 ${stage} && test -x ${stage}`);
+        if (ready.code) throw new Error("Verification failed. Check the N3 decoder transfer and file permissions.");
         const frame = await test(stage);
         await checkTarget(dev);
-        const result = await dev.sh(`${verify(stage)} && ln ${stage} ${file}`);
+        // N3 refuses hard links. mv -n also exits successfully when it skips a collision.
+        const result = await dev.sh(`${verify(stage)} && test ! -e ${file} && test ! -L ${file} && mv -n ${stage} ${file} && test ! -e ${stage}`);
         if (result.code || !(await status()).installed) throw new Error("N3 decoder installation could not be confirmed.");
         return frame;
       } finally {
