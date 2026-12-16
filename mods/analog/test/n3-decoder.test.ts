@@ -7,13 +7,15 @@ import { sha256Hex } from "#core/bundle.ts";
 import { n3Decoder } from "../web/n3install.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
 import { ccSanitized, linuxC } from "../../../host/testing.ts";
-import { decodedField, pattern, previewFields, verifyPattern, type Format } from "../web/decoder.ts";
+import { decodedField, pattern, previewFields, recording, verifyPattern, type Format } from "../web/decoder.ts";
 
 const { test, before, after } = linuxC;
 const dir = tmpDir("tw-n3-");
 const bin = join(dir, "decoder");
+const shared = join(dir, "video");
 const { rate, captureMs, source, maxBuffer, timeoutMs } = targets.zv300.analog.decoder;
 const flags = ["-std=gnu11", "-O3", "-Wall", "-Wextra",
+  `-DN3_SHARED_VIDEO=${JSON.stringify(shared)}`, `-DN3_RECEIVER_VIDEO=${JSON.stringify(shared + ".secondary")}`,
   `-DN3_RATE=${rate}`, `-DN3_CAPTURE_MS=${captureMs}`, `-DN3_SOURCE=${JSON.stringify(source)}`,
   `-DN3_MAX_BUFFER=${maxBuffer}`, `-DN3_TIMEOUT_MS=${timeoutMs}`, "mods/analog/view/fm_cvbs_demod.c", "-lm"];
 
@@ -29,6 +31,20 @@ function run(input: Uint8Array, format: Format = "phase8") {
 }
 
 for (const pal of [false, true]) {
+  test(`N3 reads analog-n3 BBD1 ${pal ? "PAL" : "NTSC"} with events and a sample gap`, async () => {
+    const ph = pattern(pal), h = Buffer.alloc(40 + 24);
+    h.write("BBD1");
+    h.writeUInt32LE(1, 4);
+    h.writeBigUInt64LE(BigInt(ph.length), 8);
+    h.writeUInt32LE(1, 24);
+    const deltas = ph.map((p, i) => Math.round(((p - (ph[i - 1] ?? 0)) << 24 >> 24) * 127 / 128));
+    deltas.fill(127, 4096, 4352);
+    const { input, format } = await recording(new Blob([h, deltas]), "bbd");
+    assert.equal(input.length, ph.length);
+    assert.ok(input.subarray(4096, 4352).every(p => p === input[4095]));
+    verifyPattern(run(input, format), pal);
+  });
+
   test(`standalone N3 decoder: ${pal ? "PAL" : "NTSC"} from phase and signed I/Q`, () => {
     const ph = pattern(pal);
     const field = run(ph);
@@ -43,6 +59,19 @@ for (const pal of [false, true]) {
     verifyPattern(run(new Uint8Array(iq.buffer), "cs16"), pal);
   });
 }
+
+test("N3 rejects broken BBD1 metadata before reading the payload", async () => {
+  const h = Buffer.alloc(40);
+  await assert.rejects(recording(new Blob([h]), "bbd"), /Expected/);
+  h.write("BBD1");
+  h.writeUInt32LE(1, 4);
+  h.writeBigUInt64LE(1n << 32n, 8);
+  await assert.rejects(recording(new Blob([h]), "bbd"), /sample length/);
+  h.writeBigUInt64LE(0n, 8);
+  await assert.rejects(recording(new Blob([h]), "bbd"), /at least/);
+  h.writeUInt32LE(0xffffffff, 24);
+  await assert.rejects(recording(new Blob([h]), "bbd"), /event table/);
+});
 
 test("N3 never reports a picture from a carrier, a lost signal or a partial window", () => {
   const ph = pattern(true);
@@ -114,6 +143,48 @@ test("install, verify, decode and remove in an isolated shell without a receiver
 
 const cross = ["aarch64-linux-gnu-gcc", "qemu-aarch64"].every(tool =>
   spawnSync("sh", ["-c", `command -v ${tool}`]).status === 0);
+test("SHM3 requires fresh commits and only publishes complete fields from valid slots", () => {
+  const slotSize = 640 * 576 * 4, offset = 512 + 16 * 640 * 4;
+  const data = Buffer.alloc(offset + 3 * slotSize);
+  const put = (at: number, n: number) => data.writeUInt32LE(n, at);
+  [0x53484d33, 1, 512, 3, 640, 576, 640, 16, 0, 1, 2, 0, 1].forEach((v, i) => put(i * 4, v));
+  data.fill(255, offset + 2 * slotSize);
+  const probe = () => execFileSync(bin, ["probe-shared"], { encoding: "utf8" }).trim();
+  const reader = join(dir, "reader");
+  ccSanitized(reader, "mods/analog/n3/decoder.c", [...flags, "mods/analog/test/n3-shared.c",
+    "-Wl,--wrap=pread,--wrap=usleep"]);
+  function read(action: string, torn = false) {
+    const r = spawnSync(reader, [action], { timeout: 3000, env: { ...process.env, N3_TORN: torn ? "1" : "" } });
+    assert.equal(r.status, action === "probe-shared" ? 0 : 3, r.stderr?.toString());
+    return r.stdout;
+  }
+  try {
+    writeFileSync(shared, data);
+    assert.equal(probe(), "UNAVAILABLE");
+    assert.equal(read("probe-shared").toString().trim(), "SHARED");
+    for (const rows of [240, 576]) {
+      [3, 640, rows, 640, rows === 240 ? 480 : rows, rows === 240 ? 1 : 0, rows]
+        .forEach((v, i) => put(256 + 4 * i, v));
+      writeFileSync(shared, data);
+      const frame = decodedField(read("preview-shared"));
+      assert.equal(frame.standard, rows === 240 ? "NTSC" : "PAL");
+      assert.equal(frame.nv12[0], 235);
+    }
+    assert.equal(read("preview-shared", true).subarray(0, 4).toString(), "NONE");
+    put(280, 128);
+    writeFileSync(shared, data);
+    assert.equal(read("preview-shared").subarray(0, 4).toString(), "NONE");
+    put(40, 3);
+    writeFileSync(shared, data);
+    assert.equal(probe(), "UNAVAILABLE");
+    writeFileSync(shared, data.subarray(0, 512));
+    assert.equal(probe(), "UNAVAILABLE");
+    rmSync(shared);
+    symlinkSync(bin, shared);
+    assert.equal(probe(), "UNAVAILABLE");
+  } finally { rmSync(shared, { force: true }); rmSync(reader, { force: true }); }
+});
+
 test("N3 BT.601 color bars and ARM64 chroma rounding", async t => {
   const src = "mods/analog/test/n3-nv12.c", out = join(dir, "colors");
   ccSanitized(out, src, ["-O3", "-DN3_SCALAR"]);

@@ -110,7 +110,7 @@ export function buildG2Analog(root: string, viewer: boolean) {
 // Built for the web separately. Never include the N3 executable in a G3 installation.
 export function buildN3Decoder(root: string, ndk: string, dst: string) {
   const tc = toolchain(ndk);
-  const { rate, captureMs, source, maxBuffer, timeoutMs } = targets.zv300.analog.decoder;
+  const { rate, captureMs, source, sharedVideo, maxBuffer, timeoutMs } = targets.zv300.analog.decoder;
   const dir = join(root, "mods/analog");
   const notices = ["mods/analog/view/LICENSE.OpenDJI", "host/web/static/OpenN3Display-MIT.txt"]
     .map(path => readFileSync(join(root, path), "utf8")).join("\n");
@@ -118,6 +118,7 @@ export function buildN3Decoder(root: string, ndk: string, dst: string) {
     "-fstack-protector-strong", "-D_FORTIFY_SOURCE=2", "-Wl,-z,relro,-z,now", "-Wl,--build-id=none",
     `-DN3_RATE=${rate}`, `-DN3_CAPTURE_MS=${captureMs}`,
     `-DN3_SOURCE=${JSON.stringify(source)}`, `-DN3_MAX_BUFFER=${maxBuffer}`, `-DN3_TIMEOUT_MS=${timeoutMs}`,
+    `-DN3_SHARED_VIDEO=${JSON.stringify(sharedVideo)}`, `-DN3_RECEIVER_VIDEO=${JSON.stringify(targets.zv300.analog.frames)}`,
     `-DN3_NOTICES=${JSON.stringify(notices)}`,
     join(dir, "n3/decoder.c"), join(dir, "view/fm_cvbs_demod.c"), "-o", dst]);
   run(tc.strip, ["--strip-all", dst]);

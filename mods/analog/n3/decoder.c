@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/* One recording over ADB, or a bench preview from an already configured
- * platform V4L2 SDR. Never set the radio's format, sample rate or channel. */
+/* One recording over ADB, or a bench preview from an existing V4L2 SDR
+ * or SHM3 producer. Never set the radio's format, sample rate or channel. */
 #include "../view/fm_cvbs_demod.h"
 #include "../view/video.h"
 #include "nv12.h"
@@ -22,6 +22,19 @@ static const char notices[] __attribute__((used)) = N3_NOTICES;
 _Static_assert(CVBS_OUT_W % 16 == 0 && CVBS_OUT_H_MAX % 2 == 0, "NV12 field dimensions");
 static uint8_t picture[CVBS_OUT_W * CVBS_OUT_H_MAX * 3 / 2];
 static unsigned pos, lines, good, previous, height;
+
+static int send_field(unsigned rows) {
+    if (!rows) {
+        if (fwrite("NONE", 1, 4, stdout) != 4) return 4;
+    } else {
+        size_t bytes = CVBS_OUT_W * rows * 3 / 2;
+        if (fwrite(rows == 240 ? "NTSC" : "PAL ", 1, 4, stdout) != 4 ||
+            fwrite(picture, 1, bytes, stdout) != bytes) return 4;
+    }
+    return fflush(stdout) ? 4 : 0;
+}
+
+#include "shm3.h"
 
 /* Keep the PLL running between pictures. Only publish a recent, completed
  * field, never the one the demodulator is still drawing. */
@@ -50,14 +63,10 @@ static int process(unsigned n, int iq) {
         // A different video standard can appear after a dropout.
         if (iq) fm_cvbs_init(&demod, N3_RATE, 1);
         lines = good = previous = 0;
-        if (fwrite("NONE", 1, 4, stdout) != 4) return 4;
-    } else {
-        size_t bytes = CVBS_OUT_W * height * 3 / 2;
-        if (fwrite(height == 240 ? "NTSC" : "PAL ", 1, 4, stdout) != 4 ||
-            fwrite(picture, 1, bytes, stdout) != bytes) return 4;
     }
+    int rc = send_field(height);
     pos = height = 0;
-    return fflush(stdout) ? 4 : 0;
+    return rc;
 }
 
 static int preview(int fd, const struct v4l2_sdr_format *fmt) {
@@ -84,6 +93,8 @@ static int preview(int fd, const struct v4l2_sdr_format *fmt) {
 
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
+    if (!strcmp(argv[1], "probe-shared")) return shared_video(1);
+    if (!strcmp(argv[1], "preview-shared")) return shared_video(0);
     fm_cvbs_init(&demod, N3_RATE, 1);
     int probe = !strcmp(argv[1], "probe");
     if (probe || !strcmp(argv[1], "preview")) {

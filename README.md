@@ -28,12 +28,13 @@ On a stock N3 open **Firmware and USB debugging**. **Enable USB debugging** swit
 to root ADB until power-off. `tg adb --persist` keeps it after every boot and `tg adb --remove` undoes that.
 **Check stock firmware** only reads the model and version. With USB debugging on, **Connect N3**
 checks the build, firmware and SDR input before installation. **Install & test decoder** installs
-TWGlass in temporary storage and checks synthetic NTSC and PAL signals. You can also test a
-recording. These tests run without installing OpenN3Display. Radio reception requires a separate check.
+the decoder in temporary storage and checks synthetic NTSC and PAL signals. Test a 15.36 MS/s
+recording in `.cs16`, `.phase8` or [analog-n3](https://github.com/TamairNV/analog-n3) `.bbd` format.
+These tests run without installing OpenN3Display. Leave the aircraft off for these checks.
 
-**Start preview** appears only if a preconfigured V4L2 SDR passes the decoder's checks.
-The bench preview uses WebCodecs in Chrome or Edge. TWGlass cannot tune the N3 radio or put video on
-the goggles display on its own. [Bench limits and removal](docs/safety.md#n3-decoder).
+**Start preview** needs a preconfigured V4L2 SDR or an active SHM3 video source such as analog-n3.
+The read-only bench preview uses WebCodecs in Chrome or Edge. TWGlass cannot start or tune
+the N3 radio or put video on the goggles display on its own. [Bench limits and removal](docs/safety.md#n3-decoder).
 
 Under **Already running OpenN3Display?**, **Connect receiver** uses an active [OpenN3Display](https://github.com/nitinbngowda/OpenN3Display) SHM3 session.
 **Apply** requests the selected channel, video standard and antenna for that session.

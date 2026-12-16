@@ -53,7 +53,17 @@ export function n3Decoder(dev: DecoderDevice, sha: string) {
       await checkTarget(dev);
       const source = shq(profile.source);
       const r = await dev.sh(`test -c ${source} && test ! -L ${source} && test -r ${source}`);
-      if (r.code) return "UNAVAILABLE";
+      if (r.code) {
+        const readable = [profile.sharedVideo, targets.zv300.analog.frames].map(shq)
+          .map(p => `(test -f ${p} && test ! -L ${p} && test -r ${p})`).join(" || ");
+        if ((await dev.sh(readable)).code) return "UNAVAILABLE";
+        if (!installed) return "SHARED_CANDIDATE";
+        const probe = await dev.sh(`${verify(file)} && ${file} probe-shared`);
+        const state = probe.out.trim();
+        if (probe.code || !["SHARED", "UNAVAILABLE"].includes(state))
+          throw new Error("Cannot verify the N3 video feed.");
+        return state;
+      }
       if (!installed) return "CANDIDATE";
       const probe = await dev.sh(`${verify(file)} && ${file} probe`);
       const status = probe.out.trim();
@@ -61,11 +71,11 @@ export function n3Decoder(dev: DecoderDevice, sha: string) {
         throw new Error("Cannot verify the N3 radio input.");
       return status;
     },
-    async *preview(signal: AbortSignal) {
+    async *preview(signal: AbortSignal, shared = false) {
       await checkTarget(dev);
       if (signal.aborted) return;
       if (!dev.stream) throw new Error("N3 preview transport unavailable.");
-      const stream = dev.stream(`${verify(file)} && exec ${file} preview`, signal);
+      const stream = dev.stream(`${verify(file)} && exec ${file} ${shared ? "preview-shared" : "preview"}`, signal);
       for await (const frame of previewFields(stream)) {
         if (signal.aborted) return;
         yield frame;
