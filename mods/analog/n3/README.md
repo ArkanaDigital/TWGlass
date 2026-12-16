@@ -1,0 +1,86 @@
+# TWGlass on Goggles N3
+
+The N3 console shares the Goggles 3 icon artwork, Atkinson Hyperlegible type, translucent navy
+sheets and gold focus outline. The renderer and video decoder run in the N3 application.
+The screenshots below are cropped host renders at native resolution with simulated readings.
+
+| Home | Mods → Analog FPV |
+| --- | --- |
+| ![Chip temperature on Home](../../../docs/images/screenshots/n3-home.png) | ![Picture controls on N3](../../../docs/images/screenshots/n3-analog.png) |
+
+## Five-way controls
+
+- Press **OK** or hold **Up** for about one second to open the menu. The right rail has Home,
+  Mods, Logs and System. Press **OK** to enter. **Back** returns one level at a time.
+  System can move the rail to the left. The inward and outward directions mirror with it.
+- In DJI mode, **Home → Start Analog** opens the receiver. In analog mode the menu opens
+  on **Band and channel**. Press **OK** for the quick bar.
+- Left and right select Exit Analog, Search, Band or Channel. Up and down edit the last two.
+  Frequency previews the proposed channel and signal describes the current reception.
+  Press **OK** to tune. **Back** or ten seconds idle discards edits.
+- **Exit Analog** and **Search** over live video require two presses of **OK** within five
+  seconds. Search interrupts the picture. Keep the aircraft disarmed for bench checks.
+  The N3 status source does not provide reliable arming information.
+- The full channel grid marks scan results and dims unavailable slots. In Mods, left and right
+  step through live image and HUD settings. **OK** opens a list. **Back** cancels the list.
+  The preview under **Analog HUD** uses sample data.
+
+![N3 quick bar](../../../docs/images/screenshots/n3-quick.png)
+![N3 HUD preview and colour picker](../../../docs/images/screenshots/n3-hud.png)
+
+## Differences from Goggles 3
+
+| G3 feature | N3 behavior |
+| --- | --- |
+| Remember last mode | The current N3 power-on path resets the mode to DJI O4. System shows this as read-only. Boot auto-start loads the mod. The channel and previous preference remain saved. |
+| Bandwidth | 10 or 20 MHz for colour. B/W long range uses 10 MHz and retains the colour setting. |
+| Antennas | Auto, either N3 antenna, or both together. G3's four-way combination requires four inputs. |
+| Picture shape | 4:3, 16:9 and Native 2x. The N3 native scaler doubles NTSC pixels. PAL uses full height. |
+| Picture preset | Custom retains manual filters. Sharp disables temporal filtering and line concealment. Rescue enables both. Auto uses the smoothed click rate with hysteresis. All three managed presets use automatic click filtering. |
+| Reception HUD and HUD size | Right, left or off, four sizes, layout, font, colour and preview. HUD changes send only the HUD settings. |
+| Click filter | Auto, single samples, median 3 or median 5. N3 processes demodulated samples. G3's phase impulse option needs earlier phase data. |
+| Channel filter | G3 filters the combined antenna signal before phase conversion. The N3 picture decoder receives samples after that stage. |
+| Steady black level and sync flywheel | The N3 decoder tracks levels and timing internally. It has no independent G3-compatible switches. |
+| Hold lost lines | Uses the N3 decoder's concealment of lines affected by noise bursts. The duration and interpolation differ from G3. |
+| Temporal filter | Uses N3 luma history. Switching the filter invalidates both field histories. |
+| Low latency (beta) | G3's worker and queue controls depend on its sampling pipeline. No equivalent N3 latency switch or measured camera-to-eye parity. |
+| Search on open | Manual search only. N3 can report link even without video, so the console cannot reliably tell when an automatic scan would interrupt a picture. |
+| Temperature | Home and the rail show chip temperature, amber at 70 °C and red at 80 °C. Missing or expired data shows a dash. No separate panel temperatures, continuous video overlay alert or sound. |
+| Other mods | N3 has its own DVR, sounds, display, installed wallpapers, warnings, logs and telemetry. G3 recorder timing correction, PC Display, network and phone casting, album integration and web wallpaper upload are outside the N3 runtime. |
+| Shortcuts | The quick bar opens from Band and channel. Holding Up opens the console through the existing N3 input path. |
+
+## Host checks · 2026-12-17
+
+Linux x86-64, `cc -O3`, one pinned CPU, 30 warm-up draws and 300 measured draws per scene.
+These are medians of three runs in microseconds. The full-paint baseline uses the same layouts
+with the drawing optimizations reverted. Checksums agree across all 13 full scenes.
+The test also compares each cursor transition with a fresh frame, pixel by pixel, on both docks.
+
+| Drawing operation | Earlier full paint | Current |
+| --- | ---: | ---: |
+| Rail | 676 | 107 |
+| Home | 1,400 | 349 |
+| Analog FPV, full paint | 1,415 | 358 |
+| HUD preview and picker | 1,805 | 621 |
+| Quick bar | 274 | 136 |
+| Analog FPV, two-row focus change | — | 57 |
+| Analog FPV, scroll one line | — | 102 |
+
+For orientation, a six-row G3 host pane with four tabs took about 68 µs to redraw a selection
+with `tg_ui_reselect` in the same environment. It uses a different compositor. The timers cover
+drawing alone and exclude input, clearing the surrounding buffer, composition, transport and display
+refresh. They cannot establish latency on the goggles.
+
+Run `pnpm test` on Linux for the regression suite. For the render benchmark, from the repository
+root with the dependencies installed, run the following in Bash.
+
+```bash
+mapfile -t flags < <(node --import tsx --input-type=module -e \
+  "import {n3MenuFlags} from './host/cli/src/build.ts'; n3MenuFlags('.').forEach(x=>console.log(x))")
+cc -std=gnu11 -O3 "${flags[@]}" -Imods/analog/n3/analog-n3/mods \
+  mods/analog/test/n3-menu-render.c -lm -o /tmp/tw-n3-render
+/tmp/tw-n3-render check
+/tmp/tw-n3-render bench
+```
+
+[Physical checks and remaining verification](../../../docs/safety.md#n3-analog-receiver)

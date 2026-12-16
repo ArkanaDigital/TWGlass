@@ -373,7 +373,7 @@
             {/if}
             <button disabled={busy} onclick={() => analogAction("remove")}>Remove</button>
           </div>
-          <p class="small muted">In goggles: hold the stick UP about 1 s or press OK to open the menu, pick the band, channel and antenna (DUAL 2+3 uses both antennas), then START ANALOG FPV. BACK or EXIT TO DJI O4 returns to DJI O4.</p>
+          <p class="small muted">Press OK or hold Up for about a second. Choose Home → Start Analog. Over the picture, open Band and channel for the quick bar. Back cancels. To return to DJI O4, select Exit Analog and press OK twice.</p>
         {:else}
           <div class="row">
             <button class="primary" disabled={busy} onclick={() => analogAction("ram")}>Install receiver (RAM)</button>

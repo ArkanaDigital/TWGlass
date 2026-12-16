@@ -21,7 +21,7 @@ or push the joystick left from the home screen. [Preview the menu and reception 
 | Device setup | What runs | Requirements |
 |---|---|---|
 | Goggles 3 | TWGlass installer and on-device mods | Firmware `01.00.1600` |
-| [Goggles N3](docs/images/screenshots/n3.png) · experimental | Firmware check, USB debugging (session or every boot), N3 Analog receiver (internal radio, CP Fusion antennas, in-goggles menu/display, boot auto-start), standalone decoder and USB preview | Build `29024` (`01.00.0900`). Decoder installation and synthetic video tested on one N3. N3 Analog bundles the TamairNV/analog-n3 runtime; host/build tests cover the installer, not a physical N3 run of this integration. |
+| [Goggles N3](docs/images/screenshots/n3.png) · experimental | Firmware check, USB debugging, internal analog receiver, [TWGlass console](mods/analog/n3/README.md), boot auto-start, standalone decoder and USB preview | Build `29024` (`01.00.0900`). Live analog video reported on one N3. The updated menu and filters have had host tests only. |
 | [Goggles 2](docs/images/screenshots/g2.png) · experimental | Root ADB, PC Display over stock DJI Virtual Flight | USB debugging from the site or `tg adb` writes the marker the boot reads (V01.05 only; DJI's updater then does not see the goggles). PC Display: desktop Chrome or Edge, H.264 encoding, USB data cable |
 
 On a stock N3 open **Firmware and USB debugging**. **Enable USB debugging** switches it
@@ -37,11 +37,16 @@ These tests run without installing OpenN3Display. Leave the aircraft off for the
 With **Connect N3** active, the **N3 Analog receiver** card installs the internal analog receiver
 from the vendored [TamairNV/analog-n3](https://github.com/TamairNV/analog-n3) stack: the volatile
 Sparrow2 AP/CP RAM hooks (rx-only; both Fusion antennas, `DUAL 2+3`), the ARM64 CVBS/display
-daemon, the in-goggles Cascade menu and the Switch Aircraft display mods. Choose a band, channel
-and antenna in the goggles (hold stick UP or press OK over the picture), tune or return to DJI O4
-from the web card too, and use the goggles' **EXIT TO DJI O4** / BACK item. The menu uses the
-Goggles 3 TWGlass layout and palette (right-hand icon rail, dark-blue panels, gold selection),
-and the 4:3 HUD sits in the right side bar with the same compact icon and antenna rows as G3.
+daemon, the TWGlass console and the Switch Aircraft display mods.
+
+Press **OK** or hold **Up** for about a second. In digital mode choose **Home → Start Analog**.
+Over analog video the menu opens on **Band and channel**. Press **OK** to open the quick bar.
+Move left or right to select a control, use up or down to change it, then press **OK** to tune.
+**Back** cancels. To return to DJI O4, select **Exit Analog** and press **OK twice** within five seconds.
+
+![N3 quick bar over a simulated analog picture](docs/images/screenshots/n3-quick.png)
+
+[N3 screenshots, G3 feature comparison and host timings](mods/analog/n3/README.md)
 
 - **Install receiver (RAM)** writes the flat runtime files to `/vendor` and state to
   `/data/local/tmp/odji`, starts the modded UI and daemon now, and leaves the boot files alone; a

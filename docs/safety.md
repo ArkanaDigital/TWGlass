@@ -190,13 +190,15 @@ The receiver writes the following on the N3, only for firmware `01.00.0900` (bui
   `dji_blackbox` log-export handler in `dji_services` copies each verified stage file to a flat
   `/vendor` entry, then root ADB remounts `/vendor` read-only. A failure still attempts the
   read-only remount.
-- **UI matches the Goggles 3 TWGlass console.** The in-goggles menu defaults to the right edge
-  with the new `TWGlass` theme (G3 palette/sheets, 212 px icon rail, 678 px content sheet, 96 px
-  category tiles with line icons, selected-row dark blue fill with gold rim). The stock menu entry
-  is titled `TWGlass` / `Mods`. The default 4:3 HUD uses the G3 TWGlass 4:3 layout: compact icon,
-  `MRC`/`AUTO`/`FIX`, antenna signal rows, channel and dB in the right pillar bar at y 455, with no
-  duplicated battery block (the stock UI keeps battery). The installer writes these defaults into
-  `analog.conf`, and the menu still offers the upstream side/layout/font/size/colour choices.
+- **N3 console.** The four tabs, type, gold focus outline and translucent sheets follow G3.
+  The 4:3 reception HUD defaults to the right pillar. A stale or missing status clears the live
+  readings. A missing temperature now shows a dash. The chip warning uses the G3 thresholds.
+  N3 exposes no validated panel readings or independent thermal alarm through this console.
+- **Controls over live video.** Search and Exit Analog require two presses of OK within five
+  seconds. Moving away or pressing Back cancels confirmation. The quick bar discards unconfirmed
+  edits after ten seconds. Search interrupts video. The menu checks the armed flag when present,
+  but the current N3 producer publishes a constant zero. Keep the aircraft disarmed on the bench
+  for tests. The link indicator alone does not prove there is a usable picture.
 
 The upstream receiver is receive-only: its radio hooks block the transmit path and nothing is
 flashed to Sparrow2. The integration in TWGlass is covered by host tests (manifest validation,
@@ -235,12 +237,18 @@ local NDK/ARM GCC build.
   attempt (`The frame changed during transfer`). The decoder/preview path itself passed the
   synthetic SHM3 bench checks; snapshot against a live high-rate producer remains unverified.
   The device was left stock at the end of the test.
-- **G3-style menu and HUD checked through the display mirror (2026-12-17).** A RAM install with
+- **Earlier six-tile menu and HUD checked through the display mirror (2026-12-17).** A RAM install with
   the new defaults opened the menu on the right edge at x 1580–1792, y 90–962 with the `TWGlass`
   theme, six icon tiles and the bottom `DJI O4` live line; the mirror JPEG matched the G3 console
   geometry. Tuning R1 loaded the analog HUD in the right pillar bar at the G3 position
   (`R1`/`NO SIG` visible without a VTX); a live picture and key-driven submenu/HUD-preview
   interaction still need a transmitter and physical button test.
+
+**Four-tab console update (2026-12-17).** The owner subsequently reported a live analog picture
+on the preceding N3 build. The [new menu, filters and rendering changes](../mods/analog/n3/README.md)
+were tested off-device. Host tests cover both docks, key sequences, stale readings, scan results,
+filter selection and pixel equality during incremental navigation. Physical input, image quality,
+recording, thermal behavior, cold boot and camera-to-eye latency still need an N3 bench test.
 
 The boot hook patch is boot-critical: keep the downloaded backup and be prepared to restore the
 stock file or power-cycle. Analog-n3 itself reports live verification on `01.00.0900`; follow its
