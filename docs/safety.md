@@ -141,6 +141,13 @@ Android decoder from `ed14b3c`. The uploaded copy matched the published SHA-256 
 - **Live reception unverified.** The deployed input paths had no visible V4L2 SDR or active
   SHM3 producer. Both probes returned `UNAVAILABLE`. The test did not verify the analog-n3
   producer, actual radio reception, in-goggles display or camera-to-eye latency.
+- **Receiver capability check with release `3b476d5`.** A temporary read-only diagnostic
+  queried all 20 V4L2 video nodes on this N3. None advertised SDR capture, radio or tuner
+  capability. The 18 video capture nodes reported 18 inputs, none marked as a tuner or
+  supporting NTSC/PAL. This describes the interfaces exposed to the session. It does not
+  establish what the radio hardware can receive with different software. The production
+  decoder passed the synthetic NTSC, PAL and flat-input checks again. Both live probes
+  returned `UNAVAILABLE`. The diagnostic and decoder were removed after testing.
 
 ## TWGlass bench check · 2026-12-14
 
