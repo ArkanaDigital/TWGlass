@@ -55,6 +55,10 @@ Linux x86-64, `cc -O3`, one pinned CPU, 30 warm-up draws and 300 measured draws 
 These are medians of three runs in microseconds. The full-paint baseline uses the same layouts
 with the drawing optimizations reverted. Checksums agree across all 13 full scenes.
 The test also compares each cursor transition with a fresh frame, pixel by pixel, on both docks.
+All 13 scenes rendered byte-for-byte identically on Linux x86-64 and under Linux AArch64
+emulation after giving the two font atlases distinct hidden ELF symbols. A separate ARM64
+decoder check covered 192 PAL/NTSC configuration transitions, including resetting luma
+history when temporal filtering changes. No live video was used for these checks.
 
 | Drawing operation | Earlier full paint | Current |
 | --- | ---: | ---: |

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Atkinson Hyperlegible, SIL OFL 1.1. Include the license with the two G3 atlases.
 #pragma once
+// Give each atlas its own hidden ELF symbol. AArch64 GOT relocations to
+// assembly-local labels can otherwise resolve both font pointers to small.
 #define AM_EMBED(name, file) \
-    __asm__(".pushsection .rodata\n.balign 4\n" #name ":\n.incbin \"" AM_FONTS "/" file "\"\n.popsection\n")
+    __asm__(".pushsection .rodata\n.balign 4\n.global " #name "\n.hidden " #name \
+            "\n" #name ":\n.incbin \"" AM_FONTS "/" file "\"\n.popsection\n")
 AM_EMBED(am_small, "small.tgf");
 AM_EMBED(am_strong, "strong.tgf");
 AM_EMBED(am_ofl, "OFL.txt");

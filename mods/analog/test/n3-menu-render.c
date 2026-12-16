@@ -53,6 +53,7 @@ static void draw(const am_ui_t *ui) {
 
 static void check(am_ui_t ui) {
     assert(am_text_w("TWGlass", 2) > 85 && am_text_w("WW", 2) > am_text_w("ii", 2));
+    assert(am_text_w("TWGlass", 3) > am_text_w("TWGlass", 2));
     for (int side = 0; side < 2; ++side) {
         settings.menu_side = side;
         am_rect_t r = am_effective_cascade_rect(&settings, &ui, 1);
