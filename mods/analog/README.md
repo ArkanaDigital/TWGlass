@@ -76,7 +76,7 @@ In More > TWGlass > Mods > Analog FPV (or `tg config analog key=value`):
 |---|---|---|
 | `bandwidth` | 20 MHz | 20 MHz has less grain and stronger colour on a weak link; 10 MHz leaves the radio more spare time. The picture starts again within a second when it changes. |
 | `antennas` | All four | All four antennas combined on the goggles, the best two, or the best one alone. The picture starts again within a second when it changes. |
-| `picture_shape` | 4:3 | `16:9` fills the whole panel (1920x1080), for a camera that sends 16:9: in an analog signal it looks squeezed in 4:3 (1440x1080). The signal does not say which it is. The picture starts again a second or two after it changes. |
+| `picture_shape` | 4:3 | `16:9` fills the whole panel (1920x1080), for a camera that sends 16:9: in an analog signal it looks squeezed in 4:3 (1440x1080). The signal does not say which it is. `Native 2x` centres a 1280x960 picture with black borders. It doubles each pixel horizontally and scales both NTSC and PAL to the same 4:3 window. The picture starts again a second or two after it changes. |
 | `picture_preset` | Custom | Custom keeps the filters below. The three presets use an established colour reference for up to three unreliable lines, inspired by [Raven](https://github.com/raven-analog/raven/releases/tag/v0.1.06). Auto selects Sharp after 30 consecutive clear fields at the next settings check and Rescue otherwise. Sharp disables channel filtering, temporal smoothing and line hold. Rescue enables them. All three use the phase impulse filter, steady black and sync flywheel. Switching back to Custom restores the saved filters. Radio bandwidth, antennas and picture shape stay as set. |
 | `click_filter` | Phase impulses | White and black dots of a weak signal. `Single samples`: a sample of frequency far outside both neighbours is replaced by their mean. `Phase impulses`: a sample of phase thrown off and back goes midway (about 2.5 dB better on recordings, see [FM-CLICKS.md](FM-CLICKS.md)). `Off`. A `1` or `0` saved before these choices counts as the default. Applies at once. |
 | `channel_filter` | on | All four antennas: a 6 MHz low-pass on the combined signal before its phase is taken. Applies at once. |
@@ -293,6 +293,8 @@ also stops its temperature polling. See [advisory levels and limitations](../../
   the headset, A2 the left and A3 the right of the antennas that fold out (covered by hand, 2026-12-13).
 
 ## Credits
+
+The Native 2x scaler and scan timing are adapted from [yi5](https://github.com/0x796935)'s work on the standalone analog mod ([initial implementation](https://github.com/tinkerglass-org/tinkerglass-mod-analog/commit/fd3ae59), [fused filter](https://github.com/tinkerglass-org/tinkerglass-mod-analog/commit/b2267d5)).
 
 The receive hook, the sample format and the video decoder (`hook/`, `view/iq_pack.h`, `view/fm_cvbs_demod.*`) and the
 way to load the hook into the radio (`view/load.c`) come from [OpenDJI](https://github.com/LAP87/OpenDJI) by LAP87 and

@@ -53,7 +53,7 @@ static void run(int ready, int expect) {
 }
 
 int main(void) {
-    picture_init(PIC_W);
+    picture_init(PIC_W, PIC_H);
     g_calm = 0;
     P.f[0].h = 240;
     memset(P.f[0].y, 92, sizeof P.f[0].y);

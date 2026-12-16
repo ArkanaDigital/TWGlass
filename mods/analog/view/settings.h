@@ -6,10 +6,12 @@
 
 #define SETTINGS_FILE "analog.conf"     /* in TG_PATH_CONFIG, as for every mod's config */
 
+enum { PIC_SHAPE_43 = 0, PIC_SHAPE_169 = 1, PIC_SHAPE_2X = 2 };
+
 typedef struct {
     int low_latency;
     int wide;           /* bandwidth: 20 MHz instead of 10 */
-    int shape_wide;     /* picture_shape: 16:9, the whole panel, instead of 4:3 */
+    int shape;          /* picture_shape, one of PIC_SHAPE_* */
     int combine;        /* antennas: 0 the best one, 1 the best two combined, 2 all four combined */
     enum { PICTURE_CUSTOM, PICTURE_AUTO, PICTURE_SHARP, PICTURE_RESCUE } preset;
     int click_filter;   /* fm_cvbs_demod's CVBS_CLICK_*: off, single samples (despike), phase impulses */
