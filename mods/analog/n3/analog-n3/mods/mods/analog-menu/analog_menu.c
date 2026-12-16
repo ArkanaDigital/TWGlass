@@ -2105,60 +2105,28 @@ static int am_inline_choice(int id)
            id == R_DEINTERLACE || id == R_SAT;
 }
 
-static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
-                            const am_settings_t *s, const am_status_t *st,
-                            const am_ui_t *ui, int theme_count)
+// A cursor move on a cached overlay changes two rows and the key hints.
+// Scrolling also replaces the other visible rows and the range indicator.
+static int am_draw_rows(uint32_t *fb, int stride, const am_theme_t *t, const am_settings_t *s,
+                        const am_status_t *st, const am_ui_t *ui, int previous)
 {
-    int base_alpha = am_clampi(t->bg_alpha + s->brightness, 150, 250);
-    am_rect_t rail = am_rail_rect(s), sub = am_sub_rect(s);
-    int rail_focused = ui->depth == AM_DEPTH_RAIL;
+    am_rect_t sub = am_sub_rect(s);
     int sub_focused = ui->depth == AM_DEPTH_SUB;
-    am_draw_glass_box(fb, stride, rail, t, base_alpha, t->border, 78);
-    am_brand(fb, stride, rail.x+22, rail.y+30, t->header_fill ? t->ground : t->accent);
-    am_label(fb, stride, rail.x+82, rail.y+42, "TWGlass", 2, am_hdr_text(t), rail.w-86);
-    char temp[24];
-    uint32_t tc = am_temperature(st, t, temp, sizeof temp);
-    int warn = st->temp_c >= TG_TEMP_CHIP_WARM && st->temp_c <= TG_TEMP_MAX_C;
-    for (int i = AM_CAT_HOME; i < AM_CAT_COUNT; ++i) {
-        int cy = rail.y+174+(i-AM_CAT_HOME)*174, cx = rail.x+rail.w/2;
-        int active = i == am_tab(ui->cat);
-        uint32_t fg = active ? t->accent : t->text;
-        if (active && rail_focused) {
-            am_focus(fb, stride, (am_rect_t){rail.x,cy-76,rail.w,152}, t);
-            if (t->select_fill) fg = t->ground;
-        } else if (active) {
-            am_blend_rect(fb, stride, rail.x+2, cy-87, rail.w-4, 174, t->row_sel ? 0xff0c1c32 : t->line, 255);
-        }
-        am_icon(fb, stride, cx-26, cy-48, i-AM_CAT_HOME, fg);
-        am_center(fb, stride, cx, cy+30, AM_CAT_NAMES[i], 2, fg);
-        if (warn && i == AM_CAT_HOME)
-            am_round_blend_rect(fb, stride, cx+30, cy-50, 16, 16, 8, tc, 255);
-    }
-
-    char chs[24];
-    int fy = rail.y+rail.h-78;
-    if (s->mode) snprintf(chs, sizeof chs, "%s%d", AM_BANDS[s->band], s->channel+1);
-    else snprintf(chs, sizeof chs, "O4");
-    am_round_blend_rect(fb, stride, rail.x+16, fy-6, 12, 12, 6,
-                        s->mode && st->link ? am_rssi_color(st->signal_db, t) : t->quiet, 255);
-    am_label(fb, stride, rail.x+36, fy, s->mode ? "Analog" : "DJI", 2, t->quiet, 110);
-    am_label(fb, stride, rail.x+rail.w-16-am_text_w(chs,2), fy, chs, 2, t->data, 62);
-    am_icon(fb,stride,rail.x+8,fy+24,4,tc);
-    const char *level = st->temp_c > TG_TEMP_MAX_C ? "SoC" : st->temp_c >= TG_TEMP_CHIP_HOT ? "Hot" :
-                        st->temp_c >= TG_TEMP_CHIP_WARM ? "Warm" : "SoC";
-    am_label(fb, stride, rail.x+38, fy+38, level, 2, tc, 76);
-    am_label(fb, stride, rail.x+rail.w-16-am_text_w(temp,2), fy+38, temp, 2, tc, 96);
-
-    if (rail_focused) return;
-    am_draw_glass_box(fb, stride, sub, t, base_alpha, t->border, 76);
-    am_center(fb, stride, sub.x+sub.w/2, sub.y+40, AM_CAT_NAMES[ui->cat], 3, am_hdr_text(t));
+    int base_alpha = am_clampi(t->bg_alpha + s->brightness, 150, 250);
     int count;
     const int *rows = am_cat_rows(ui->cat, &count);
     int sel = am_clampi(ui->sub_row[ui->cat], 0, count-1);
     int first = am_clampi(sel - AM_SUB_VIS/2, 0, count > AM_SUB_VIS ? count - AM_SUB_VIS : 0);
+    int scroll = previous >= 0 && first != am_clampi(previous - AM_SUB_VIS/2, 0,
+                                                       count > AM_SUB_VIS ? count - AM_SUB_VIS : 0);
+    uint32_t paper = ((uint32_t)base_alpha << 24) | (t->ground & 0xffffffu);
     int last = first + AM_SUB_VIS < count ? first + AM_SUB_VIS : count;
     for (int i = first; i < last; ++i) {
         int id = rows[i], y = sub.y+86+(i-first)*106, cy = y+48;
+        if (previous >= 0) {
+            if (!scroll && i != sel && i != previous) continue;
+            am_rect(fb, stride, sub.x+6, y, sub.w-12, 96, paper);
+        }
         am_row_meta_t m = am_row_meta(id, s, st);
         int selected = i == sel;
         int solid = selected && t->select_fill;
@@ -2170,6 +2138,10 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
         am_row_value(id,s,st,ui,val,sizeof val);
         int left = sub.x+32, right = sub.x+sub.w-32;
         if (id == R_TEMP) {
+            char temp[24];
+            uint32_t tc = am_temperature(st, t, temp, sizeof temp);
+            int warn = st->temp_c >= TG_TEMP_CHIP_WARM && st->temp_c <= TG_TEMP_MAX_C;
+            const char *level = st->temp_c >= TG_TEMP_CHIP_HOT ? "Hot" : "Warm";
             am_icon(fb, stride, left, cy-14, 4, solid ? label : tc);
             am_label(fb, stride, left+44, cy, m.label, 3, label, sub.w-290);
             char reading[48];
@@ -2227,12 +2199,14 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
         }
         am_label(fb,stride,left,cy,m.label,3,label,right-left);
     }
-    if (count > AM_SUB_VIS) {
+    if (count > AM_SUB_VIS && (previous < 0 || scroll)) {
+        if (scroll) am_rect(fb, stride, sub.x+18, sub.y+714, sub.w-36, 56, paper);
         char pos[48];
         snprintf(pos,sizeof pos,"%d – %d / %d",first+1,last,count);
         am_center(fb,stride,sub.x+sub.w/2,sub.y+742,pos,2,t->accent);
     }
     int fy2 = sub.y + sub.h - 40;
+    if (previous >= 0) am_rect(fb, stride, sub.x+12, fy2-26, sub.w-24, 52, paper);
     int active_id = rows[sel];
     am_row_meta_t pm = am_row_meta(active_id,s,st);
     int step = pm.kind == AM_RK_SLIDER || (am_inline_choice(active_id) && pm.kind == AM_RK_CHOICE);
@@ -2246,6 +2220,56 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
                 pm.kind == AM_RK_ACTION ? "Select" : "Options");
         am_keycap(fb,stride,t,x,fy2,"BACK",ui->cat < AM_CAT_HOME ? "Mods" : "Menu");
     }
+    return active_id;
+}
+
+static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
+                            const am_settings_t *s, const am_status_t *st,
+                            const am_ui_t *ui, int theme_count)
+{
+    int base_alpha = am_clampi(t->bg_alpha + s->brightness, 150, 250);
+    am_rect_t rail = am_rail_rect(s), sub = am_sub_rect(s);
+    int rail_focused = ui->depth == AM_DEPTH_RAIL;
+    am_draw_glass_box(fb, stride, rail, t, base_alpha, t->border, 78);
+    am_brand(fb, stride, rail.x+22, rail.y+30, t->header_fill ? t->ground : t->accent);
+    am_label(fb, stride, rail.x+82, rail.y+42, "TWGlass", 2, am_hdr_text(t), rail.w-86);
+    char temp[24];
+    uint32_t tc = am_temperature(st, t, temp, sizeof temp);
+    int warn = st->temp_c >= TG_TEMP_CHIP_WARM && st->temp_c <= TG_TEMP_MAX_C;
+    for (int i = AM_CAT_HOME; i < AM_CAT_COUNT; ++i) {
+        int cy = rail.y+174+(i-AM_CAT_HOME)*174, cx = rail.x+rail.w/2;
+        int active = i == am_tab(ui->cat);
+        uint32_t fg = active ? t->accent : t->text;
+        if (active && rail_focused) {
+            am_focus(fb, stride, (am_rect_t){rail.x,cy-76,rail.w,152}, t);
+            if (t->select_fill) fg = t->ground;
+        } else if (active) {
+            am_blend_rect(fb, stride, rail.x+2, cy-87, rail.w-4, 174, t->row_sel ? 0xff0c1c32 : t->line, 255);
+        }
+        am_icon(fb, stride, cx-26, cy-48, i-AM_CAT_HOME, fg);
+        am_center(fb, stride, cx, cy+30, AM_CAT_NAMES[i], 2, fg);
+        if (warn && i == AM_CAT_HOME)
+            am_round_blend_rect(fb, stride, cx+30, cy-50, 16, 16, 8, tc, 255);
+    }
+
+    char chs[24];
+    int fy = rail.y+rail.h-78;
+    if (s->mode) snprintf(chs, sizeof chs, "%s%d", AM_BANDS[s->band], s->channel+1);
+    else snprintf(chs, sizeof chs, "O4");
+    am_round_blend_rect(fb, stride, rail.x+16, fy-6, 12, 12, 6,
+                        s->mode && st->link ? am_rssi_color(st->signal_db, t) : t->quiet, 255);
+    am_label(fb, stride, rail.x+36, fy, s->mode ? "Analog" : "DJI", 2, t->quiet, 110);
+    am_label(fb, stride, rail.x+rail.w-16-am_text_w(chs,2), fy, chs, 2, t->data, 62);
+    am_icon(fb,stride,rail.x+8,fy+24,4,tc);
+    const char *level = st->temp_c > TG_TEMP_MAX_C ? "SoC" : st->temp_c >= TG_TEMP_CHIP_HOT ? "Hot" :
+                        st->temp_c >= TG_TEMP_CHIP_WARM ? "Warm" : "SoC";
+    am_label(fb, stride, rail.x+38, fy+38, level, 2, tc, 76);
+    am_label(fb, stride, rail.x+rail.w-16-am_text_w(temp,2), fy+38, temp, 2, tc, 96);
+
+    if (rail_focused) return;
+    am_draw_glass_box(fb, stride, sub, t, base_alpha, t->border, 76);
+    am_center(fb, stride, sub.x+sub.w/2, sub.y+40, AM_CAT_NAMES[ui->cat], 3, am_hdr_text(t));
+    int active_id = am_draw_rows(fb, stride, t, s, st, ui, -1);
     if (ui->cat == AM_CAT_HUD) am_draw_hud_preview(fb,stride,t,s,st,ui,base_alpha);
     if (ui->depth < AM_DEPTH_PICK) return;
     int opt_n = am_pick_count(active_id, theme_count);
@@ -2255,9 +2279,7 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
     am_draw_glass_box(fb, stride, pop, t, am_clampi(base_alpha + 14, 180, 252),
                       t->accent, 52);
 
-    char phdr[64];
-    snprintf(phdr, sizeof phdr, "%s", pm.label);
-    am_text_clipped(fb, stride, pop.x + 20, pop.y + 19, phdr, 2,
+    am_text_clipped(fb, stride, pop.x + 20, pop.y + 19, am_row_meta(active_id, s, st).label, 2,
                     t->header_fill ? t->ground : t->accent, pop.w - 40);
 
     int cur_val = am_pick_current(active_id, s);
@@ -3157,7 +3179,8 @@ static int g_panel_valid;
 static time_t g_theme_mtime;
 static pthread_mutex_t g_state_mtx = PTHREAD_MUTEX_INITIALIZER;
 static volatile unsigned long g_menu_rev = 1;
-static unsigned long g_layer_rev = 0;
+static unsigned long g_layer_rev = 0, g_move_rev;
+static int g_previous_row;
 static am_rect_t g_layer_rect = {0, 0, 0, 0};
 static uint16_t g_row_x0[AM_FRAME_H];
 static uint16_t g_row_x1[AM_FRAME_H];
@@ -3566,6 +3589,10 @@ ODJI_MOD_API_EXPORT int odji_analog_menu_composite_rect(uint32_t *fb, int stride
         return 0;
     }
     unsigned long rev = g_menu_rev;
+    if (g_layer_rev && g_layer_rev != rev && g_move_rev == rev) {
+        am_draw_rows(g_canvas, AM_FRAME_W, &g_theme, &g_set, &g_st, &g_ui, g_previous_row);
+        g_layer_rev = rev;
+    }
     if (g_layer_rev != rev) {
         am_rect_t r = am_effective_cascade_rect(&g_set, &g_ui, g_theme_count);
         // Only r is sampled below. Clear it once, even when it overlaps the old sheet.
@@ -3883,6 +3910,15 @@ static void *am_worker(void *arg)
                         continue;
                     if (ev.value != 1 && ev.value != 2) continue;
                     pthread_mutex_lock(&g_state_mtx);
+                    // Reuse only a current, flat video overlay. Any other change of
+                    // revision (status, theme, popup or key burst) forces a full paint.
+                    if (g_layer_rev && g_layer_rev == g_menu_rev && g_theme.shadow == 2 &&
+                        g_theme.border_w <= 6 && g_ui.depth == AM_DEPTH_SUB &&
+                        !g_ui.stats && !g_ui.channel_panel && !g_ui.quick &&
+                        (ev.code == TG_KEY_UP_CODE || ev.code == TG_KEY_DOWN_CODE)) {
+                        g_previous_row = g_ui.sub_row[g_ui.cat];
+                        g_move_rev = g_menu_rev + 1;
+                    }
                     int r = am_input(&g_ui, &g_set, &g_st, ev.code, ms, g_theme_count);
                     g_menu_rev++;
                     pthread_mutex_unlock(&g_state_mtx);

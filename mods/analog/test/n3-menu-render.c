@@ -88,6 +88,30 @@ static void check(am_ui_t ui) {
     }
 }
 
+static void check_moves(void) {
+    static uint32_t full[AM_FRAME_W * AM_FRAME_H];
+    for (int cat = 0; cat < AM_CAT_COUNT; ++cat) {
+        int n;
+        am_cat_rows(cat, &n);
+        for (int side = 0; side < 2; ++side) {
+            settings.menu_side = side;
+            am_ui_t ui = { .cat = cat, .depth = AM_DEPTH_SUB };
+            memset(frame, 0, sizeof frame);
+            draw(&ui);
+            for (int i = 0; i < n; ++i) {
+                am_input(&ui, &settings, &status, TG_KEY_DOWN_CODE, 1000, 1);
+                am_draw_rows(frame, AM_FRAME_W, &theme, &settings, &status, &ui, i);
+                memset(full, 0, sizeof full);
+                am_draw(full, AM_FRAME_W, &theme, &settings, &status, &ui, 1);
+                if (memcmp(frame, full, sizeof frame)) {
+                    fprintf(stderr, "Partial paint mismatch in %s from row %d, side %d\n", AM_CAT_NAMES[cat], i, side);
+                    exit(1);
+                }
+            }
+        }
+    }
+}
+
 static uint64_t nanos(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -103,11 +127,20 @@ static void bench(const char *name, am_ui_t ui) {
     enum { WARMUP = 30, RUNS = 300 };
     uint64_t times[RUNS];
     uint32_t hash = 2166136261u;
-    for (int i = -WARMUP; i < RUNS; ++i) {
-        if (!strcmp(name, "analog")) am_input(&ui, &settings, &status, i % 2 ? 108 : 103, 1000, 1);
+    int move = !strcmp(name, "move"), scroll = !strcmp(name, "scroll");
+    if (move || scroll) {
+        if (move) ui.sub_row[ui.cat] = 0;
         memset(frame, 0, sizeof frame);
-        uint64_t start = nanos();
         draw(&ui);
+    }
+    for (int i = -WARMUP; i < RUNS; ++i) {
+        int previous = ui.sub_row[ui.cat];
+        if (move || scroll || !strcmp(name, "analog"))
+            am_input(&ui, &settings, &status, i % 2 ? TG_KEY_UP_CODE : TG_KEY_DOWN_CODE, 1000, 1);
+        if (!move && !scroll) memset(frame, 0, sizeof frame);
+        uint64_t start = nanos();
+        if (move || scroll) am_draw_rows(frame, AM_FRAME_W, &theme, &settings, &status, &ui, previous);
+        else draw(&ui);
         uint64_t elapsed = nanos() - start;
         if (i >= 0) times[i] = elapsed;
         // Fingerprint both cursor positions outside the timed section.
@@ -148,6 +181,11 @@ int main(int argc, char **argv) {
             draw(&ui);
             return fwrite(frame, sizeof frame, 1, stdout) != 1;
         }
+    }
+    if (verify) check_moves();
+    if (benchmark) {
+        bench("move", scene("analog"));
+        bench("scroll", scene("analog"));
     }
     return benchmark || verify ? 0 : 2;
 }
