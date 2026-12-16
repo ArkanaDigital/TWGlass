@@ -1,0 +1,20 @@
+{
+  "name": "TWGlass",
+  "text": "#F6F3EC",
+  "data": "#F6F3EC",
+  "accent": "#FFC45E",
+  "ground": "#0D1426",
+  "quiet": "#B0BAC9",
+  "border": "#40516A",
+  "line": "#2A3446",
+  "bg_alpha": 250,
+  "panel": { "x": 886, "y": 90, "w": 906, "h": 872 },
+  "font_scale": 2,
+  "radius": 20,
+  "border_w": 2,
+  "shadow": 2,
+  "select_fill": 0,
+  "header_fill": 0,
+  "stripe": 0,
+  "row_sel": "#132944"
+}

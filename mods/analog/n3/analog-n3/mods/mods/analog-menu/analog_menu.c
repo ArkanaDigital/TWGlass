@@ -74,21 +74,21 @@
 #define AM_BG_CONF      AM_DIR "/bg.conf"
 #define AM_BG_DIR       AM_DIR "/bg"
 #define AM_THEME_DIR    AM_DIR "/themes"
-#define AM_DEFAULT_THEME "brutal"
+#define AM_DEFAULT_THEME "twglass"
 #define AM_DEFAULT_BG   "stock"
 #define AM_VERSION      ANALG3N_VERSION   /* single source: mods/analg3n_version.h */
 
-/* Cascade geometry on 1920x1080 OLED */
-#define AM_EDGE_MGN  32
-#define AM_TOP_Y     48
-#define AM_RAIL_W    360
-#define AM_SUB_W     560
+/* Cascade geometry matching the TWGlass Goggles 3 right-side console on 1920x1080. */
+#define AM_EDGE_MGN  128
+#define AM_TOP_Y     90
+#define AM_RAIL_W    212
+#define AM_SUB_W     678
 #define AM_POP_W     400
-#define AM_COL_GAP   14
-#define AM_COL_H     680
+#define AM_COL_GAP   16
+#define AM_COL_H     872
 #define AM_SHAD_PAD  10
-#define AM_SUB_VIS   9
-#define AM_POP_VIS   10
+#define AM_SUB_VIS   12
+#define AM_POP_VIS   16
 
 #define AM_CAT_COUNT 6
 #define AM_MAX_BGS   16
@@ -116,6 +116,8 @@ typedef struct {
     int      shadow;       /* 0 soft blur, 1 hard black offset, 2 none */
     int      select_fill;  /* 0 accent tint, 1 solid accent block with ground-coloured text */
     int      header_fill;  /* 0 accent tint, 1 solid text-colour bar with ground-coloured title */
+    int      stripe;       /* 1 alternate row stripe, 0 plain rows (G3 console) */
+    uint32_t row_sel;      /* 0 derived from accent, else exact selected-row fill (G3: #132944) */
 } am_theme_t;
 
 typedef struct {
@@ -362,6 +364,8 @@ static void am_theme_defaults(am_theme_t *t)
     t->font_scale = 2;
     t->radius = -1;
     t->border_w = 1;
+    t->stripe = 1;
+    t->row_sel = 0u;
 }
 
 int am_theme_parse(const char *json, am_theme_t *t)
@@ -389,6 +393,8 @@ int am_theme_parse(const char *json, am_theme_t *t)
     am_json_int(json, "shadow", &t->shadow);
     am_json_int(json, "select_fill", &t->select_fill);
     am_json_int(json, "header_fill", &t->header_fill);
+    am_json_int(json, "stripe", &t->stripe);
+    am_json_color(json, "row_sel", &t->row_sel);
 
     const char *p = am_json_find(json, "panel");
     if (p && *p == '{') {
@@ -412,6 +418,7 @@ int am_theme_parse(const char *json, am_theme_t *t)
     t->shadow = am_clampi(t->shadow, 0, 2);
     t->select_fill = am_clampi(t->select_fill, 0, 1);
     t->header_fill = am_clampi(t->header_fill, 0, 1);
+    t->stripe = am_clampi(t->stripe, 0, 1);
     t->panel.w = am_clampi(t->panel.w, 320, AM_FRAME_W);
     t->panel.h = am_clampi(t->panel.h, 200, AM_FRAME_H);
     t->panel.x = am_clampi(t->panel.x, 0, AM_FRAME_W - t->panel.w);
@@ -814,7 +821,7 @@ void am_settings_defaults(am_settings_t *s)
     s->antenna = 0;            /* AUTO 4CH */
     s->gain = 0;               /* AUTO */
     s->startup = 0;            /* ALWAYS DIGITAL */
-    s->menu_side = 0;          /* LEFT */
+    s->menu_side = 1;          /* RIGHT, like the TWGlass G3 console */
     s->theme_idx = 0;
     snprintf(s->theme, sizeof s->theme, "%s", AM_DEFAULT_THEME);
     s->brightness = 0;
@@ -833,7 +840,7 @@ void am_settings_defaults(am_settings_t *s)
 
     s->banner     = 0; /* Top debug bar OFF by default */
     s->hud_side   = G3H_SIDE_RIGHT;
-    s->hud_layout = G3H_LAY_BAR;
+    s->hud_layout = G3H_LAY_SIDE_MID; /* G3 TWGlass puts the icon in the 4:3 side bar */
     s->hud_font   = G3H_FONT_DJI_ITALIC;
     s->hud_size   = G3H_SIZE_MEDIUM;
     s->hud_color  = G3H_COL_AUTO;
@@ -2046,6 +2053,73 @@ static void am_draw_hud_preview(uint32_t *fb, int stride, const am_theme_t *t,
     am_text_clipped(fb, stride, pr.x + 22, pr.y + pr.h - 28, spec, 1, t->quiet, pr.w - 44);
 }
 
+/* G3-console-style line glyphs for the category rail, drawn on the pixel grid of the menu font. */
+static void am_draw_cat_icon(uint32_t *fb, int stride, int cx, int cy, int size, int cat, uint32_t color)
+{
+    int x0 = cx - size / 2, y0 = cy - size / 2;
+    switch (cat) {
+    case AM_CAT_ANALOG: {
+        /* Goggles silhouette with two lenses and bridge */
+        am_round_frame_rect(fb, stride, x0 + 1, y0 + size / 3, size - 2, size / 2, 5, 2, color);
+        int lw = size / 4;
+        am_round_frame_rect(fb, stride, x0 + size / 6, y0 + size / 2 - lw / 2 - 1, lw, lw, 2, 1, color);
+        am_round_frame_rect(fb, stride, x0 + size - size / 6 - lw, y0 + size / 2 - lw / 2 - 1, lw, lw, 2, 1, color);
+        am_round_blend_rect(fb, stride, cx - size / 8, y0 + size / 2 - 1, size / 4, 2, 1, color, 220);
+        break;
+    }
+    case AM_CAT_HUD: {
+        /* Picture frame with signal bars */
+        am_round_frame_rect(fb, stride, x0 + 2, y0 + size / 4, size - 4, size / 2, 3, 2, color);
+        for (int b = 0; b < 3; b++)
+            am_rect(fb, stride, x0 + size / 2 + b * 4, y0 + size / 2 - 2 - b * 2, 2, 5 + b * 2, color);
+        break;
+    }
+    case AM_CAT_AUDIO: {
+        /* Speaker with cone */
+        am_round_blend_rect(fb, stride, x0 + size / 5, cy - 3, size / 5, 6, 1, color, 245);
+        for (int r = -size / 3; r <= size / 3; r++) {
+            int off = (r < 0 ? -r : r) * (size / 3) / (size / 3);
+            int w = size / 3 - (r < 0 ? -r : r) + 2;
+            if (w > 0) am_rect(fb, stride, x0 + size / 2 + off - 2, cy + r, w, 1, color);
+        }
+        am_rect(fb, stride, x0 + size - size / 5, cy - size / 4, 2, size / 5, color);
+        am_rect(fb, stride, x0 + size - size / 5, cy + size / 20, 2, size / 5, color);
+        break;
+    }
+    case AM_CAT_DISPLAY: {
+        /* Monitor with stand */
+        am_round_frame_rect(fb, stride, x0 + 2, y0 + size / 5, size - 4, size / 2, 2, 2, color);
+        am_rect(fb, stride, cx - 1, y0 + size / 5 + size / 2, 2, size / 5, color);
+        am_rect(fb, stride, cx - size / 4, y0 + size - size / 8, size / 2, 2, color);
+        break;
+    }
+    case AM_CAT_WARNINGS: {
+        /* Warning triangle with exclamation mark */
+        int h = size - size / 4, base_y = y0 + size - size / 8;
+        for (int i = 0; i < h; i++) {
+            int half = i * (size / 2 - 1) / h;
+            am_rect(fb, stride, cx - half, base_y - h + i, 2, 2, color);
+            am_rect(fb, stride, cx + half - 1, base_y - h + i, 2, 2, color);
+        }
+        am_rect(fb, stride, cx - size / 2 + 1, base_y, size - 2, 2, color);
+        am_rect(fb, stride, cx - 1, cy - 4, 2, 7, color);
+        am_rect(fb, stride, cx - 1, cy + 4, 2, 2, color);
+        break;
+    }
+    default: {
+        /* Sliders / system controls */
+        for (int i = 0; i < 3; i++) {
+            int yy = cy - size / 4 + i * size / 4;
+            am_rect(fb, stride, x0 + 3, yy, size - 6, 2, color);
+            int kx = x0 + size / 4 + (i == 1 ? size / 3 : 0);
+            if (kx > x0 + size - 9) kx = x0 + size - 11;
+            am_round_blend_rect(fb, stride, kx, yy - 2, 6, 6, 3, color, 255);
+        }
+        break;
+    }
+    }
+}
+
 static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
                             const am_settings_t *s, const am_status_t *st,
                             const am_ui_t *ui, int theme_count)
@@ -2062,69 +2136,51 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
     am_draw_glass_box(fb, stride, rail, t, rail_alpha,
                       rail_focused ? t->border : t->line, 58);
 
-    am_text(fb, stride, rail.x + 22, rail.y + 21, "ANALOG", 2, am_hdr_text(t));
+    am_text(fb, stride, rail.x + 22, rail.y + 21, "TWGlass", 2, am_hdr_text(t));
     {
         const char *ver = "v" AM_VERSION;
-        int vw = am_text_w(ver, 1) + 20;
-        if (t->header_fill)
-            am_draw_pill(fb, stride, rail.x + rail.w - 20 - vw, rail.y + 17, 24,
-                         ver, 1, t->ground, 255, t->ground, t->text);
-        else
-            am_draw_pill(fb, stride, rail.x + rail.w - 20 - vw, rail.y + 17, 24,
-                         ver, 1, t->accent, 42, t->border, t->text);
+        int vw = am_text_w(ver, 1);
+        am_text(fb, stride, rail.x + rail.w - 20 - vw, rail.y + 26, ver, 1, t->quiet);
     }
 
-    int cy = rail.y + 72;
+    int cy = rail.y + 84;
     for (int i = 0; i < AM_CAT_COUNT; i++) {
         int active = (i == ui->cat);
-        int rh = 82;
-        int solid = active && t->select_fill;
-        if (solid) {
-            am_rect(fb, stride, rail.x + 14, cy, rail.w - 28, rh - 6, rail_focused ? t->accent : t->line);
-        } else if (active) {
-            am_round_blend_rect(fb, stride, rail.x + 14, cy, rail.w - 28, rh - 6, 8,
-                                t->accent, rail_focused ? 62 : 36);
-            am_round_frame_rect(fb, stride, rail.x + 14, cy, rail.w - 28, rh - 6, 8, 1,
-                                rail_focused ? t->accent : t->border);
-        } else {
-            am_round_blend_rect(fb, stride, rail.x + 14, cy, rail.w - 28, rh - 6, 6,
-                                sub_tint, 56);
+        int tile_x = rail.x + 12, tile_y = cy, tile_w = rail.w - 24, tile_h = 96;
+        uint32_t fg = active ? t->accent : t->text;
+        if (active) {
+            am_round_blend_rect(fb, stride, tile_x, tile_y, tile_w, tile_h, 16,
+                                t->row_sel ? t->row_sel : t->line, 235);
+            am_round_frame_rect(fb, stride, tile_x, tile_y, tile_w, tile_h, 16,
+                                rail_focused ? 4 : 2, t->accent);
         }
-        uint32_t lbl_col = active ? t->text : (rail_focused ? t->quiet : am_mix_rgb(t->quiet, t->ground, 80));
-        if (solid && rail_focused) lbl_col = t->ground;
-        am_text(fb, stride, rail.x + 26, cy + 12, AM_CAT_NAMES[i], 2, lbl_col);
-
-        char badge[48];
-        am_cat_badge(i, s, st, badge, sizeof badge);
-        uint32_t bcol = active ? t->accent : t->data;
-        if (!rail_focused && !active) bcol = am_mix_rgb(bcol, t->ground, 96);
-        if (solid) bcol = rail_focused ? t->ground : t->accent;
-        am_text_clipped(fb, stride, rail.x + 26, cy + 42, badge, 2, bcol, rail.w - 72);
-
-        am_text(fb, stride, rail.x + rail.w - 34, cy + 27, chev, 2,
-                (solid && rail_focused) ? t->ground : (active ? t->accent : t->quiet));
-        cy += rh;
+        am_draw_cat_icon(fb, stride, rail.x + rail.w / 2, tile_y + 34, 32, i, fg);
+        int lw = am_text_w(AM_CAT_NAMES[i], 2);
+        if (lw > tile_w - 8) {
+            am_text_clipped(fb, stride, tile_x + 4, tile_y + 64, AM_CAT_NAMES[i], 2, fg, tile_w - 8);
+        } else {
+            am_text(fb, stride, rail.x + (rail.w - lw) / 2, tile_y + 64,
+                    AM_CAT_NAMES[i], 2, fg);
+        }
+        cy += 106;
     }
 
-    /* Rail Footer: live RSSI strip + control hint */
-    am_blend_rect(fb, stride, rail.x + 16, rail.y + rail.h - 104, rail.w - 32, 1, t->line, 180);
+    /* Rail Footer: live state like the G3 console's LIVE line */
+    am_blend_rect(fb, stride, rail.x + 16, rail.y + rail.h - 78, rail.w - 32, 1, t->line, 180);
     if (st->link || s->mode) {
         uint32_t rcol = am_rssi_color(st->signal_db, t);
-        am_draw_bars(fb, stride, rail.x + 22, rail.y + rail.h - 90, st->signal_db, rcol, t->line);
-        char db[32];
-        snprintf(db, sizeof db, "%d DBM", st->signal_db);
-        am_text(fb, stride, rail.x + 86, rail.y + rail.h - 82, db, 2, rcol);
+        am_round_blend_rect(fb, stride, rail.x + 22, rail.y + rail.h - 52, 12, 12, 6, rcol, 255);
         char chs[24];
         snprintf(chs, sizeof chs, "%s%d", AM_BANDS[s->band], s->channel + 1);
-        am_text(fb, stride, rail.x + rail.w - 24 - am_text_w(chs, 2),
-                rail.y + rail.h - 82, chs, 2, t->data);
+        am_text(fb, stride, rail.x + 44, rail.y + rail.h - 54, "Analog", 2, t->text);
+        am_text(fb, stride, rail.x + rail.w - 20 - am_text_w(chs, 2),
+                rail.y + rail.h - 54, chs, 2, t->data);
     } else {
-        am_text(fb, stride, rail.x + 22, rail.y + rail.h - 82, "DJI O4 DIGITAL", 2, t->data);
+        am_round_blend_rect(fb, stride, rail.x + 22, rail.y + rail.h - 52, 12, 12, 6, t->quiet, 255);
+        am_text(fb, stride, rail.x + 44, rail.y + rail.h - 54, "DJI O4", 2, t->text);
+        am_text(fb, stride, rail.x + rail.w - 20 - am_text_w("OFF", 2),
+                rail.y + rail.h - 54, "OFF", 2, t->quiet);
     }
-    am_blend_rect(fb, stride, rail.x + 16, rail.y + rail.h - 44, rail.w - 32, 1, t->line, 150);
-    am_text(fb, stride, rail.x + 22, rail.y + rail.h - 28,
-            rail_focused ? "UP/DN CAT  OK OPEN  BACK EXIT" : "BACK RETURNS TO RAIL",
-            1, t->quiet);
 
     /* ---- Column 2: Attached Submenu Drawer (depth >= SUB) ---- */
     if (ui->depth < AM_DEPTH_SUB) return;
@@ -2135,7 +2191,11 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
     am_draw_glass_box(fb, stride, sub, t, sub_alpha,
                       sub_focused ? t->border : t->line, 58);
 
-    am_text(fb, stride, sub.x + 24, sub.y + 21, AM_CAT_NAMES[ui->cat], 2, am_hdr_text(t));
+    {
+        int tw = am_text_w(AM_CAT_NAMES[ui->cat], 2);
+        am_text(fb, stride, sub.x + (sub.w - tw) / 2, sub.y + 21,
+                AM_CAT_NAMES[ui->cat], 2, am_hdr_text(t));
+    }
     char cat_b[48];
     am_cat_badge(ui->cat, s, st, cat_b, sizeof cat_b);
     int cbw = am_text_w(cat_b, 1) + 22;
@@ -2143,7 +2203,7 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
         am_draw_pill(fb, stride, sub.x + sub.w - 20 - cbw, sub.y + 17, 26,
                      cat_b, 1, t->ground, 255, t->ground, t->text);
     else
-        am_draw_pill(fb, stride, sub.x + sub.w - 20 - cbw, sub.y + 17, 26,
+        am_draw_pill(fb, stride, sub.x + 20, sub.y + 17, 26,
                      cat_b, 1, t->accent, 42, t->border, t->text);
 
     int count = 0;
@@ -2165,16 +2225,21 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
         if (solid) {
             am_rect(fb, stride, sub.x + 16, ry, sub.w - 32, rowh - 6, sub_focused ? hi : t->line);
             if (!sub_focused) ink = t->text;
+        } else if (srow && t->row_sel) {
+            am_round_blend_rect(fb, stride, sub.x + 16, ry, sub.w - 32, rowh - 6, 10,
+                                t->row_sel, 255);
+            am_round_frame_rect(fb, stride, sub.x + 16, ry, sub.w - 32, rowh - 6, 10,
+                                sub_focused ? 2 : 1, sub_focused ? hi : t->line);
         } else if (srow) {
             am_round_blend_rect(fb, stride, sub.x + 16, ry, sub.w - 32, rowh - 6, 7,
                                 hi, sub_focused ? 58 : 34);
             am_round_frame_rect(fb, stride, sub.x + 16, ry, sub.w - 32, rowh - 6, 7, 1,
                                 sub_focused ? am_mix_rgb(t->border, hi, 140) : t->line);
-        } else if ((i & 1) == 1) {
+        } else if ((i & 1) == 1 && t->stripe) {
             am_round_blend_rect(fb, stride, sub.x + 16, ry, sub.w - 32, rowh - 6, 5, sub_tint, 54);
         }
 
-        uint32_t lcol = solid ? ink : (srow ? t->text : (m.warn_accent ? 0xFFFFB830u : t->quiet));
+        uint32_t lcol = solid ? ink : (srow ? hi : (m.warn_accent ? 0xFFFFB830u : t->quiet));
         am_text(fb, stride, sub.x + 28, ry + 18, m.label, 2, lcol);
 
         char val[64];
@@ -2197,8 +2262,8 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
             int vw = am_text_w(val, 2);
             if (max_vw > 24 && vw > max_vw) vw = (max_vw / 12) * 12;
             int vx = rx_end - 22 - vw;
-            am_text_clipped(fb, stride, vx, ry + 18, val, 2, solid ? ink : (srow ? t->accent : t->data), vw);
-            am_text(fb, stride, rx_end - 14, ry + 18, chev, 2, solid ? ink : (srow ? t->text : t->quiet));
+            am_text_clipped(fb, stride, vx, ry + 18, val, 2, solid ? ink : (srow ? t->text : t->data), vw);
+            am_text(fb, stride, rx_end - 14, ry + 18, chev, 2, solid ? ink : (srow ? t->accent : t->quiet));
 
             if (id == R_CHANNEL) {
                 /* Compact 8-dot channel activity strip to the left of readout */
@@ -2313,6 +2378,9 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
         int psolid = foc && t->select_fill;
         if (psolid) {
             am_rect(fb, stride, pop.x + 14, py, pop.w - 28, prowh - 4, t->accent);
+        } else if (foc && t->row_sel) {
+            am_round_blend_rect(fb, stride, pop.x + 14, py, pop.w - 28, prowh - 4, 8, t->row_sel, 255);
+            am_round_frame_rect(fb, stride, pop.x + 14, py, pop.w - 28, prowh - 4, 8, 2, t->accent);
         } else if (foc) {
             am_round_blend_rect(fb, stride, pop.x + 14, py, pop.w - 28, prowh - 4, 6, t->accent, 64);
             am_round_frame_rect(fb, stride, pop.x + 14, py, pop.w - 28, prowh - 4, 6, 1, t->accent);
@@ -2326,7 +2394,7 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
             am_round_frame_rect(fb, stride, tx, py + 14, 14, 14, 4, 1, t->text);
             tx += 24;
         }
-        am_text_clipped(fb, stride, tx, py + 14, olbl, 2, psolid ? t->ground : (foc ? t->text : t->quiet),
+        am_text_clipped(fb, stride, tx, py + 14, olbl, 2, psolid ? t->ground : (foc ? t->accent : t->quiet),
                         pop.w - (tx - pop.x) - 44);
 
         /* Radio indicator dot on right */

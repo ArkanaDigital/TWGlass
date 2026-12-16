@@ -63,7 +63,7 @@
         "gps": "/vendor/lib64/gps.default.so",
         "gpsStockMd5": "3d16501de7a4ed0d7232eb4611dccd03",
         "gpsPatchedMd5": "18512db0aee96d3ad6d94292423e35f3",
-        "defaultConfig": "antenna=5\n"
+        "defaultConfig": "antenna=5\nmenu_side=1\ntheme=twglass\nhud_side=1\nhud_layout=1\nhud_font=0\nhud_size=1\nhud_color=0\n"
       },
       "bands": {
         "R": [5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917],

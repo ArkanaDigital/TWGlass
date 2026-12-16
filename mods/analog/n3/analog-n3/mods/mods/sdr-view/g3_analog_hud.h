@@ -886,45 +886,51 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
             g3h_fmt_bat(p->bat_pct, bat_s);
 
             if (use_side_mid) {
-                /* Vertical centered 4:3 pillarbox dock (clamped cleanly inside 240 px pillarbox) */
-                static const float VSC[4] = { 0.84f, 1.00f, 1.10f, 1.16f };
-                const float k = VSC[sz_i];
-                int W = (int)(198.0f * k + 0.5f);
-                int H = (int)(318.0f * k + 0.5f);
+                /* 4:3 pillarbox dock laid out like TWGlass on G3: compact icon, signal rows, channel,
+                 * signal dB; no battery duplicate (the stock UI owns it). */
+                static const float SCALE[G3H_SIZE_COUNT] = { 0.72f, 0.84f, 1.00f, 1.16f };
+                const float k = SCALE[sz_i];
+                int row_ant[4], row_count = 0;
+                if (p->cvbs_ok && mask) {
+                    for (int a = 0; a < 4; a++)
+                        if (mask & (1u << a)) row_ant[row_count++] = a;
+                }
+                const float foot = (row_count ? 94.0f + 30.0f * (float)row_count : 84.0f) * k;
+                int W = (int)(146.0f * k + 0.5f);
+                int H = (int)(foot + 58.0f * k + 0.5f);
                 if (W > 232) W = 232;
                 if (H > 376) H = 376;
                 memset(c->fg_tmp, 0, (size_t)W * (size_t)H * 4u);
-
-                float icon_w = 100.0f * k;
-                g3h_draw_design4_goggles(c->fg_tmp, W, H, ((float)W - icon_w) * 0.5f, 10.0f * k,
-                                         icon_w, mask, is_dual, acc, bcol);
-
-                const char *ml = is_dual ? "MRC 2+3" : (is_auto ? "AUTO RX" : "FIX ANT");
-                float mlw = g3h_measure_text_font(ml, 14.5f * k, font);
-                g3h_draw_text_font(c->fg_tmp, W, H, ((float)W - mlw) * 0.5f, 110.0f * k,
-                                   ml, 14.5f * k, 1.30f * k, font, acc, 0.96f);
-
-                float row_x = ((float)W - 118.0f * k) * 0.5f;
-                g3h_draw_text_font(c->fg_tmp, W, H, row_x, 144.0f * k, n1, 14.5f * k, 1.30f * k, font, on1 ? acc : txt_hi, on1 ? 1.0f : 0.34f);
-                g3h_draw_signal_bars(c->fg_tmp, W, H, row_x + 42.0f * k, 159.0f * k, 9.0f * k, 5.2f * k, 18.0f * k, bars, on1, font, acc, on1 ? 1.0f : 0.34f);
-
-                g3h_draw_text_font(c->fg_tmp, W, H, row_x, 174.0f * k, n2, 14.5f * k, 1.30f * k, font, on2 ? acc : txt_hi, on2 ? 1.0f : 0.34f);
-                g3h_draw_signal_bars(c->fg_tmp, W, H, row_x + 42.0f * k, 189.0f * k, 9.0f * k, 5.2f * k, 18.0f * k, bars, on2, font, acc, on2 ? 1.0f : 0.34f);
-
+                const float mid = (float)W * 0.5f;
+                const float icon_w = 52.0f * k;
+                g3h_draw_design4_goggles(c->fg_tmp, W, H, mid - icon_w * 0.5f, 10.0f * k,
+                                         icon_w, mask, is_dual, acc, txt_hi);
+                const char *mt = is_dual ? "MRC" : (is_auto ? "AUTO" : "FIX");
+                g3h_draw_text_font(c->fg_tmp, W, H,
+                                   mid - g3h_measure_text_font(mt, 14.5f * k, font) * 0.5f,
+                                   60.0f * k, mt, 14.5f * k, 1.30f * k, font, acc, 0.96f);
+                static const char *const ANT_NAMES[4] = { "A2", "A3", "R0", "R1" };
+                for (int i = 0; i < row_count; i++) {
+                    int a = row_ant[i];
+                    float ry = (94.0f + 30.0f * (float)i) * k;
+                    float rx = mid - 49.0f * k;
+                    g3h_draw_text_font(c->fg_tmp, W, H, rx, ry, ANT_NAMES[a],
+                                       14.5f * k, 1.30f * k, font, acc, 1.0f);
+                    g3h_draw_signal_bars(c->fg_tmp, W, H, rx + 42.0f * k, ry + 15.0f * k,
+                                         9.0f * k, 5.2f * k, 18.0f * k, bars, 1,
+                                         font, acc, 1.0f);
+                }
                 float chw = g3h_measure_text_font(ch_s, 23.0f * k, font);
-                g3h_draw_text_font(c->fg_tmp, W, H, ((float)W - chw) * 0.5f, 208.0f * k, ch_s, 23.0f * k, 1.95f * k, font, txt_hi, 1.0f);
+                g3h_draw_text_font(c->fg_tmp, W, H, mid - chw * 0.5f, foot + 4.0f * k,
+                                   ch_s, 23.0f * k, 1.95f * k, font, txt_hi, 1.0f);
                 float dbw = g3h_measure_text_font(db_s, 13.5f * k, font);
-                g3h_draw_text_font(c->fg_tmp, W, H, ((float)W - dbw) * 0.5f, 240.0f * k, db_s, 13.5f * k, 1.20f * k, font, txt_lo, 0.90f);
-
-                g3h_draw_capsule(c->fg_tmp, W, H, 30.0f * k, 266.0f * k, (float)W - 30.0f * k, 266.0f * k, 0.7f, 0xffffffu, 0.24f);
-                float btw = g3h_measure_text_font(bat_s, 23.0f * k, font);
-                g3h_draw_text_font(c->fg_tmp, W, H, ((float)W - btw) * 0.5f, 280.0f * k, bat_s, 23.0f * k, 1.95f * k, font, bcol, 1.0f);
-
+                g3h_draw_text_font(c->fg_tmp, W, H, mid - dbw * 0.5f, foot + 36.0f * k,
+                                   db_s, 13.5f * k, 1.20f * k, font, txt_lo, 0.90f);
                 g3h_bake_shadow(c->fg_tmp, c->main_px, c->sh_a, c->sh_b, W, H);
                 c->main_w = W;
                 c->main_h = H;
-                c->main_x = (side == G3H_SIDE_LEFT) ? ((240 - W) / 2) : (1680 + (240 - W) / 2);
-                c->main_y = (1080 - H) / 2; /* Centered in the middle of the left/right 4:3 side! */
+                c->main_x = (side == G3H_SIDE_LEFT) ? ((240 - W) / 2) : (1772 - W / 2);
+                c->main_y = (side == G3H_SIDE_LEFT) ? (540 - H / 2) : 455;
             } else {
                 /* Original Stock DJI Goggles 3 Horizontal Bar (Bottom-Right or Bottom-Left) */
                 static const float HSC[4] = { 0.82f, 1.00f, 1.18f, 1.32f };

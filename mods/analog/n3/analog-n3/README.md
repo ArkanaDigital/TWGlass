@@ -19,5 +19,14 @@ NDK and `arm-none-eabi-gcc`, rewrites the `/tmp/odji-*` shared-memory paths to
 the verified result from `bundle/n3-analog/` to the N3 Analog installer in the web app.
 No DJI firmware, decompiled code or vendor binaries are included.
 
-Changes made locally: none to the C/scripts; only `host/cli/src/build.ts` invokes the
-upstream build flags and the N3 path rewrite.
+Changes made locally:
+- `mods/mods/analog-menu/analog_menu.c`, `themes/twglass/theme.json`: the menu uses the
+  TWGlass Goggles 3 right-side console geometry/palette (212 px rail with category icons, 678 px
+  content sheet, dark navy translucent sheets, gold selection), defaults to the right edge and
+  the `TWGlass` theme, and the per-row/picker selection uses the G3 dark-blue fill with gold rim.
+- `mods/mods/sdr-view/g3_analog_hud.h`: the 4:3 side-mid HUD matches the G3 TWGlass layout
+  (compact 52 px-scaled icon in the right pillar bar at y 455, `MRC`/`AUTO`/`FIX` label, signal
+  rows, channel and dB, no duplicated battery block).
+- `mods/mods/menu-inject/menu_inject.c`: the stock menu row is titled `TWGlass` (`Mods`).
+
+`host/cli/src/build.ts` invokes the upstream build flags and the N3 path rewrite unchanged.

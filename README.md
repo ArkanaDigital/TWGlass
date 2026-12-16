@@ -39,7 +39,9 @@ from the vendored [TamairNV/analog-n3](https://github.com/TamairNV/analog-n3) st
 Sparrow2 AP/CP RAM hooks (rx-only; both Fusion antennas, `DUAL 2+3`), the ARM64 CVBS/display
 daemon, the in-goggles Cascade menu and the Switch Aircraft display mods. Choose a band, channel
 and antenna in the goggles (hold stick UP or press OK over the picture), tune or return to DJI O4
-from the web card too, and use the goggles' **EXIT TO DJI O4** / BACK item.
+from the web card too, and use the goggles' **EXIT TO DJI O4** / BACK item. The menu uses the
+Goggles 3 TWGlass layout and palette (right-hand icon rail, dark-blue panels, gold selection),
+and the 4:3 HUD sits in the right side bar with the same compact icon and antenna rows as G3.
 
 - **Install receiver (RAM)** writes the flat runtime files to `/vendor` and state to
   `/data/local/tmp/odji`, starts the modded UI and daemon now, and leaves the boot files alone; a

@@ -377,7 +377,7 @@ static int prepare_item(void *ds)
     unsigned long *d = (unsigned long *)g_item;
     d[4] = (unsigned long)g_act;
     if (tp[5]) d[5] = tp[5];
-    void *title = g_new_str("ODJI");
+    void *title = g_new_str("TWGlass");
     void *sub = g_new_str("Mods");
     if (!title) return 0;
     d[16] = (unsigned long)title;
