@@ -446,7 +446,13 @@ No picture was published. We confirmed fresh DJI status on R1 afterwards.
 
 The updated N3 reader uses a 64-symbol prefix search and 16 resampler
 slots. On N3 it decoded 14 synthetic 540p60 pictures from 250 ms of CS16
-in 160–185 ms without the display. The receiver retries tuning immediately
+in 160–185 ms without the display. With the VTX on, that temporary USB
+decoder submitted one 720 × 536 picture and lost lock. It saw 33 gaps,
+and the radio daemon skipped 457 packets under pipe pressure. The operator
+saw no motion. The next reader drops queued whole packets after a reset
+when at least a quarter epoch is waiting. Replay without the panel on
+this build took 288 ms for the same 250 ms sequence. The test runs show
+variable CPU headroom. The receiver retries tuning immediately
 after a miss, then at three-second intervals up to 12 attempts within
 the existing setup deadline. Hardware verification of the new tuning
 sequence, motion with USB disconnected and DJI video and control on exit

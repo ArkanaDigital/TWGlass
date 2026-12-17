@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -20,6 +21,7 @@
 #include "hdz_frontend.h"
 #include "iq_pack.h"
 #include "probe.h"
+#include "radio_iqp.h"
 #include "s2_usb_proto.h"
 
 #if __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
@@ -33,7 +35,7 @@ typedef struct {
     decoder worker;
     uint8_t *preview;
     hdz_mode_t first;
-    unsigned frames, published, resets, packets, gaps;
+    unsigned frames, published, resets, packets, gaps, discarded;
     size_t pairs;
     hdz_n3_display_t display;
     uint64_t deadline, next, last_picture;
@@ -164,6 +166,14 @@ static int replay_iq(FILE *in, size_t remaining, format_t fmt, unsigned rate, hd
     pthread_t thread;
     int rc = -1;
     if (!buf || pthread_create(&thread, NULL, track_iq, &p)) goto done;
+    // A full pipe can drop more packets while the old tracker drains. On
+    // restart consume the stale burst once, through the same checked reader.
+    // Leave a complete packet for acquisition. Never trim continuous IQ.
+    int queued = 0;
+    unsigned trim = 0;
+    if (r->stream && fmt == IQP && h.n == HDZ_PAIRS && !ioctl(fileno(in), FIONREAD, &queued) &&
+        queued >= (int)(HDZ_WIRE_TOTAL / 4u))
+        trim = ((unsigned)queued - HDZ_PAIRS) / HDZ_PACKET_BYTES;
     while (remaining && !finished(r)) {
         if (fmt == IQP && !h.n) {
             uint16_t next = h.seq + 1u;
@@ -201,6 +211,12 @@ static int replay_iq(FILE *in, size_t remaining, format_t fmt, unsigned rate, hd
         if (fmt == IQP) {
             h.n -= n;
             if (!h.n) ++packets;
+            if (trim && n == HDZ_PAIRS) {
+                --trim;
+                ++r->discarded;
+                continue;
+            }
+            trim = 0;
         }
         pairs += fmt == IQP ? n : n / 4;
         pthread_mutex_lock(&p.mu);
@@ -551,8 +567,8 @@ int main(int argc, char **argv) {
     if (fclose(in)) invalid = 1;
     int rc = 0;
     if (requested_stop && !r.busy && !invalid) {
-        printf("{\"stopped\":true,\"frames\":%u,\"published\":%u,\"gaps\":%u,\"packets\":%u}\n",
-               r.frames, r.published, r.gaps, r.packets);
+        printf("{\"stopped\":true,\"frames\":%u,\"published\":%u,\"gaps\":%u,\"packets\":%u,\"discarded\":%u}\n",
+               r.frames, r.published, r.gaps, r.packets, r.discarded);
         return 0;
     }
     if (live && (hdz_stop || disconnected)) rc = fail("N3 live preview cancelled");
@@ -577,11 +593,11 @@ int main(int argc, char **argv) {
         char evm[32] = "null";
         if (isfinite(status.evm_db)) snprintf(evm, sizeof evm, "%.2f", status.evm_db);
         printf("{\"width\":%d,\"height\":%d,\"mode\":\"%s\",\"frames\":%u,\"dropped\":%" PRIu64
-               ",\"published\":%u,\"resets\":%u,\"packets\":%u,\"gaps\":%u,\"locked\":%s,\"evm_db\":%s"
+               ",\"published\":%u,\"resets\":%u,\"packets\":%u,\"gaps\":%u,\"discarded\":%u,\"locked\":%s,\"evm_db\":%s"
                "%s%s,\"cp\":%.4f,\"pilots\":%.4f,\"input_ms\":%.3f,\"decode_ms\":%.3f"
                ",\"track_us\":%" PRIu64 ",\"rot_us\":%" PRIu64 ",\"eq_us\":%" PRIu64 ",\"wait_us\":%" PRIu64 "}\n",
                r.first.w, r.first.h, r.frames ? r.first.name : "", r.frames, status.dropped, r.published, r.resets,
-               r.packets, r.gaps, status.locked ? "true" : "false", evm,
+               r.packets, r.gaps, r.discarded, status.locked ? "true" : "false", evm,
                live ? ",\"engine\":\"CPU\",\"band\":\"Narrow\",\"picture_fresh\":" : "",
                !live ? "" : fresh ? "true" : "false",
                isfinite(status.acq_cp) ? status.acq_cp : 0, isfinite(status.acq_pil) ? status.acq_pil : 0,
