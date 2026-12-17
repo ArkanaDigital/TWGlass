@@ -396,7 +396,7 @@ function parseStatus(text: string): AnalogStatus {
 
 export async function inspectAnalog(dev: AnalogDevice, manifest: AnalogManifest, gate: GpsGate = defaultGate()): Promise<AnalogState> {
   const { abi, firmware } = await checkModel(dev);
-  const check = manifest.entries.filter((e) => e.role === "vendor" || e.role === "boot");
+  const check = manifest.entries.filter((e) => e.role !== "theme");
   const hashes = new Map<string, string>();
   if (check.length) {
     const r = await dev.sh(`sha256sum ${check.map((e) => shq(e.remote)).join(" ")} 2>/dev/null`);
@@ -418,14 +418,19 @@ export async function inspectAnalog(dev: AnalogDevice, manifest: AnalogManifest,
   const installed = verified && vendorOk && (gps !== "patched" || bootOk);
   let installState: AnalogState["installState"] = installed ? "installed" : "unknown";
   if (!installed && vendor.length && verified) {
-    // A complete earlier bundle can be updated. Never offer a clean install over a partial
-    // runtime, unreadable files, or a set with no known component.
-    const required = gps === "patched" ? check : vendor;
-    if (required.every((e) => hashes.has(e.remote)) && vendor.some((e) => hashes.get(e.remote) === e.sha256)) {
+    const runtime = [...vendor, ...boot];
+    const required = gps === "patched" ? runtime : vendor;
+    const shared = vendor.some((e) => hashes.get(e.remote) === e.sha256);
+    // The earlier macOS Analog 9.2.0 build shares no vendor binaries with Linux CI.
+    // Recognize only the complete known build, including both boot files and radio
+    // helpers. The digest covers sorted "remote sha256" lines, no trailing newline.
+    const legacy = !shared && gps === "patched" && check.every(e => hashes.has(e.remote)) &&
+      await sha256Hex(new TextEncoder().encode(check.map(e => `${e.remote} ${hashes.get(e.remote)}`).sort().join("\n"))) === cfg.legacyAnalog920Sha256;
+    if (legacy || (shared && required.every((e) => hashes.has(e.remote)))) {
       installState = "different";
-    } else if (!hashes.size && gps === "stock" && !running && !switching) {
+    } else if (gps === "stock" && !running && !switching && !runtime.some(e => hashes.has(e.remote))) {
       const empty = await dev.sh(`test -x ${shq(cfg.vendorDir)} && ` +
-        check.map((e) => `test ! -e ${shq(e.remote)} && test ! -L ${shq(e.remote)}`).join(" && "));
+        runtime.map((e) => `test ! -e ${shq(e.remote)} && test ! -L ${shq(e.remote)}`).join(" && "));
       if (empty.code === 0) installState = "missing";
     }
   }

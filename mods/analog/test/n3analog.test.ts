@@ -291,6 +291,38 @@ test("N3 Analog permanent install rejects an unexpected gps.default.so and leave
   assert.equal(existsSync(join(fake.dir, cfg.stageDir.slice(1))), false);
 });
 
+test("N3 recognizes the complete earlier Analog build across toolchains, never a partial or mixed set", async () => {
+  const fake = makeFake();
+  const gate = { stock: "unused", patched: md5Hex(readFileSync(join(fake.dir, cfg.gps.slice(1)))) };
+  const manifest = testManifest();
+  const previous = cfg.legacyAnalog920Sha256;
+  try {
+    mkdirSync(join(fake.dir, cfg.stateDir.slice(1)), { recursive: true });
+    const entries = manifest.entries.filter(e => e.role !== "theme");
+    for (const e of entries) writeFileSync(join(fake.dir, e.remote.slice(1)), e.data);
+    cfg.legacyAnalog920Sha256 = sha256(Buffer.from(entries.map(e => `${e.remote} ${e.sha256}`).sort().join("\n")));
+    for (const e of entries) if (e.role === "vendor") e.sha256 = "f".repeat(64);
+    manifest.entries.reverse();
+    const state = await inspectAnalog(fake, manifest, gate);
+    assert.equal(state.installState, "different");
+    assert.equal(state.installed, false);
+    assert.equal((await inspectAnalog(fake, manifest)).installState, "unknown");
+    for (const e of entries) {
+      const file = join(fake.dir, e.remote.slice(1));
+      writeFileSync(file, "unrecognized");
+      assert.equal((await inspectAnalog(fake, manifest, gate)).installState, "unknown", e.path);
+      writeFileSync(file, e.data);
+    }
+    rmSync(join(fake.dir, cfg.stateDir.slice(1), "s2_ap_hook_cp.bin"));
+    assert.equal((await inspectAnalog(fake, manifest, gate)).installState, "unknown");
+    assert.deepEqual(fake.pushes, []);
+    assert.deepEqual(fake.rootCommands, []);
+  } finally {
+    cfg.legacyAnalog920Sha256 = previous;
+    rmSync(fake.dir, { recursive: true, force: true });
+  }
+});
+
 function entry(role: AnalogEntry["role"], path: string, data: string, mode = 0o644): AnalogEntry & { data: string } {
   const bytes = new TextEncoder().encode(data);
   const remote = role === "vendor" || role === "boot" ? `/vendor/${path}`

@@ -417,6 +417,14 @@ operation nor glass-to-glass latency has been validated on the N3.
 
 ### N3 HDZero continuous receiver
 
+**2026-12-17, receiver identification only.** On firmware 01.00.0900 the
+earlier macOS Analog 9.2.0 build matched all 19 non-theme files from its
+build manifest, with no vendor binary in common with the Linux web build.
+The web check now recognizes that exact set as a previous version. The
+read-only check on N3 reported an update available for both web profiles.
+The running receiver was Analog only, in DJI mode. This check did not
+install a receiver or test a transmitter.
+
 The optional HDZero receiver includes its CPU decoder in the N3 receiver
 executable. Its installer file list matches Analog. On **Left → Mods →
 HDZero FPV**, two **OK** presses confirm a disarmed bench session. The

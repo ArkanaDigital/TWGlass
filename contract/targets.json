@@ -60,6 +60,7 @@
         "$comment": "N3 Analog (TamairNV/analog-n3) receiver installed by the N3 web tools. RAM mode writes the runtime to flat /vendor files (the boot files are not touched; a reboot restores the stock radio); permanent mode adds /vendor/b.so, /vendor/odji_boot.sh and a 14-byte DT_NEEDED patch of gps.default.so gated on the stock MD5. Radio hooks stay in Sparrow2 RAM only. Source and GPL-3.0-or-later license live in mods/analog/n3/analog-n3; the bundle is built by ./tg web.",
         "bundle": "bundle/n3-analog",
         "manifest": "bundle/n3-analog/manifest.json",
+        "legacyAnalog920Sha256": "effaf61ca671ee5950ae237be4491ee106686ec7c28cfe4cd104aa5c4df033a6",
         "vendorDir": "/vendor",
         "stateDir": "/data/local/tmp/odji",
         "sharedDir": "/data/local/tmp/o",

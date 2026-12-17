@@ -593,39 +593,44 @@
             </div>
           {/if}
         {:else}
-          {#if hdManifest && analogState.installState !== "unknown"}
+          {#if hdManifest}
+            {@const unverified = analogState.installState === "unknown"}
             <div class="card mod">
               <ModHeader name="HDZero FPV" version="Beta" summary="N3 · L4 ({hd.channelMHz} MHz) · CPU · 540p60 Narrow">
-                <span class="pill" class:ok={hdInstalled} class:idle={!hdInstalled}>{hdInstalled ? "Installed" : "Optional"}</span>
+                <span class="pill" class:ok={hdInstalled} class:idle={!hdInstalled}>{unverified ? "Unavailable" : hdInstalled ? "Installed" : "Optional"}</span>
               </ModHeader>
-              <p class="small muted">After installation, unplug USB and open <strong>Left → Mods → HDZero FPV</strong> on the goggles. Press OK twice to start. Bench only, pending a live transmitter test.</p>
-              <label class="check">
-                <input type="checkbox" bind:checked={wantHDZero} disabled={busy || analogState.switching || video?.mode === "HDZero"} />
-                Include HDZero with Analog FPV
-              </label>
-              {#if onboard || video?.mode === "HDZero"}
-                <div class="row">
-                  <button class="primary" disabled={busy || analogState.switching} onclick={() => analogAction("return")}>
-                    <Icon name="stop" size={18} /> Stop HDZero
+              {#if unverified}
+                <p class="small muted">TWGlass couldn't verify the receiver shared with Analog FPV. Reconnect the goggles to check again.</p>
+              {:else}
+                <p class="small muted">After installation, unplug USB and open <strong>Left → Mods → HDZero FPV</strong> on the goggles. Press OK twice to start. Bench only, pending a live transmitter test.</p>
+                <label class="check">
+                  <input type="checkbox" bind:checked={wantHDZero} disabled={busy || analogState.switching || video?.mode === "HDZero"} />
+                  Include HDZero with Analog FPV
+                </label>
+                {#if onboard || video?.mode === "HDZero"}
+                  <div class="row">
+                    <button class="primary" disabled={busy || analogState.switching} onclick={() => analogAction("return")}>
+                      <Icon name="stop" size={18} /> Stop HDZero
+                    </button>
+                  </div>
+                  <p class="small muted">To exit from the goggles, tap Back, then press OK twice.</p>
+                {:else if analogState.installed && wantHDZero !== hdInstalled}
+                  <button class="primary" disabled={busy || analogState.switching || video?.mode === "Analog"} onclick={() => analogAction("install")}>
+                    {wantHDZero ? "Add HDZero" : "Keep Analog only"}
                   </button>
-                </div>
-                <p class="small muted">To exit from the goggles, tap Back, then press OK twice.</p>
-              {:else if analogState.installed && wantHDZero !== hdInstalled}
-                <button class="primary" disabled={busy || analogState.switching || video?.mode === "Analog"} onclick={() => analogAction("install")}>
-                  {wantHDZero ? "Add HDZero" : "Keep Analog only"}
-                </button>
-              {:else if hdInstalled}
-                <div class="row">
-                  <button class="primary" disabled={busy || video?.mode !== "DJI"} onclick={() => analogAction("hdzero-live")}>
-                    <Icon name="play" size={18} /> Start HDZero
-                  </button>
-                  <button disabled={busy || video?.mode !== "DJI"} onclick={() => analogAction("hdzero")}>
-                    USB test · {targets.zv300.analog.decoder.panel.benchMs / 1000} seconds
-                  </button>
-                </div>
-              {/if}
-              {#if analogState.installed && video?.mode !== "DJI" && video?.mode !== "HDZero" && (wantHDZero || hdInstalled)}
-                <p class="small muted">{analogState.running ? "Return to DJI O4 below before changing or testing HDZero." : "Start the mods to test HDZero."}</p>
+                {:else if hdInstalled}
+                  <div class="row">
+                    <button class="primary" disabled={busy || video?.mode !== "DJI"} onclick={() => analogAction("hdzero-live")}>
+                      <Icon name="play" size={18} /> Start HDZero
+                    </button>
+                    <button disabled={busy || video?.mode !== "DJI"} onclick={() => analogAction("hdzero")}>
+                      USB test · {targets.zv300.analog.decoder.panel.benchMs / 1000} seconds
+                    </button>
+                  </div>
+                {/if}
+                {#if analogState.installed && video?.mode !== "DJI" && video?.mode !== "HDZero" && (wantHDZero || hdInstalled)}
+                  <p class="small muted">{analogState.running ? "Return to DJI O4 below before changing or testing HDZero." : "Start the mods to test HDZero."}</p>
+                {/if}
               {/if}
             </div>
           {/if}
