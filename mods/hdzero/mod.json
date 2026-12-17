@@ -44,11 +44,11 @@
   "config": {
     "engine": {
       "type": "enum",
-      "label": "Receiver",
+      "label": "Receiver (CPU/DSP)",
       "default": "CPU",
       "options": ["CPU", "Sparrow2 DSP"],
       "live": true,
-      "help": "Applies when you reopen the channel picker. DSP reduces processing time but may show speckles or lose frames. Select a bandwidth or search first."
+      "help": "CPU gives the cleanest picture in our tests. Sparrow2 DSP demodulates the signal on the radio chip and can drop frames. For DSP, choose Wide or Narrow, or run Search with Auto. Reopen the channel picker to apply."
     },
     "band": {
       "type": "enum",

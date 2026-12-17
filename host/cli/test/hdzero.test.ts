@@ -25,6 +25,7 @@ test("HDZero targets G3 firmware 01.00.1600 and defaults to CPU", () => {
   assert.ok(isAlpha(m));
   assert.equal(m.default, false);
   assert.equal(m.config?.engine.default, "CPU");
+  assert.deepEqual(m.config?.engine.options, ["CPU", "Sparrow2 DSP"]);
   assert.equal(m.config?.band.default, "Auto");
   assert.deepEqual(m.config?.band.options, ["Auto", "Wide", "Narrow"]);
   assert.ok(supportsFirmware(m, "zv902", "01.00.1600"));

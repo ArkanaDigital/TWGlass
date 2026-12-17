@@ -28,6 +28,21 @@ typedef struct {
     int failed;
 } view_t;
 
+static const char *const bands[] = { "Auto", "Wide", "Narrow" };
+
+static int band_index(const char *band)
+{
+    return !strcmp(band, "wide") ? 1 : !strcmp(band, "narrow") ? 2 : 0;
+}
+
+static hdz_launch read_config(void)
+{
+    const char *path = getenv("TG_CONFIG_FILE");
+    char buf[1024] = "";
+    if (path && tgc_read(path, buf, sizeof buf) < 0) buf[0] = 0;
+    return hdz_config(buf);
+}
+
 static int saved_channel(const char *path)
 {
     char buf[512];
@@ -97,7 +112,7 @@ static void draw(tg_ui *ui, const view_t *v, int sel, int seconds)
         items[n++] = (tg_ui_item){ .label = "Searching", .value = search, .kind = TG_ITEM_LIVE, .icon = TG_ICON_SIGNAL,
                                    .level = seconds % 5, .dot = TG_UI_DOT_AMBER };
     } else {
-        const char *band = !strcmp(v->cfg.band, "wide") ? "Wide" : !strcmp(v->cfg.band, "narrow") ? "Narrow" : "Auto";
+        const char *band = bands[band_index(v->cfg.band)];
         snprintf(search, sizeof search, "All channels  ·  %s  ·  %d dB", band, v->cfg.gain);
         items[n++] = (tg_ui_item){ .label = v->scanned ? "Search again" : "Search", .detail = search, .kind = TG_ITEM_ACTION };
     }
@@ -126,9 +141,49 @@ static void draw(tg_ui *ui, const view_t *v, int sel, int seconds)
     const tg_ui_screen screen = { .tabs = &tab, .ntabs = 1, .focus = 1,
         .head = { .title = "HDZero channels", .note = v->note, .note_failed = v->failed, .status = v->note ? NULL : status },
         .live = live, .nlive = 2, .items = items, .n = n, .sel = sel ? sel + 1 : 0,
-        .hint = seconds >= 0 ? "BACK  stop" : "RIGHT  grid    BACK  close" };
+        .hint = seconds >= 0 ? "BACK  stop" : "LEFT  settings    RIGHT  grid    BACK  close" };
     tg_ui_pane(ui, &screen);
     tg_ui_present(ui);
+}
+
+static int settings(tg_ui *ui, view_t *v)
+{
+    const tg_ui_tab tab = { .label = "HDZero", .icon = TG_ICON_PICTURE };
+    const int original_band = band_index(v->cfg.band);
+    int sel = 0, dsp = v->cfg.dsp, band = original_band, failed = 0;
+    for (;;) {
+        const tg_ui_item items[] = {
+            { .kind = TG_ITEM_CHOICE, .label = "Receiver", .value = dsp ? "Sparrow2 DSP" : "CPU" },
+            { .kind = TG_ITEM_CHOICE, .label = "RF Band", .value = bands[band],
+              .detail = dsp && !band ? "Search first for DSP Auto" : "540p60 Narrow  ·  540p90 Wide" },
+        };
+        const tg_ui_screen screen = { .tabs = &tab, .ntabs = 1, .focus = 1,
+            .head = { .title = "HDZero settings", .note = failed ? "Save failed" : NULL, .note_failed = failed },
+            .items = items, .n = 2, .sel = sel, .hint = "OK  apply    BACK  cancel" };
+        tg_ui_pane(ui, &screen);
+        tg_ui_present(ui);
+        int k = tg_ui_key(ui, -1);
+        if (k == TG_UI_EXIT) return -1;
+        if (k == TG_UI_BACK) return 0;
+        if (k == TG_UI_UP || k == TG_UI_DOWN) sel = k == TG_UI_DOWN;
+        if (k == TG_UI_LEFT || k == TG_UI_RIGHT) {
+            failed = 0;
+            if (!sel) dsp = !dsp;
+            else band = (band + (k == TG_UI_RIGHT ? 1 : 2)) % 3;
+        }
+        if (k != TG_UI_OK) continue;
+        /* Leave fields changed in the web app alone unless edited here. */
+        const char *keys[2], *values[2];
+        int n = 0;
+        if (dsp != v->cfg.dsp) { keys[n] = "engine"; values[n++] = items[0].value; }
+        if (band != original_band) { keys[n] = "band"; values[n++] = items[1].value; }
+        if (n && tgc_cfg_set("hdzero", n, keys, values, NULL, NULL, 0) < 0) {
+            failed = 1;
+            continue;
+        }
+        v->cfg = read_config();
+        return 0;
+    }
 }
 
 /* The viewer repeats both checks after exec and holds the radio until O4 restoration. */
@@ -195,13 +250,11 @@ static int do_scan(tg_ui *ui, view_t *v, const char *scan_path)
 int main(int argc, char **argv)
 {
     const char *data_dir = getenv("TG_DATA_DIR");
-    const char *cfg_file = getenv("TG_CONFIG_FILE");
     if (!data_dir || !*data_dir) return 1;
-    char conf_path[256], scan_path[256], buf[1024] = "";
+    char conf_path[256], scan_path[256];
     snprintf(conf_path, sizeof conf_path, "%s/" TG_HDZERO_CONF_FILE, data_dir);
     snprintf(scan_path, sizeof scan_path, "%s/" TG_HDZERO_SCAN_FILE, data_dir);
-    if (cfg_file && tgc_read(cfg_file, buf, sizeof buf) < 0) buf[0] = 0;
-    view_t v = { .saved = saved_channel(conf_path), .cfg = hdz_config(buf) };
+    view_t v = { .saved = saved_channel(conf_path), .cfg = read_config() };
     /* Only the tunable cells are in the receiver table. Map the grid once. */
     for (int i = 0; i < HDZ_NUM_CH; i++) {
         const char *label = HDZ_CH[i].label;
@@ -238,7 +291,10 @@ int main(int argc, char **argv)
                 continue;
             }
         } else if (k == TG_UI_BACK) break;
-        else if (k == TG_UI_RIGHT) {
+        else if (k == TG_UI_LEFT) {
+            if (settings(ui, &v) < 0) break;
+            continue;
+        } else if (k == TG_UI_RIGHT) {
             grid = sel && sel <= v.n ? v.list[sel - 1] : v.n ? v.list[0] : 0;
             continue;
         }

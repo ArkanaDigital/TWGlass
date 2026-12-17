@@ -31,7 +31,7 @@ all alpha mods and currently exceeds TWGlass's 3 MiB code budget.
 
 ## On the goggles
 
-1. Exit Analog first. In **Mods → HDZero FPV**, choose **Receiver** and **RF Band**.
+1. Exit Analog first. In **Mods → HDZero FPV**, choose **Receiver (CPU/DSP)** and **RF Band**.
    Use **Narrow** for 540p60 and **Wide** for 540p90. This sets the
    receiver bandwidth. Set the camera mode separately. CPU with Auto
    probes the channel and tries the other bandwidth after three seconds
@@ -42,7 +42,10 @@ all alpha mods and currently exceeds TWGlass's 3 MiB code budget.
    reduced picture processing time on L4 at 540p90 but showed more speckles and
    dropped frames. See the [bench comparison](../../docs/safety.md#hdzero-030-picture-timing-and-dsp-startup).
 2. Open **Apps → HDZero FPV** or **Select Aircraft → HDZERO**. Choose **Search**
-   or push **Right** for the channel grid. Select a channel and press **OK**.
+   or push **Right** for the channel grid. From the list, push **Left** to edit
+   the same receiver and band as in the web app. Move up or down to select a
+   setting and left or right to change it. **OK** saves both changes for
+   the next tune. **Back** cancels. Select a channel and press **OK**.
    A search uses the CPU receiver with either setting.
 3. Push **Up** over live video for the quick bar. Move **Left/Right** between
    controls and **Up/Down** to change the channel group (such as L or R)
@@ -81,8 +84,9 @@ in that window (`pic_n`). Add `wait_us`, `idct_us` (including the OSD),
 `scale_us` and `push_us` for the time from complete frame to display submission.
 This excludes camera exposure, reception, demodulation and panel scanout.
 
-The CPU path processes radio samples on the host. The DSP path runs demodulation
-on Sparrow2 and leaves video decoding and OSD rendering on the host. The stock
+The CPU path processes radio samples on the goggles' ARM cores. The DSP path
+runs demodulation on the Sparrow2 CEVA-XC hardware and leaves video decoding
+and OSD rendering on the ARM cores. The stock
 aircraft menu entry is optional at runtime. Apps remains the entry point if the
 menu layout cannot be matched. See the HDZero log on Home for viewer diagnostics
 and `./tg logs --mod=hdzero` for preload messages.

@@ -45,7 +45,7 @@
 <VideoStatus name="HDZero" bind:visible {connected} {failed}
   label={report?.mode ?? video?.label} channel={video?.channel} live={!!report}
   metrics={video && report ? [
-    { label: "Receiver", value: video.dsp ? "DSP" : "CPU" },
+    { label: "Active receiver", value: video.dsp ? "DSP" : "CPU" },
     { label: "Link EVM", value: `${report.evm.toFixed(1)} dB`,
       title: "Error vector magnitude. More negative values indicate a cleaner signal." },
     { label: "Decoded", value: `≈ ${report.decoded} fps`, title: "Estimated receiver frame rate" },

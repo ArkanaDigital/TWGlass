@@ -68,6 +68,11 @@ review. The later CPU Auto retry on the other bandwidth has host tests only.
 
 ### HDZero 0.3.0 picture timing and DSP startup
 
+The **Left** shortcut in the G3 channel list edits the same receiver and
+band settings as the web app. The Linux popup test verified saving DSP and
+Narrow together, reopening, cancelling and handling save failure. This
+shortcut and DSP reception on Narrow have not been checked on the goggles.
+
 We compared two RAM builds on the same G3 with L4, 540p90 Wide, CPU diversity,
 OSD and 4:3 video at 1440 × 1080. Each row covers 20 consecutive two-second
 windows after the first live report. Times are means weighted by submitted
