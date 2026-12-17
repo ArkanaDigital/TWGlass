@@ -728,6 +728,19 @@ static s32 read_soc_temp_c(void)
     return -1;  /* Missing telemetry must not look like a valid 42 C reading. */
 }
 
+/* CPU clock in MHz, -1 unknown. N3 01.00.0900 has no thermal zone; its governor is "userspace" (DJI's own
+ * service sets 200-1200 MHz for all four cores) and the decode time scales with the clock, so a lowered
+ * clock is the one sign of a slowed-down system the receiver can read. Status worker only (a sysfs read). */
+static volatile s32 g_cpu_mhz = -1;
+static s32 read_cpu_mhz(const char *name)
+{
+    char path[80], tmp[32], *p = path;
+    p = buf_str(p, "/sys/devices/system/cpu/cpu0/cpufreq/"); p = buf_str(p, name); *p = 0;
+    if (read_sys_str(path, tmp, sizeof(tmp)) != 0) return -1;
+    const s32 v = parse_dec(tmp);
+    return (v >= 100000 && v <= 4000000) ? v / 1000 : -1;
+}
+
 /* ---- Atomic file writer ---- */
 static int write_file_atomic(const char *tmp_path, const char *final_path, const void *buf, size_t len)
 {
@@ -1700,6 +1713,12 @@ static void write_analog_status_now(int link, s32 signal_db, u32 frames, u32 upt
     p = buf_str(p, "signal_db="); p = buf_s64(p, signal_db);           p = buf_str(p, "\n");
     if (tc >= 0) {
         p = buf_str(p, "temp_c="); p = buf_s64(p, tc); p = buf_str(p, "\n");
+    }
+    const s32 mhz = read_cpu_mhz("scaling_cur_freq"), mhz_max = read_cpu_mhz("cpuinfo_max_freq");
+    __atomic_store_n(&g_cpu_mhz, mhz, __ATOMIC_RELAXED);
+    if (mhz > 0 && mhz_max > 0) {
+        p = buf_str(p, "cpu_mhz="); p = buf_s64(p, mhz); p = buf_str(p, "\n");
+        p = buf_str(p, "cpu_max_mhz="); p = buf_s64(p, mhz_max); p = buf_str(p, "\n");
     }
     p = buf_str(p, "frames=");    p = buf_u64(p, frames);              p = buf_str(p, "\n");
     p = buf_str(p, "uptime_s=");  p = buf_u64(p, uptime_s);            p = buf_str(p, "\n");
@@ -3105,6 +3124,10 @@ static int g_ch0_m_from, g_ch0_m_to;
 static int g_ch0_hot = -1;
 static u64 g_ch0_hot_us;
 #define CH0_HOT_HOLD_US 60000000ULL
+#define CH0_AGAIN_US     2000000ULL
+#define CH0_AGAIN_MAX_US 64000000ULL
+static u64 g_ch0_again_us, g_ch0_again_gap_us = CH0_AGAIN_US;
+static u32 g_ch0_again_pk, g_ch0_again_n;
 
 static void n3_ch0_db10_init(void)
 {
@@ -3169,6 +3192,14 @@ static void n3_ch0_agc(int fd, u32 pk)
     if (g_ch0_hold) { g_ch0_hold--; return; }   /* the last step lands one epoch later: skip its stale peaks */
     n3_ch0_db10_init();
     n3_ch0_learn(pk);
+    if (g_ch0_again_n && g_ch0_again_n-- && pk >= g_ch0_again_pk * 8u) {   /* for the log: a re-send that helped */
+        char b[96], *p = b;
+        p = buf_str(p, "[ch0gain] sent again at pk "); p = buf_u64(p, g_ch0_again_pk);
+        p = buf_str(p, ", now "); p = buf_u64(p, pk); p = buf_str(p, "\n"); *p = 0;
+        out_str(b);
+        g_ch0_again_n = 0u;
+        g_ch0_again_gap_us = CH0_AGAIN_US;
+    }
     /* One 256-sample snapshot per epoch is a noisy level reading (in flight 2026-12-14: 15, 520, 20, 864 at the
      * same gain, so the AGC swung across 15 indices). Decide on agreeing readings only: too hot = the last 2
      * both hot (acting on the smaller), too quiet = none of the last 4 reached pk_lo (acting on their max). */
@@ -3224,7 +3255,26 @@ static void n3_ch0_agc(int fd, u32 pk)
     }
     if (ni > CH0_AGC_MAX_IDX) ni = CH0_AGC_MAX_IDX;
     if (ni < g_ch0_top) ni = g_ch0_top;
-    if (ni == g_ch0_idx) return;
+    if (ni == g_ch0_idx) {
+        /* Quiet at the top index: nothing left to raise. That is also the normal state at range and on an empty
+         * channel, where the receiver's own noise still reads 90..95 (N3 bench 2026-12-17, DUAL, 10 MHz). A lost
+         * gain reads below that: L1C puts its own CH0 gain (25-30 dB less) back from a template the hook has not
+         * patched yet, or when a tune locks late, and the chip then keeps it (same bench: r25 0x44 under idx 4,
+         * -95 dBm for minutes, -65 once the same word was sent again; on an empty channel the level fell to 4
+         * about every 17 s). Only then send it again: inline, no USB command. Each one makes the hook seed the
+         * CP's DC and envelope afresh, so the gap doubles (2 s to 64 s) while sending changes nothing; a tune
+         * starts it over. */
+        const u64 t = now_us();
+        if (ni == g_ch0_top && pk < g_ch0_agc_pk_lo / 3u && g_ch0_inline && g_ch0_page >= 0 &&
+            t - g_ch0_again_us >= g_ch0_again_gap_us) {
+            g_ch0_again_us = t;
+            if (g_ch0_again_gap_us < CH0_AGAIN_MAX_US) g_ch0_again_gap_us *= 2u;
+            g_ch0_again_pk = pk ? pk : 1u;
+            g_ch0_again_n = 4u;
+            g_ch0_pending = 0x20000000u | ((u32)g_ch0_page << 16) | ((u32)N3_CH0_TAB[ni] << 8) | N3_CH0_TAB[ni + 1];
+        }
+        return;
+    }
     const u64 t0 = now_us();
     const int from = g_ch0_idx;
     g_ch0_m_pk = pk; g_ch0_m_from = from; g_ch0_m_to = ni;
@@ -3253,6 +3303,7 @@ static void n3_ch0_gain_apply(int fd)
     g_ch0_idx = -1;
     n3_ch0_update_atten();
     g_ch0_m_pk = 0u;
+    g_ch0_again_gap_us = CH0_AGAIN_US;
     g_tpl_n = -1;   /* a tune may follow a fresh setup: find the stock gain templates again */
     if (fd < 0 || !g_n3_0900 || g_ch0_gain == 0u) return;
     const s32 pg = n3_ch0_page0(fd);
@@ -4150,6 +4201,7 @@ static void demod_worker_main(void)
                 pp = buf_str(pp, " cp="); pp = buf_u64(pp, (u64)__atomic_load_n(&g_bb_cp, __ATOMIC_RELAXED));
                 pp = buf_str(pp, " dsp="); pp = buf_u64(pp, (u64)__atomic_load_n(&g_bb_dsp, __ATOMIC_RELAXED));
                 pp = buf_str(pp, " usb_ms="); pp = buf_u64(pp, (u64)__atomic_load_n(&g_bb_usb_ms, __ATOMIC_RELAXED));
+                pp = buf_str(pp, " mhz="); pp = buf_s64(pp, (s64)__atomic_load_n(&g_cpu_mhz, __ATOMIC_RELAXED));
                 *pp++ = '\n';
                 sys_write(1, pb, (size_t)(pp - pb));
                 p_fields = p_steps = p_late = p_conc = 0u;
@@ -4811,6 +4863,9 @@ int c_main(int argc, char **argv)
     u32 dup_fix_tries = 0u;
     u32 dup_rerolls = 0u;     /* CP DUAL: radio resets spent re-rolling the DMA format (dup=1 -> 0) */
     int dup_reroll_now = 0;
+    u32 lock_rerolls = 0u;   /* bring-ups repeated because the tune did not lock (N3) */
+    u32 lock_tries = 0u;     /* > 0: the tune has not locked yet, retried from the stream loop */
+    u64 lock_try_us = 0ULL;
     u64 last_dup_fix_us = 0ULL;
     int p0_ok = (spawn_worker_thread(par_helper_0, g_par_stack[0] + sizeof(g_par_stack[0]), CLONE_THREAD_FLAGS) > 0);
     int p1_ok = (spawn_worker_thread(par_helper_1, g_par_stack[1] + sizeof(g_par_stack[1]), CLONE_THREAD_FLAGS) > 0);
@@ -4987,6 +5042,12 @@ int c_main(int argc, char **argv)
                                             out_str(tres[0] == nf ? "[seize] stub: retune after setup locked\n"
                                                                   : "[seize] stub: retune after setup did not lock\n");
                                         }
+                                        /* N3: after about every second bring-up none of the tunes above takes (CUR_NF stays
+                                         * 0x0a00, 88 MHz off R1: -95 dBm and a snowy picture; bench 2026-12-17, 6 of 11).
+                                         * The stream loop tries again (lock_tries). */
+                                        if (fresh) lock_rerolls = 0u;
+                                        lock_tries = (fresh && trc == 0 && g_n3_0900 && tres[0] != nf) ? 1u : 0u;
+                                        lock_try_us = now_us();
                                         n3_ch0_gain_apply(fd);
                                         if (trc != 0) {
                                             /* Not sent (s2_cmd first reads a queued epoch; that read
@@ -5866,6 +5927,30 @@ int c_main(int argc, char **argv)
                     frames  = g_pipe_frames;
                     cur_dbm = g_pipe_dbm;
                     hsync   = g_pipe_hsync;
+                    /* A bw re-clock and tune 3 s into the stream locked every bring-up whose first tunes had
+                     * not (3 of 3, 2026-12-17; a plain retune never did). A new bring-up is the last resort:
+                     * 45 s each, and it locks no more often than the first. */
+                    if (lock_tries && now_us() - lock_try_us >= 3000000ULL) {
+                        u32 tres[2] = {0};
+                        if (g_spec_pending) spec_consume(fd, 3000);
+                        bb_pause_worker();
+                        set_bw4_clean(fd);
+                        const int trc = s2_cmd(fd, CMD_TUNE_5G, last_tuned_nf, 0, 0, 0, &rsp, tres, sizeof(tres), 3000);
+                        pipe_pending_reset = 1;
+                        lock_try_us = now_us();
+                        if (trc == 0 && tres[0] == last_tuned_nf) {
+                            lock_tries = 0u;
+                            n3_ch0_gain_apply(fd);
+                            out_str("[sdr] tune locked on a later try\n");
+                        } else if (++lock_tries > 4u) {
+                            lock_tries = 0u;
+                            if (lock_rerolls < 4u) {
+                                lock_rerolls++;
+                                dup_reroll_now = 1;
+                                out_str("[sdr] tune did not lock -> radio reset to bring it up again\n");
+                            }
+                        }
+                    }
                     if (dup_reroll_now) {   /* as set-rxbw: drop the radio, the fd < 0 path sets it up again */
                         dup_reroll_now = 0;
                         g_cv_inited = 0;
@@ -5975,10 +6060,13 @@ int c_main(int argc, char **argv)
                         s2_cmd(fd, CMD_TUNE_5G, nf, 0, 0, 0, &rsp, tres, sizeof(tres), 3000);
                         set_bw4_clean(fd);
                         s2_cmd(fd, CMD_TUNE_5G, nf, 0, 0, 0, &rsp, tres, sizeof(tres), 3000);
+                        int trc = 0;
                         for (u32 tt = 0u; tres[0] != nf && tt < 3u; tt++) { /* see the fresh set-mode path */
                             set_bw4_clean(fd);
-                            s2_cmd(fd, CMD_TUNE_5G, nf, 0, 0, 0, &rsp, tres, sizeof(tres), 3000);
+                            trc = s2_cmd(fd, CMD_TUNE_5G, nf, 0, 0, 0, &rsp, tres, sizeof(tres), 3000);
                         }
+                        lock_tries = (trc == 0 && g_n3_0900 && tres[0] != nf) ? 1u : 0u;
+                        lock_try_us = now_us();
                         last_tuned_nf = nf;
                         seize_apply(fd, tres[0], nf);
                         n3_ch0_gain_apply(fd);
