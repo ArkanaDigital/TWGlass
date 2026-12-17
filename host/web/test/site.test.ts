@@ -9,6 +9,9 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { targets } from "#core/targets.ts";
+import { validateAnalogManifest } from "#mods/analog/web/n3analog.ts";
+import { validateHDZeroManifest } from "#mods/hdzero/web/n3.ts";
 import { checkManifest, readPng } from "./checks.ts";
 import { fakeWorker } from "./fakeworker.ts";
 
@@ -22,6 +25,8 @@ const walk = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]));
 const files = () => walk(SITE).map((f) => relative(SITE, f).split(sep).join("/"));
 const read = (rel: string) => readFileSync(join(SITE, rel));
+const { analog: { n3Analog }, hdzeroReplay } = targets.zv300;
+const skipN3 = skip || (!existsSync(join(SITE, hdzeroReplay.bundle)) && process.env.TG_SITE_TEST !== "1" && "no N3 bench build");
 
 /** Run the built worker's install against this build's files (with `override` replacing some). */
 async function installBuilt(override: Record<string, Uint8Array> = {}) {
@@ -49,6 +54,34 @@ test("built site: the service worker precaches the whole build", { skip }, async
   for (const page of ["", "app/", "mods/", "about/"]) assert.ok(cached.includes(page), `page ${page || "/"}`);
   for (const f of ["bundle/twglass.zip", "manifest.webmanifest", "_app/version.json"]) assert.ok(cached.includes(f), f);
   assert.ok(cached.filter((f) => f.startsWith("_app/immutable/")).length >= 10, "the hashed assets");
+});
+
+test("built site: N3 Analog and the HDZero bench receiver have separate verified payloads", { skip: skipN3 }, () => {
+  const digest = (path: string) => {
+    const data = read(path);
+    assert.ok(data.length, path);
+    return { sha256: createHash("sha256").update(data).digest("hex"), size: data.length };
+  };
+  const receiver = ({ bundle, manifest }: typeof n3Analog | typeof hdzeroReplay) => {
+    const value = validateAnalogManifest(JSON.parse(read(manifest).toString()));
+    for (const { path, sha256, size } of value.entries)
+      assert.deepEqual(digest(`${bundle}/${path}`), { sha256, size }, path);
+    return value;
+  };
+  const analog = receiver(n3Analog);
+  const bench = validateHDZeroManifest(receiver(hdzeroReplay), analog);
+  assert.ok(!("decoder" in analog));
+  assert.ok(!existsSync(join(SITE, n3Analog.bundle, "hdzero-decode")));
+  assert.ok("decoder" in bench);
+  assert.deepEqual(bench.decoder, digest(`${hdzeroReplay.bundle}/hdzero-decode`));
+  assert.ok(!bench.entries.some(e => e.path === "hdzero-decode"));
+  assert.deepEqual(bench.entries.map(e => e.id), analog.entries.map(e => e.id));
+  for (const path of ["s2_ap_hook_cp.bin", "s2_sdr_daemon"]) {
+    const ordinary = analog.entries.find(e => e.path === path);
+    const iqp = bench.entries.find(e => e.path === path);
+    assert.ok(ordinary && iqp, path);
+    assert.notEqual(iqp.sha256, ordinary.sha256, path);
+  }
 });
 
 test("built site: app, worker and bundle are one pair", { skip }, async () => {

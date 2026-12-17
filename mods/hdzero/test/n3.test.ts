@@ -284,6 +284,8 @@ linuxC.test("N3 HDZero publishes synthetic 540p60 through the live FIFO across a
     assert.ok(r.frames >= 8 && r.frames <= 12);
     assert.equal(r.published, r.frames);
     assert.equal(r.picture_fresh, true);
+    assert.equal(r.engine, "CPU");
+    assert.equal(r.band, "Narrow");
     assert.equal(existsSync(fifo), false);
     assert.equal(existsSync(video), false);
 

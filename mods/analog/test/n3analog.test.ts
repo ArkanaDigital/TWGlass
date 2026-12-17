@@ -153,6 +153,31 @@ test("N3 Analog refuses another model, build, ABI and checksum before writing fi
   assert.equal(existsSync(join(fake.dir, "vendor/s2_sdr_daemon")), false);
 });
 
+test("N3 adds the HDZero receiver and returns to Analog without changing saved settings", async t => {
+  const { validateHDZeroManifest } = await import("../../hdzero/web/n3.ts");
+  const fake = makeFake();
+  t.after(() => rmSync(fake.dir, { recursive: true, force: true }));
+  const gate = { stock: md5Hex(readFileSync(join(fake.dir, cfg.gps.slice(1)))), patched: "unused" };
+  const analog = testManifest();
+  const hd = { ...testManifest(), decoder: { sha256: "a".repeat(64), size: 128 } };
+  hd.entries = hd.entries.map(e => ["s2_sdr_daemon", "s2_ap_hook_cp.bin"].includes(e.path)
+    ? entry(e.role, e.path, e.data + "-iqp", e.mode) : e);
+  validateHDZeroManifest(hd, analog);
+  assert.throws(() => validateHDZeroManifest({ ...hd, decoder: undefined }, analog), /Incompatible/);
+  assert.throws(() => validateHDZeroManifest({ ...hd, entries: hd.entries.slice(1) }, analog), /Incompatible/);
+  const config = join(fake.dir, cfg.config.slice(1));
+  for (const [i, selected] of [analog, hd, analog].entries()) {
+    await installAnalog(fake, selected, {
+      mode: "ram", launch: false, root: fake.root,
+      fetchBytes: async e => new TextEncoder().encode(selected.entries.find(x => x.id === e.id)!.data),
+    });
+    assert.ok((await inspectAnalog(fake, selected, gate)).installed);
+    assert.equal((await inspectAnalog(fake, selected === hd ? analog : hd, gate)).installState, "different");
+    if (!i) writeFileSync(config, "band=R\n");
+    else assert.equal(readFileSync(config, "utf8"), "band=R\n");
+  }
+});
+
 test("N3 distinguishes an empty receiver, a different complete bundle, and unverified files", async () => {
   const fake = makeFake();
   try {

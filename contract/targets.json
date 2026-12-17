@@ -25,6 +25,8 @@
       "log": "/data/local/tmp/twglass-boot.log"
     },
     "hdzeroReplay": {
+      "bundle": "bundle/n3-hdzero",
+      "manifest": "bundle/n3-hdzero/manifest.json",
       "maxBytes": 67108864,
       "idleMs": 250,
       "fifo": "/data/local/tmp/odji/hdzero.iqp",

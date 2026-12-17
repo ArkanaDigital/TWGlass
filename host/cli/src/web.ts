@@ -7,12 +7,14 @@
 // The app talks to the public mod proxy unless --local-proxy starts one with
 // the dev server (host/cli/src/proxy-dev.ts).
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { extname, join, normalize, sep } from "node:path";
+import { dirname, extname, join, normalize, sep } from "node:path";
 import proxyContract from "../../../contract/mod-proxy.json" with { type: "json" };
-import { build, buildN3Analog, buildN3Decoder, findNdk } from "./build.ts";
+import { sha256Hex } from "../../core/src/bundle.ts";
+import { targets } from "../../core/src/targets.ts";
+import { build, buildN3Analog, buildN3Decoder, buildN3HDZero, findNdk, type N3AnalogManifest } from "./build.ts";
 import { proxyOptions } from "./proxy-options.ts";
 import { ROOT, register, type Args } from "./registry.ts";
 
@@ -120,12 +122,24 @@ register("web", {
     copyFileSync(zip, join(WEB, "static/bundle/twglass.zip"));
     const n3 = join(WEB, "static/bundle/n3-decoder");
     rmSync(n3, { force: true });
-    const n3Analog = join(WEB, "static/bundle/n3-analog");
+    const { analog, hdzeroReplay } = targets.zv300;
+    const n3Analog = join(WEB, "static", analog.n3Analog.bundle);
+    const n3HDZero = join(WEB, "static", hdzeroReplay.bundle);
     rmSync(n3Analog, { recursive: true, force: true });
+    rmSync(n3HDZero, { recursive: true, force: true });
     const ndk = findNdk();
     if (ndk) {
       buildN3Decoder(ROOT, ndk, n3);
       buildN3Analog(ROOT, ndk, n3Analog);
+      // Only the bench receiver understands IQP. Keep its decoder outside the installable entries.
+      const exe = await buildN3HDZero(ROOT, true);
+      cpSync(join(dirname(exe), "hdzero-receiver"), n3HDZero, { recursive: true });
+      const path = join(WEB, "static", hdzeroReplay.manifest);
+      const receiver = JSON.parse(readFileSync(path, "utf8")) as N3AnalogManifest;
+      const data = readFileSync(exe);
+      writeFileSync(join(n3HDZero, "hdzero-decode"), data);
+      const decoder = { sha256: await sha256Hex(data), size: data.length };
+      writeFileSync(path, JSON.stringify({ ...receiver, decoder }, null, 2) + "\n");
     }
 
     if (typeof a.flags.get("base") === "string") env.TG_BASE = String(a.flags.get("base"));

@@ -361,6 +361,15 @@ operation nor glass-to-glass latency has been validated on the N3.
 
 ### N3 HDZero continuous receiver
 
+The beta web app offers a separate N3 receiver with HDZero bench support.
+Installing it uses the Analog installer and preserves the boot preference.
+The decoder is verified and staged temporarily only after the operator
+confirms an eight-second bench run. The web app and CLI share the checks
+for idle status, upload integrity, an available display, a current picture
+and a return to DJI on the original channel. The web package, changing
+receivers and the test controls have host coverage only. The hardware
+observations below predate the web controls.
+
 The [bench build](hdzero-n3-backlog.md) takes single-antenna IQ before FM
 processing. The existing radio daemon owns the switch and requests a
 return to DJI when the stream stops. A live test interrupts O4 video and

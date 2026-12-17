@@ -465,11 +465,12 @@ int main(int argc, char **argv) {
         if (isfinite(status.evm_db)) snprintf(evm, sizeof evm, "%.2f", status.evm_db);
         printf("{\"width\":%d,\"height\":%d,\"mode\":\"%s\",\"frames\":%u,\"dropped\":%" PRIu64
                ",\"published\":%u,\"resets\":%u,\"packets\":%u,\"gaps\":%u,\"locked\":%s,\"evm_db\":%s"
-               "%s,\"cp\":%.4f,\"pilots\":%.4f,\"input_ms\":%.3f,\"decode_ms\":%.3f"
+               "%s%s,\"cp\":%.4f,\"pilots\":%.4f,\"input_ms\":%.3f,\"decode_ms\":%.3f"
                ",\"track_us\":%" PRIu64 ",\"rot_us\":%" PRIu64 ",\"eq_us\":%" PRIu64 ",\"wait_us\":%" PRIu64 "}\n",
                r.first.w, r.first.h, r.frames ? r.first.name : "", r.frames, status.dropped, r.published, r.resets,
                r.packets, r.gaps, status.locked ? "true" : "false", evm,
-               !live ? "" : fresh ? ",\"picture_fresh\":true" : ",\"picture_fresh\":false",
+               live ? ",\"engine\":\"CPU\",\"band\":\"Narrow\",\"picture_fresh\":" : "",
+               !live ? "" : fresh ? "true" : "false",
                isfinite(status.acq_cp) ? status.acq_cp : 0, isfinite(status.acq_pil) ? status.acq_pil : 0,
                input_ms, elapsed, status.track_us, status.rot_us, status.eq_us, status.wait_us);
     }

@@ -6,6 +6,9 @@
   import { n3Session } from "#web/connection.svelte.ts";
   import { WebAdbDevice } from "#web/webadb.ts";
   import { targets } from "#core/targets.ts";
+  import { sha256Hex } from "#core/bundle.ts";
+  import { VERSION } from "#web/site.ts";
+  import { runN3HDZeroLive, validateHDZeroManifest, type HDZeroManifest } from "#mods/hdzero/web/n3.ts";
   import { device } from "#core/contract.ts";
   import { stockIdentity, enableAdb } from "#core/usb.ts";
   import { antennas, channels, checkModel, connectReceiver, firmwareVersions, modes, type Reception } from "#mods/analog/web/n3.ts";
@@ -34,7 +37,12 @@
   let preview = $state.raw<AbortController>();
   let receiver = $state.raw<Receiver>();
   let analogManifest = $state.raw<AnalogManifest>();
+  let standardManifest = $state.raw<AnalogManifest>();
+  let hdManifest = $state.raw<HDZeroManifest>();
+  let wantHDZero = $state(false);
   let analogState = $state.raw<AnalogState>();
+  const hdInstalled = $derived(!!analogState?.installed && !!hdManifest && analogManifest === hdManifest);
+  const hd = targets.zv300.hdzeroReplay;
   let analogProgress = $state("");
   let settings = $state.raw<Record<string, string | null>>({});
   let logs = $state("");
@@ -86,6 +94,8 @@
   function resetAnalog() {
     clearTimeout(analogTimer);
     analogManifest = undefined;
+    standardManifest = hdManifest = undefined;
+    wantHDZero = false;
     analogState = undefined;
     analogProgress = "";
     settings = {};
@@ -125,10 +135,20 @@
   async function loadAnalog(dev: Receiver) {
     const res = await fetch((asset as (p: string) => string)(n3AnalogConfig.manifest), { cache: "no-store" });
     if (!res.ok) return; // Older sites may only have the standalone USB decoder.
-    const manifest = validateAnalogManifest(await res.json());
-    const state = await inspectAnalog(dev, manifest);
+    const standard = validateAnalogManifest(await res.json());
+    const alt = await fetch((asset as (p: string) => string)(hd.manifest), { cache: "no-store" });
+    const bench = alt.ok ? validateHDZeroManifest(await alt.json(), standard) : undefined;
+    let manifest = standard;
+    let state = await inspectAnalog(dev, standard);
+    if (bench && state.installState === "different") {
+      const next = await inspectAnalog(dev, bench);
+      if (next.installed) { manifest = bench; state = next; }
+    }
     const config = state.installed ? await readAnalogSettings(dev, state) : {};
     if (ended || receiver !== dev) return;
+    standardManifest = standard;
+    hdManifest = bench;
+    wantHDZero = manifest === bench;
     analogManifest = manifest;
     analogState = state;
     settings = config;
@@ -173,18 +193,22 @@
   }
 
   // Install and the power-on switch do what ./tg install and ./tg boot on|off do (host/cli/src/n3.ts).
-  type AnalogAction = "install" | "boot" | "return" | "remove" | "set" | "start" | "stop" | "logs";
+  type AnalogAction = "install" | "boot" | "return" | "remove" | "set" | "start" | "stop" | "logs" | "hdzero";
   function analogAction(kind: AnalogAction, changes: Record<string, string> = {}) {
     return holdBusyLock(() => applyAnalog(kind, changes));
   }
 
   async function applyAnalog(kind: AnalogAction, changes: Record<string, string>) {
-    const dev = receiver, manifest = analogManifest;
+    const dev = receiver;
+    const manifest = kind === "install" ? (wantHDZero ? hdManifest : standardManifest) : analogManifest;
     if (!dev || !manifest || !analogState || busy || lost || ended) return;
     if (kind !== "logs" && analogState.switching) return;
     if (kind === "install") {
       if (analogState.installState === "unknown") return;
-      if (analogState.installState === "different" && !confirm("Replace the installed N3 Analog files with this version and restart the receiver?")) return;
+      if (analogState.installState !== "missing" && !confirm("Replace the N3 receiver with " +
+          (wantHDZero ? "Analog + HDZero" : "Analog only") + " and restart it? Keep the aircraft off.")) return;
+    } else if (kind === "hdzero") {
+      if (!hdInstalled || video?.mode !== "DJI" || !confirm("Confirm the aircraft is disarmed and on the bench. HDZero interrupts DJI video and control for this test. Keep USB connected until DJI mode returns. Start now?")) return;
     } else if (kind !== "logs" && !analogState.installed) return;
     clearTimeout(analogTimer);
     error = message = analogProgress = "";
@@ -200,14 +224,15 @@
           const root = dev.root;
           if (!root) throw new Error("The N3 log-export interface is unavailable; close other programs using the goggles and reconnect.");
           if (mode === "permanent" && state.gps !== "patched" && !confirm("Patch /vendor/lib64/gps.default.so so the receiver starts at power-on? A backup of your stock file will be downloaded and kept on the goggles. /system is not touched.")) return;
-          message = "Installing N3 Analog receiver…";
+          const bundle = manifest === hdManifest ? hd.bundle : n3AnalogConfig.bundle;
+          message = "Installing N3 receiver…";
           await installAnalog(dev, manifest, {
             mode,
             root,
             backup: mode === "permanent" ? downloadBackup : undefined,
             log: (p) => { analogProgress = `${p.step}/${p.total} · ${p.detail}`; },
             fetchBytes: async (entry) => {
-              const res = await fetch((asset as (p: string) => string)(`${n3AnalogConfig.bundle}/${entry.path}`), { cache: "no-store" });
+              const res = await fetch((asset as (p: string) => string)(`${bundle}/${entry.path}`), { cache: "no-store" });
               if (!res.ok) throw new Error(`N3 analog file unavailable: ${entry.path}`);
               return new Uint8Array(await res.arrayBuffer());
             },
@@ -216,9 +241,21 @@
         if (kind === "boot") await setKillSwitch(dev, !on);
         analogState = await inspectAnalog(dev, manifest);
         if (!analogState.installed) throw new Error("Could not verify the installed receiver files.");
+        analogManifest = manifest;
         const boot = analogState.permanent && !analogState.killSwitch;
         if (kind === "boot" && boot !== on) throw new Error("Could not verify start at power-on. Check the receiver status.");
-        message = kind === "install" ? "Analog FPV installed." : "";
+        message = kind === "install" ? manifest === hdManifest ? "Analog and HDZero bench support installed." : "Analog FPV installed." : "";
+      } else if (kind === "hdzero" && hdManifest) {
+        const { decoder } = hdManifest;
+        message = "Checking the HDZero decoder…";
+        const res = await fetch((asset as (p: string) => string)(`${hd.bundle}/hdzero-decode`), { cache: "no-store" });
+        if (!res.ok) throw new Error("N3 HDZero decoder unavailable. Reload the site.");
+        const exe = new Uint8Array(await res.arrayBuffer());
+        if (exe.length !== decoder.size || await sha256Hex(exe) !== decoder.sha256)
+          throw new Error("N3 HDZero decoder checksum mismatch. Reload the site.");
+        message = "Testing HDZero on L4. Keep USB connected until DJI mode returns.";
+        const r = await runN3HDZeroLive(dev, exe);
+        message = `HDZero ${r.mode} · ${r.published} frames submitted · ${r.gaps} gaps. DJI mode restored on ${r.restoredChannel}.`;
       } else if (kind === "return") {
         await returnToDji(dev);
         await new Promise((r) => setTimeout(r, 800));
@@ -236,6 +273,8 @@
         if (analogState.gps !== "stock" || analogState.installState !== "missing")
           throw new Error("Could not verify receiver removal and stock boot restoration. Reconnect and check the receiver status.");
         message = "N3 Analog removed. The stock boot library is restored. Power-cycle the goggles if the screen stays blank.";
+        analogManifest = standardManifest;
+        wantHDZero = false;
         tab = "mods";
       } else if (kind === "set") {
         await setAnalogSettings(dev, changes);
@@ -264,6 +303,7 @@
         saved = true;
       }
     } catch (e) {
+      message = "";
       error = (e as Error).message;
     } finally {
       finishAction();
@@ -472,7 +512,7 @@
         {:else if runtimeBlock && (analogState?.installed || analogState?.switching)}{runtimeBlock}
         {:else if phase === "running"}On the goggles, press Left for TWGlass{video?.mode === "Analog" ? " or OK for Analog FPV" : ""}.
         {:else if phase === "stopped"}The goggles show their normal menu. Start the mods to use Analog FPV.
-        {:else}Manage Analog FPV on Goggles N3. Keep the aircraft disarmed.{/if}
+        {:else}Choose your N3 mods. Keep the aircraft disarmed.{/if}
       {/snippet}
       {#snippet actions()}
         {#if lost}
@@ -488,7 +528,7 @@
         {#if !controller}
           <span class="chip" class:warn={!firmware}><Icon name={firmware ? "check" : "alert"} size={15} /> Firmware {firmware ?? "unknown"}</span>
         {/if}
-        {#if analogState?.version}<span class="chip"><Icon name="chip" size={15} /> TWGlass {analogState.version}</span>{/if}
+        <span class="chip"><Icon name="chip" size={15} /> TWGlass {VERSION}</span>
       {/snippet}
       {#if analogState?.installed && !lost}
         <BootControl checked={bootOn} disabled={busy || analogState.switching} toggle={() => analogAction("boot")}>
@@ -530,10 +570,10 @@
           {#if analogState.installed && !analogState.switching}
             <div class="card danger-zone">
               <h3>Uninstall</h3>
-              <p class="muted">Stop Analog FPV, remove its files and restore the stock boot hook.</p>
+              <p class="muted">Stop the N3 receiver, remove its mods and restore the stock boot hook.</p>
               {#if confirmRemove}
                 <div class="row">
-                  <button class="danger" disabled={busy} onclick={() => analogAction("remove")}>Uninstall Analog FPV</button>
+                  <button class="danger" disabled={busy} onclick={() => analogAction("remove")}>Uninstall N3 mods</button>
                   <button class="ghost" disabled={busy} onclick={() => (confirmRemove = false)}>Cancel</button>
                 </div>
               {:else}
@@ -542,6 +582,30 @@
             </div>
           {/if}
         {:else}
+          {#if hdManifest && analogState.installState !== "unknown"}
+            <div class="card mod">
+              <ModHeader name="HDZero FPV" version="Beta" summary="N3 bench test over USB · L4 ({hd.channelMHz} MHz) · CPU · 540p60 Narrow">
+                <span class="pill" class:ok={hdInstalled} class:idle={!hdInstalled}>{hdInstalled ? "Installed" : "Optional"}</span>
+              </ModHeader>
+              <p class="small muted">Analog FPV provides the receiver and display. Live HDZero with a transmitter is still unverified. Bench use only.</p>
+              <label class="check">
+                <input type="checkbox" bind:checked={wantHDZero} disabled={busy || analogState.switching} />
+                Include HDZero with Analog FPV
+              </label>
+              {#if analogState.installed && wantHDZero !== hdInstalled}
+                <button class="primary" disabled={busy || analogState.switching || video?.mode === "Analog"} onclick={() => analogAction("install")}>
+                  {wantHDZero ? "Add HDZero" : "Keep Analog only"}
+                </button>
+              {:else if hdInstalled}
+                <button class="primary" disabled={busy || video?.mode !== "DJI"} onclick={() => analogAction("hdzero")}>
+                  Test HDZero for {targets.zv300.analog.decoder.panel.benchMs / 1000} seconds
+                </button>
+              {/if}
+              {#if analogState.installed && video?.mode !== "DJI" && (wantHDZero || hdInstalled)}
+                <p class="small muted">{analogState.running ? "Return to DJI O4 below before changing or testing HDZero." : "Start the mods to test HDZero."}</p>
+              {/if}
+            </div>
+          {/if}
           <div class="card mod">
             <ModHeader name="Analog FPV" version={analogManifest.version} summary="Tune the receiver and adjust the picture in the goggles.">
               {#if saved && analogState.running}
@@ -603,7 +667,7 @@
               {@const update = analogState.installState === "different"}
               {#if update}<p class="note warn">A different receiver build is installed. Updating replaces its files and restarts the receiver.</p>{/if}
               {@render details()}
-              <div><button class="primary" disabled={busy || analogState.switching} onclick={() => analogAction("install")}><Icon name="download" size={18} /> {update ? "Update" : "Install"}</button></div>
+              <div><button class="primary" disabled={busy || analogState.switching} onclick={() => analogAction("install")}><Icon name="download" size={18} /> {update ? "Update" : "Install"} {wantHDZero ? "Analog + HDZero" : "Analog FPV"}</button></div>
             {/if}
           </div>
         {/if}
@@ -648,7 +712,7 @@
   <ol class="how">
     <li>Switch the goggles on and connect a USB data cable.</li>
     <li>Check build {targets.zv300.incremental} and authorize USB debugging.</li>
-    <li>Choose <strong>Connect</strong> to manage Analog FPV. Bench use only.</li>
+    <li>Choose <strong>Connect</strong> for Analog FPV and the optional HDZero bench test.</li>
   </ol>
   <button class="primary big" disabled={busy} onclick={() => run("manage")}><Icon name="plug" /> {busy ? "Connecting…" : "Connect"}</button>
   {@render feedback()}

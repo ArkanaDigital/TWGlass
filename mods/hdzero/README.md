@@ -149,10 +149,21 @@ starting Analog or changing sources during the preview.
 See the [N3 bench results](../../docs/safety.md#n3-hdzero-file-decoder)
 for throughput and the limits of the current Analog radio path.
 
-### N3 live receiver backlog
+### N3 live receiver bench test
 
 See [N3 HDZero handover and bench checklist](../../docs/hdzero-n3-backlog.md).
-The live path is experimental and remains outside the web installer.
+In the web app select **Goggles N3 → Connect → Mods**. Select **Include HDZero
+with Analog FPV** and choose **Install Analog + HDZero** or **Add HDZero**.
+This replaces the shared receiver. The decoder runs only on request over USB.
+To switch back, clear the checkbox and choose **Keep Analog only**.
+
+With the receiver running in DJI mode and the aircraft disarmed, **Test HDZero
+for 8 seconds** runs CPU demodulation on L4 at 540p60 Narrow. It interrupts
+DJI video and control. Leave USB connected until the app verifies the original
+channel and DJI mode. Pictures from a live transmitter on N3 remain unverified.
+The N3 Analog DSP program handles FM. It cannot demodulate HDZero. Replaying
+recorded Sparrow2 symbols does not run a DSP on the N3.
+
 With the NDK and ARM embedded GCC available, build both sides offline with
 `./tg dev n3-hdzero --receiver`. This produces the decoder and a separate
 N3 bench receiver in `out/n3/hdzero-receiver/`. It does not contact the goggles.
