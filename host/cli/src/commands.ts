@@ -43,7 +43,7 @@ const serial = (a: Args) => {
   return s;
 };
 /** A bare switch such as --show-secrets; `--show-secrets=false` is refused, not taken as yes */
-const shows = (a: Args, k: string) => {
+export const shows = (a: Args, k: string) => {
   const v = a.flags.get(k);
   if (typeof v === "string") throw new Error(`--${k} takes no value`);
   return v === true;
