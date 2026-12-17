@@ -184,19 +184,22 @@ test("G2 verifies commands at execution, supports BusyBox and keeps an active re
 
 test("G2 leaves a manually started executable in place until it exits", linux, async t => {
   const { dev, local } = fixture(t);
-  const exe = readFileSync("/bin/sleep");
+  // A renamed multicall sleep can exit immediately. Keep this exact inode
+  // running until the test closes stdin, without taking the installer's lock.
+  const exe = readFileSync("/bin/sh");
   const digest = await sha256Hex(exe);
   const file = local(receiver.prefix + digest);
   writeFileSync(file, exe, { mode: 0o700 });
   const g2 = g2Installer(dev, digest);
-  const child = spawn(file, ["10"]);
+  const child = spawn(file, ["-c", "echo ready; read -r stop"], { argv0: "sh", timeout: 10000 });
   const closed = once(child, "close");
   try {
-    await once(child, "spawn");
+    const [output] = await Promise.race([once(child.stdout, "data"), closed]);
+    assert.equal(String(output), "ready\n");
     await assert.rejects(g2.remove(), /Stop any running session/);
     assert.ok(existsSync(file));
   } finally {
-    child.kill();
+    child.stdin.end("stop\n");
     await closed;
   }
   await g2.remove();
