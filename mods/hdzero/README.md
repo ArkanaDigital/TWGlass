@@ -152,12 +152,21 @@ The live path is experimental and remains outside the web installer.
 With the NDK and ARM embedded GCC available, build both sides offline with
 `./tg dev n3-hdzero --receiver`. This produces the decoder and a separate
 N3 bench receiver in `out/n3/hdzero-receiver/`. It does not contact the goggles.
+`./tg install --bundle=out/n3/hdzero-receiver` installs that receiver and
+`./tg install` returns to the standard one. Both keep boot start and settings.
 
 On a verified bench receiver, `./tg dev n3-hdzero --live --bench --json`
 requests eight seconds of Narrow on L4 (5473 MHz). This interrupts DJI
 video and control. The operator must confirm the aircraft is disarmed.
 The command refuses a normal receiver and requires an idle DJI session,
-no recording and a known previous channel. Verify DJI operation afterwards.
+no recording, a known previous channel, and neither a presenter file nor a
+stream FIFO left on the goggles. Verify DJI operation afterwards.
+
+A stream reports `packets`, `gaps` and `resets` next to the frame counts,
+and the last acquisition scores as `cp` and `pilots`. A run without a
+picture fails with those numbers and the decoder's own message, for
+example a silent source, no lock, or too many resets. The daemon writes
+one `hdzero:` line per stage to `/data/local/tmp/odji/sdr-daemon.log`.
 
 ## Sources and checks
 

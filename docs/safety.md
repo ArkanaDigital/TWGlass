@@ -371,6 +371,55 @@ decoder recovery and the test presenter. The N3 radio, USB throughput,
 physical panel and DJI recovery have not been tested together with this
 build. No bench receiver was installed during this test.
 
+Later that day the bench receiver ran on one N3 (firmware 01.00.0900,
+build 29024), installed with `./tg install --bundle=out/n3/hdzero-receiver`.
+No HDZero transmitter was on and the operator was away, so this covers the
+radio, USB and pipe path and the return to DJI, not lock or pictures.
+
+- **Standard receiver.** All 34 files of the standard bundle built from
+  this tree match the build of the previous commit. The bench code stays
+  behind `N3_HDZERO_IQP`.
+- **Radio buffer alignment.** The first bench build took the radio off its
+  USB bus at the first stream of any kind, Analog included. A two-byte
+  counter had moved the radio's transmit buffer off a word boundary. The
+  buffer is now aligned explicitly.
+- **Tuning.** A fresh radio setup often keeps the previous frequency. The
+  daemon now sets the bandwidth and tunes again after three seconds of a
+  running receive stream, up to five times. Sessions tuned on the first to
+  the fourth attempt.
+- **Radio throughput.** The first streams reached about 0.6 of the sample
+  clock and the radio reported ring overruns (7 epochs in 198 ms). Loading
+  four samples per burst in the packer made the stream continuous: 470
+  epochs in 8,009 ms into a reader that only counted bytes.
+- **Pipe writes.** USB reads cut packets at 2 KiB. Writing the pieces left
+  half-empty pipe pages, and the pipe refused a write with 251,904 of its
+  262,144 bytes waiting. That ended four of seven streams early. The daemon
+  now writes one whole packet at a time.
+- **Decoder priority.** At normal priority the decoder fell behind in two
+  sessions (471 and 608 packets skipped) and stopped at the reset limit. In
+  live mode it now runs at nice -15, the level the Analog decoder uses when
+  it is over its real-time budget.
+- **Result.** Four consecutive sessions then each carried 8.00 s of samples
+  in 8.00 s (15,030 to 15,032 packets), with no sequence gap, reset or
+  skipped packet and no loss reported by the radio. Without a transmitter
+  the decoder reported a prefix score of 0.18 to 0.19 and no pilots.
+- **Recovery.** Every session ended with the daemon back on DJI on the
+  original channel, two fresh status readings by the CLI, and the FIFO and
+  presenter file gone. That includes one session whose ADB connection
+  dropped during setup and the sessions the decoder ended early. After the
+  dropped connection the CLI kept its temporary decoder directory, as
+  designed; it was removed by hand.
+- **Rollback.** Installing the bundle that was on the N3 before brought back
+  a status without the IQP marker, and the CLI refused `--live --bench`.
+  Boot start and `analog.conf` were unchanged.
+
+Not tested: lock and pictures from a transmitter, loss and return of the
+signal, a busy presenter on hardware, DJI video and control after a
+session, Analog mode on the bench build after the alignment fix, a session
+in the first minutes after an install with the raised priority, latency
+and temperatures. One session at normal priority showed a single gap whose
+cause was not recorded.
+
 ### N3 Analog receiver
 
 On Goggles N3, **Mods → Analog FPV → Install** installs the vendored
