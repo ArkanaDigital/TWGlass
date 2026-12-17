@@ -1388,8 +1388,8 @@ static void decode_scanline(fm_cvbs_demod_t *d, const int16_t *line, int avail, 
 #ifndef CVBS_OUT_YUV
     /* The comb and PAL delay line below only reuse adjacent lines within a field. */
     if (d->skip_pixels) return;
-    d->rendered_rows++;
 #endif
+    d->rendered_rows++;
 
     /* ---- Where pixel 0 sits: integer sample plus a 1/8-sample phase ---- */
     const int q8 = (int)((frac + d->geo_f0[si]) * (float)CVBS_PX_PHASES + 0.5f);
@@ -2096,6 +2096,32 @@ static int process_block(fm_cvbs_demod_t *d, int n)
         d->edge_t     -= (float)shift;
         d->last_below -= shift;
         update_fly(d);
+    }
+    return fields;
+}
+
+int fm_cvbs_process_fms8(fm_cvbs_demod_t *d, const int8_t *src, uint32_t count)
+{
+    int fields = 0;
+    /* Keep a partial group at the end of vbuf until all 16 samples arrive.
+     * USB transfers need not end on a block boundary. */
+    while (count) {
+        unsigned n = CVBS_BLOCK - d->pend_n;
+        if (n > count) n = count;
+        unsigned total = d->pend_n + n;
+        if (total >= 16) n -= total % 16;
+        int16_t *dst = d->vbuf + d->vb_len + d->pend_n;
+        for (unsigned i = 0; i < n; i++) {
+            int v = src[i];
+            dst[i] = (v * 25736 + (v < 0 ? -63 : 63)) / 127; /* pi in Q13 */
+        }
+        d->pend_n += n;
+        if (d->pend_n >= 16) {
+            fields += process_block(d, d->pend_n);
+            d->pend_n = 0;
+        }
+        src += n;
+        count -= n;
     }
     return fields;
 }

@@ -22,7 +22,7 @@ or push the joystick left from the home screen. [Preview the menu and reception 
 |---|---|---|
 | Goggles 3 | TWGlass installer and on-device mods | Firmware `01.00.1600` |
 | [Goggles N3](docs/images/screenshots/n3.png) · beta | Firmware check, USB debugging, internal analog receiver, [TWGlass console](mods/analog/n3/README.md), boot auto-start, standalone decoder and USB preview | Build `29024` (`01.00.0900`). Live analog video reported on one N3. The updated menu and filters have had host tests only. |
-| [Goggles 2](docs/images/screenshots/g2.png) · experimental | Root ADB, PC Display over stock DJI Virtual Flight | USB debugging from the site or `tg adb` writes the marker the boot reads (V01.05 only; DJI's updater then does not see the goggles). PC Display: desktop Chrome or Edge, H.264 encoding, USB data cable |
+| [Goggles 2](docs/images/screenshots/g2.png) · experimental | Root ADB, PC Display over stock DJI Virtual Flight, [analog bench receiver](mods/analog/g2/README.md) | USB debugging from the site or `tg adb` writes the marker the boot reads (V01.05 only; DJI's updater then does not see the goggles). PC Display: desktop Chrome or Edge, H.264 encoding, USB data cable. Analog requires a prepared OpenDJI session. |
 
 On a stock N3 open **Firmware and USB debugging**. **Enable USB debugging** switches it
 to root ADB until power-off. `tg adb --persist` keeps it after every boot and `tg adb --remove` undoes that.
@@ -84,8 +84,9 @@ On Goggles 2 open **More → DJI Virtual Flight**. On a Mac use USB-A to USB-C.
 Choose **Connect display → Test picture**. If the moving bar is visible, choose **Stop video → Share screen**.
 The 720p stream has no audio or head tracking. Both new paths have [simulation coverage only](docs/safety.md#multi-device-web-preview).
 
-The separate [Goggles 2 internal analog bench](mods/analog/g2/README.md) tests FM decoding
-and a local picture on Linux. Radio input and panel output on a physical G2 remain unverified.
+The separate [Goggles 2 analog receiver](mods/analog/g2/README.md) uses the N3 decoder
+with OpenDJI's Pigeon input and display. Build it with `./tg dev g2 --android` or download
+it from the Goggles 2 page of an NDK build. Physical reception is unverified.
 
 For the Goggles 2 standalone tools, **Enable root ADB** writes the marker the goggles read at
 boot (`V01.05` only), then power-cycle them; **Return to stock mode** removes it and restarts

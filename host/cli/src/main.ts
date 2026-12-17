@@ -54,12 +54,12 @@ register(`${DEV}build`, {
 });
 
 register(`${DEV}g2`, {
-  summary: "build the experimental Linux G2 radio check or local SDL2 viewer, without installing",
-  usage: "tg dev g2 [--viewer]",
+  summary: "build the G2 Linux checker, SDL2 viewer or Android Pigeon receiver without installing",
+  usage: "tg dev g2 [--viewer | --android]",
   run: (a, out) => {
     for (const flag of a.flags.keys())
-      if (!["viewer", "json"].includes(flag)) throw new Error(`unknown G2 option --${flag}`);
-    const path = buildG2Analog(ROOT, a.flags.has("viewer"));
+      if (!["viewer", "android", "json"].includes(flag)) throw new Error(`unknown G2 option --${flag}`);
+    const path = buildG2Analog(ROOT, a.flags.has("viewer"), a.flags.has("android"));
     out(path, { ok: true, path });
     return 0;
   },

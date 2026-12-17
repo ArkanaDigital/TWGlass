@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/* G2 feasibility build. A compatible platform SDR must already be running.
- * No USB path, tuning, firmware operations, or stock display takeover. */
+/* G2 bench receiver. The sample producer and channel are set externally. */
+#include "canvas.h"
+#include "pigeon.h"
 #include "../view/fm_cvbs_demod.h"
 #include "../view/video.h"
 #include "../view/sdr_read.h"
@@ -8,10 +9,16 @@
 #include <fcntl.h>
 #include <math.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 
 #ifdef G2_NOTICE
 static const char notice[] __attribute__((used)) = G2_NOTICE;
@@ -26,6 +33,16 @@ static int16_t iq[CVBS_PIECE * 2];
 static unsigned lines, syncs, previous, visible;
 static uint8_t picture[CVBS_OUT_W * CVBS_OUT_H_MAX * 2];
 static int picture_h;
+static volatile sig_atomic_t stopping;
+static cvbs_std_t standard;
+static int background;
+static int ipc = -1;
+static unsigned frequency;
+
+static void stop(int sig) {
+    (void)sig;
+    stopping = 1;
+}
 
 static uint64_t now_ms(void) {
     struct timespec ts;
@@ -40,8 +57,15 @@ static int accepts(unsigned rate) {
     return 0;
 }
 
-static void reset(unsigned rate) {
-    fm_cvbs_init(&video, rate, 1);
+static void reset(unsigned rate, int color) {
+    fm_cvbs_init(&video, rate, color);
+    if (standard != CVBS_STD_AUTO) {
+        video.force_std = video.detected_std = standard;
+        if (standard == CVBS_STD_PAL) {
+            video.nom_line_samples = video.p_est = rate / 15625.0f;
+            video.out_h = 288;
+        }
+    }
     lines = syncs = previous = visible = 0;
     picture_h = 0;
 }
@@ -53,8 +77,10 @@ static int field_ready(void) {
     lines = video.line_ctr;
     syncs = video.hsync_on_time;
     unsigned height = n >= 255 && n <= 270 ? 240 : n >= 305 && n <= 320 ? 288 : 0;
-    if (!video.hsync_locked || good * 100 < n * LINES_VIDEO || (int)height != video.out_h)
+    if (!video.hsync_locked || good * 100 < n * LINES_VIDEO || (int)height != video.out_h ||
+        video.rendered_rows != height)
         height = 0;
+    video.rendered_rows = 0;
     int ready = height && previous == height;
     previous = height;
     return ready;
@@ -83,7 +109,7 @@ static int bench(void) {
             pattern[2*k] = sine[(a + 64) & 255];
             pattern[2*k+1] = sine[a & 255];
         }
-        reset(rate);
+        reset(rate, 1);
         unsigned fields = 0;
         uint64_t start = now_ms();
         for (unsigned j = 0; j < 25; j++) {
@@ -123,47 +149,144 @@ static int frame(void) {
     return 0;
 }
 
-static int receive(int fd, const struct v4l2_sdr_format *fmt, unsigned rate, int view, int snapshot) {
-    unsigned stride = fmt->pixelformat == V4L2_SDR_FMT_CU16LE ? 4 : 2;
-    unsigned ntsc = 0, pal = 0;
+enum output { CHECK, FRAME, VIEW, PANEL };
+
+/* OpenDJI starts the host reader before starting the sample producer. Only
+ * acknowledge -d once the child owns the USB interface and the display file. */
+static int detach(void) {
+    int ack[2];
+    if (pipe(ack)) return -1;
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid) {
+        close(ack[1]);
+        char ok;
+        ssize_t n;
+        do n = read(ack[0], &ok, 1); while (n < 0 && errno == EINTR);
+        _exit(n == 1 && ok == 1 ? 0 : 1);
+    }
+    close(ack[0]);
+    if (setsid() < 0) return -1;
+    int fd = open("/dev/null", O_RDWR);
+    if (fd < 0) return -1;
+    for (int i = 0; i < 3; ++i) if (dup2(fd, i) < 0) return -1;
+    if (fd > 2) close(fd);
+    return ack[1];
+}
+
+/* Leave other commands, including tune requests, to the radio owner. */
+static int stop_requested(void) {
+    int fd = openat(ipc, G2_COMMAND, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return 0;
+    char text[8];
+    struct stat st;
+    int quit = 0;
+    if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1) {
+        ssize_t n = read(fd, text, sizeof text);
+        quit = (n == 4 || (n == 5 && text[4] == '\n')) && !memcmp(text, "stop", 4);
+        if (quit && ftruncate(fd, 0)) quit = -1;
+    }
+    close(fd);
+    return quit;
+}
+
+static int status_file(int active, unsigned fields, uint64_t bytes, uint64_t elapsed) {
+    char temp[sizeof(G2_STATUS) + 16];
+    snprintf(temp, sizeof temp, G2_STATUS ".%ld", (long)getpid());
+    int fd = openat(ipc, temp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0644);
+    if (fd < 0) return -1;
+    int locked = active && visible;
+    cvbs_std_t mode = locked ? video.detected_std : standard;
+    const char *std = mode == CVBS_STD_AUTO ? "auto" : mode == CVBS_STD_PAL ? "pal" : "ntsc";
+    int ok = dprintf(fd, "mode=%s\ndie=pigeon\nfreq_mhz=%u\nstd=%s\nfps=%u\nmbps=%.1f\n"
+                    "color=%d\nrows=%d\nsnr_db=%d\nlocked=%d\n",
+                    active ? "ANALOG" : "STOPPED", frequency, std,
+                    (unsigned)(fields * 1000ull / elapsed), bytes / (1000.0 * elapsed),
+                    locked && video.color_locked, locked ? video.out_h : 0,
+                    locked ? (int)video.est_snr_db : 0, locked) > 0;
+    if (!close(fd) && ok && !renameat(ipc, temp, ipc, G2_STATUS)) return 0;
+    unlinkat(ipc, temp, 0);
+    return -1;
+}
+
+static void lose_signal(enum output out, unsigned rate, int color) {
+    if (out == PANEL) canvas_publish(NULL);
+#ifdef G2_SDL
+    if (out == VIEW) display_clear();
+#endif
+    reset(rate, color);
+}
+
+static int receive(int fd, const struct v4l2_sdr_format *fmt, unsigned rate, enum output out, int usb) {
+    const int fm = !fmt, live = out == VIEW || out == PANEL;
+    const int color = !fm || rate != G2_LUMA_RATE;
+    unsigned stride = fm ? 1 : fmt->pixelformat == V4L2_SDR_FMT_CU16LE ? 4 : 2;
+    unsigned ntsc = 0, pal = 0, last_fields = 0;
     uint64_t count = 0, last_frame = 0, last_input = now_ms();
+    uint64_t report = last_input, command = last_input, last_count = 0;
     struct pollfd p = { .fd = fd, .events = POLLIN };
-    reset(rate);
-    while (view || count < rate) {
+    reset(rate, color);
+    while (!stopping && (live || count < rate)) {
 #ifdef G2_SDL
-        if (view && display_quit()) return 0;
+        if (out == VIEW && display_quit()) return 0;
 #endif
-        int ready = poll(&p, 1, 20);
-        if (ready < 0 && errno == EINTR) continue;
-        uint64_t now = now_ms();
-        if (visible && now - last_frame >= G2_SIGNAL_MS) {
-#ifdef G2_SDL
-            if (view) display_clear();
-#endif
-            reset(rate);
+        const int8_t *data = (const int8_t *)raw;
+        ssize_t bytes = 0;
+        if (usb) {
+            bytes = pigeon_read(&data, G2_GAP_MS);
+            if (bytes < 0) return 3;
+        } else {
+            int ready = poll(&p, 1, G2_GAP_MS);
+            if (ready < 0 && errno == EINTR) continue;
+            if (ready < 0 || (ready && !(p.revents & POLLIN))) return 3;
+            if (ready) {
+                bytes = read(fd, raw, fm ? sizeof raw : fmt->buffersize);
+                if (bytes < 0 && (errno == EAGAIN || errno == EINTR)) continue;
+                if (bytes <= 0 || bytes % stride) return 3;
+            }
         }
-        if (ready < 0 || (ready && !(p.revents & POLLIN)) || now - last_input >= G2_TIMEOUT_MS)
-            return 3;
-        if (!ready) continue;
-        ssize_t bytes = read(fd, raw, fmt->buffersize);
-        if (bytes < 0 && (errno == EAGAIN || errno == EINTR)) continue;
-        if (bytes <= 0 || bytes % stride) return 3;
+        uint64_t now = now_ms();
+        if (background && now - command >= 100) {
+            command = now;
+            int quit = stop_requested();
+            if (quit) return quit < 0 ? 6 : 0;
+        }
+        if (now - last_input >= (background && !count ? G2_STARTUP_MS : G2_TIMEOUT_MS)) return 3;
+        /* A transport gap breaks line timing even if the old picture was
+         * still recent. An offline input can pause without losing samples. */
+        if (usb && count && bytes && now - last_input > G2_GAP_MS)
+            reset(rate, color);
+        if (last_frame && (usb || !fm) && now - last_frame >= G2_SIGNAL_MS) {
+            lose_signal(out, rate, color);
+            last_frame = 0;
+        }
+        if (background && now - report >= 1000) {
+            if (status_file(1, ntsc + pal - last_fields, count - last_count, now - report)) return 6;
+            report = now;
+            last_count = count;
+            last_fields = ntsc + pal;
+        }
+        if (!bytes) continue;
         last_input = now;
         unsigned total = bytes / stride;
-        if (!view && total > rate - count) total = rate - count;
+        if (!live && total > rate - count) total = rate - count;
         for (unsigned offset = 0; offset < total;) {
             unsigned n = total - offset;
             if (n > CVBS_PIECE) n = CVBS_PIECE;
-            sdr_unpack(iq, raw + offset * stride, n, fmt->pixelformat);
+            int complete;
+            if (fm) {
+                complete = fm_cvbs_process_fms8(&video, data + offset, n);
+            } else {
+                sdr_unpack(iq, raw + offset * stride, n, fmt->pixelformat);
+                complete = fm_cvbs_process_i16(&video, iq, n);
+            }
             offset += n;
             count += n;
-            if (!fm_cvbs_process_i16(&video, iq, n)) continue;
+            if (!complete) continue;
             if (!field_ready()) {
                 if (visible) {
-#ifdef G2_SDL
-                    if (view) display_clear();
-#endif
-                    reset(rate);
+                    lose_signal(out, rate, color);
+                    last_frame = 0;
                 }
                 continue;
             }
@@ -171,48 +294,116 @@ static int receive(int fd, const struct v4l2_sdr_format *fmt, unsigned rate, int
             else pal++;
             visible = 1;
             last_frame = now_ms();
-            if (snapshot && count + rate / 40u >= rate) remember();
+            if (out == FRAME && count + rate / 40u >= rate) remember();
+            if (out == PANEL) canvas_publish(&video);
 #ifdef G2_SDL
-            if (view && display_field(&video)) return 4;
+            if (out == VIEW && display_field(&video)) return 4;
 #endif
         }
     }
-    if (snapshot) return frame();
+    if (stopping) return live ? 0 : 3;
+    if (out == FRAME) return frame();
     printf("NTSC=%u PAL=%u final=%s\n", ntsc, pal,
            !visible ? "NONE" : video.out_h == 240 ? "NTSC" : "PAL");
     return visible ? 0 : 5;
 }
 
+static int usage(void) {
+    fputs("Expected bench, probe, check, frame, view (SDL) or panel (Pigeon).\n"
+          "Input: [--pigeon USB_DEVICE | --fms8] [--7m68]\n", stderr);
+    return 2;
+}
+
 int main(int argc, char **argv) {
-    if (argc != 2) return 2;
-    if (!strcmp(argv[1], "bench")) return bench();
-    int probe = !strcmp(argv[1], "probe"), snapshot = !strcmp(argv[1], "frame"), view = 0;
+    if (argc < 2) return usage();
+    if (argc == 2 && !strcmp(argv[1], "bench")) return bench();
+    int probe = !strcmp(argv[1], "probe");
+    background = !strcmp(argv[1], "-d");
+    enum output out = CHECK;
+    if (!strcmp(argv[1], "frame")) out = FRAME;
 #ifdef G2_SDL
-    view = !strcmp(argv[1], "view");
+    else if (!strcmp(argv[1], "view")) out = VIEW;
 #endif
-    if (!probe && !view && !snapshot && strcmp(argv[1], "check")) return 2;
-    int fd = open(G2_SOURCE, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
-    unsigned rate = 0;
-    struct v4l2_sdr_format fmt = {0};
-    const char *status = sdr_check(fd, &fmt, G2_MAX_BUFFER, &rate);
-    if (rate && !accepts(rate)) status = "RATE";
-    int rc = 1;
-    if (strcmp(status, "READY")) fprintf(snapshot ? stderr : stdout, "%s\n", status);
-    else if (probe) {
-        printf("SDR_INPUT rate=%u\n", rate);
-        rc = 0;
-    } else {
-#ifdef G2_SDL
-        if (view && display_open()) rc = 4;
-        else
-#endif
-        rc = receive(fd, &fmt, rate, view, snapshot);
-#ifdef G2_SDL
-        if (view) display_close();
-#endif
-        if (rc == 3) fputs("Input stalled, incomplete or disconnected.\n", stderr);
-        if (rc == 4) fputs("Local display unavailable.\n", stderr);
+    else if (background || !strcmp(argv[1], "panel")) out = PANEL;
+    else if (!probe && strcmp(argv[1], "check")) return usage();
+
+    const char *path = NULL;
+    int replay = 0, low = 0;
+    for (int i = 2; i < argc; i++) {
+        const char *arg = argv[i];
+        if (!strcmp(arg, "--7m68") && !low) low = 1;
+        else if (!background && !strcmp(arg, "--pigeon") && !path && i+1 < argc) path = argv[++i];
+        else if (!background && !strcmp(arg, "--fms8") && !replay) replay = 1;
+        else if (background && !path && *arg == '/') path = arg;
+        else if (background && !strcmp(arg, "--ntsc")) standard = CVBS_STD_NTSC;
+        else if (background && !strcmp(arg, "--pal")) standard = CVBS_STD_PAL;
+        else if (background && !strcmp(arg, "--auto")) standard = CVBS_STD_AUTO;
+        else if (background && !strcmp(arg, "--freq") && !frequency && i+1 < argc) {
+            char *end;
+            unsigned long mhz = strtoul(argv[++i], &end, 10);
+            if (*end || mhz < G2_MIN_MHZ || mhz > G2_MAX_MHZ) return usage();
+            frequency = (unsigned)mhz; /* metadata only */
+        } else return usage();
     }
-    if (fd >= 0) close(fd);
+    if ((path && replay) || (probe && argc != 2) || (low && !path && !replay) ||
+        (out == PANEL && !path)) return usage();
+
+#ifdef __ANDROID__
+    if (path) {
+        char model[PROP_VALUE_MAX] = {0};
+        if (!__system_property_get("ro.product.device", model))
+            __system_property_get("ro.product.name", model);
+        const char *id = !strncasecmp(model, "e3t", 3) && model[3] && strchr(" _-", model[3])
+                       ? model + 4 : model;
+        if (strcasecmp(id, G2_MODEL)) {
+            fputs("Pigeon input requires Goggles 2.\n", stderr);
+            return 1;
+        }
+    }
+#endif
+    signal(SIGTERM, stop);
+    signal(SIGINT, stop);
+    int fd = STDIN_FILENO, ack = -1;
+    unsigned rate = low ? G2_LUMA_RATE : G2_FM_RATE;
+    struct v4l2_sdr_format fmt = {0};
+    if (path) {
+        if (background && (ack = detach()) < 0) return 1;
+        if (pigeon_open(path)) { perror("Pigeon input"); return 1; }
+    } else if (!replay) {
+        fd = open(G2_SOURCE, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+        rate = 0;
+        const char *status = sdr_check(fd, &fmt, G2_MAX_BUFFER, &rate);
+        if (rate && !accepts(rate)) status = "RATE";
+        if (strcmp(status, "READY") || probe) {
+            int ok = !strcmp(status, "READY");
+            if (ok) printf("SDR_INPUT rate=%u\n", rate);
+            else fprintf(out == FRAME ? stderr : stdout, "%s\n", status);
+            if (fd >= 0) close(fd);
+            return !ok;
+        }
+    }
+
+    int rc = 0;
+    if (out == PANEL && (ipc = canvas_open(frequency)) < 0) rc = 4;
+    /* Consume a previous session's stop only after acquiring both locks
+     * and before the launcher can request a stop for this session. */
+    if (!rc && background && (stop_requested() < 0 || status_file(1, 0, 0, 1) ||
+                               write(ack, "\1", 1) != 1)) rc = 6;
+    if (ack >= 0) close(ack);
+#ifdef G2_SDL
+    if (out == VIEW && display_open()) rc = 4;
+#endif
+    if (!rc) {
+        rc = receive(fd, path || replay ? NULL : &fmt, rate, out, path != NULL);
+        if (background && status_file(0, 0, 0, 1)) rc = 6;
+    }
+    if (out == PANEL) canvas_close();
+#ifdef G2_SDL
+    if (out == VIEW) display_close();
+#endif
+    if (path) pigeon_close();
+    else if (!replay) close(fd);
+    if (rc == 3) fputs("Input stalled, incomplete or disconnected.\n", stderr);
+    if (rc == 4) fputs("Display unavailable.\n", stderr);
     return rc;
 }

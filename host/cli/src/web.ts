@@ -14,7 +14,7 @@ import { dirname, extname, join, normalize, sep } from "node:path";
 import proxyContract from "../../../contract/mod-proxy.json" with { type: "json" };
 import { sha256Hex } from "../../core/src/bundle.ts";
 import { targets } from "../../core/src/targets.ts";
-import { build, buildN3Analog, buildN3Decoder, buildN3HDZero, findNdk, type N3AnalogManifest } from "./build.ts";
+import { build, buildG2Analog, buildN3Analog, buildN3Decoder, buildN3HDZero, findNdk, type N3AnalogManifest } from "./build.ts";
 import { proxyOptions } from "./proxy-options.ts";
 import { ROOT, register, type Args } from "./registry.ts";
 
@@ -120,6 +120,8 @@ register("web", {
     }
     mkdirSync(join(WEB, "static/bundle"), { recursive: true });
     copyFileSync(zip, join(WEB, "static/bundle/twglass.zip"));
+    const g2 = join(WEB, "static", targets.zv900.analog.pigeon.bundle);
+    rmSync(g2, { force: true });
     const n3 = join(WEB, "static/bundle/n3-decoder");
     rmSync(n3, { force: true });
     const { analog, hdzeroReplay } = targets.zv300;
@@ -129,6 +131,7 @@ register("web", {
     rmSync(n3HDZero, { recursive: true, force: true });
     const ndk = findNdk();
     if (ndk) {
+      copyFileSync(buildG2Analog(ROOT, false, true), g2);
       buildN3Decoder(ROOT, ndk, n3);
       buildN3Analog(ROOT, ndk, n3Analog);
       // The receiver includes the on-device decoder. The USB diagnostic uses its own temporary copy.

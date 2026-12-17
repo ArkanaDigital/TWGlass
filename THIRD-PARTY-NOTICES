@@ -480,7 +480,9 @@ mods/osd_fonts/LICENSE-GPL3.txt and is installed with the mod.
 OpenDJI (mods/analog)
 ===================================================================
 The receive program for the goggles' radio, the way to load it, the sample
-format and the video decoder, changed. https://github.com/LAP87/OpenDJI
+format and the video decoder, changed. The Goggles 2 receiver also uses
+the Pigeon USB stream and OSDR shared display protocols from revision
+c27c5437934d34f22fd5c3caf79d50cf0c5248a7. https://github.com/LAP87/OpenDJI
 
 MIT License
 

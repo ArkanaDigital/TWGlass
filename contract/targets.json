@@ -128,6 +128,16 @@
     "analog": {
       "source": "/dev/swradio0",
       "rates": [7680000, 15360000, 20000000],
+      "pigeon": {
+        "bundle": "bundle/g2-pigeon",
+        "usbRoot": "/dev/bus/usb",
+        "vid": 11427, "pid": 20482, "interface": 10, "endpoint": 139,
+        "transferBytes": 15360, "transfers": 16,
+        "rate": 15360000, "lumaRate": 7680000, "gapMs": 20, "startupMs": 60000,
+        "frequencyMHz": [5470, 5969],
+        "dir": "/data/local/tmp/odji",
+        "canvas": "sdr-canvas.shm", "command": "analog.cmd", "status": "analog.status"
+      },
       "maxBuffer": 1048576,
       "signalTimeoutMs": 100,
       "inputTimeoutMs": 2000

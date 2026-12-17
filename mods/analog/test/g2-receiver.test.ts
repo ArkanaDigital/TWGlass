@@ -3,19 +3,20 @@ import { spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { targets } from "#core/targets.ts";
+import { g2AnalogFlags } from "#core/g2analog.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
 import { ccSanitized, linuxC } from "../../../host/testing.ts";
 import { pattern } from "../web/decoder.ts";
+import { fmPattern } from "./fm-pattern.ts";
 
 const { test, before, after } = linuxC;
 const dir = tmpDir("tw-g2-");
 const bin = join(dir, "g2");
-const { source, rates, maxBuffer, signalTimeoutMs, inputTimeoutMs } = targets.zv900.analog;
+const { rates, pigeon } = targets.zv900.analog;
 
 const flags = [
   "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-O3", "-DCVBS_OUT_YUV",
-  `-DG2_SOURCE=${JSON.stringify(source)}`, `-DG2_RATES=${rates.join(",")}`, `-DG2_MAX_BUFFER=${maxBuffer}`,
-  `-DG2_SIGNAL_MS=${signalTimeoutMs}`, `-DG2_TIMEOUT_MS=${inputTimeoutMs}`,
+  ...g2AnalogFlags(), "mods/analog/g2/canvas.c", "mods/analog/g2/pigeon.c",
   // Reuse the read-only Linux SDR fixture. It rejects every unexpected ioctl.
   "-DN3_SOURCE=G2_SOURCE", "-DN3_MAX_BUFFER=G2_MAX_BUFFER", `-DN3_RATE=${rates[0]}`,
   "mods/analog/test/n3-sdr.c", "-Wl,--wrap=open,--wrap=ioctl,--wrap=fstat",
@@ -72,6 +73,37 @@ for (const hz of rates) {
     }
   });
 }
+
+test("Pigeon FM-S8 replay produces NTSC and PAL fields at both rates without a radio", () => {
+  for (const hz of [pigeon.rate, pigeon.lumaRate]) {
+    const args = ["frame", "--fms8"];
+    if (hz === pigeon.lumaRate) args.push("--7m68");
+    for (const pal of [false, true]) {
+      const input = fmPattern(pal, hz, 1000);
+      const r = spawnSync(bin, args, { input, timeout: 15000 });
+      assert.ifError(r.error);
+      assert.equal(r.status, 0, r.stderr.toString());
+      const h = pal ? 288 : 240;
+      const start = r.stdout.indexOf("\nFRAME\n") + 7;
+      assert.ok(start > 7);
+      assert.equal(r.stdout.length, start + 640 * h * 2);
+      const mid = start + 640 * h / 2;
+      assert.ok(r.stdout[mid + 160] > 180 && r.stdout[mid + 480] < 70);
+      if (hz === pigeon.lumaRate) assert.ok(r.stdout.subarray(start + 640 * h).every(c => c === 128));
+    }
+  }
+});
+
+test("Pigeon rejects incomplete samples, carriers and conflicting sources", () => {
+  for (const [bytes, code] of [[17, 3], [pigeon.lumaRate, 5]]) {
+    const r = spawnSync(bin, ["frame", "--fms8", "--7m68"], { input: Buffer.alloc(bytes), timeout: 10000 });
+    assert.equal(r.status, code);
+    assert.equal(r.stdout.length, 0);
+  }
+  for (const args of [["check", "--7m68"], ["panel", "--fms8"], ["probe", "--fms8"],
+    ["check", "--pigeon", "/dev/null", "--fms8"], ["-d", "--freq", "6000", "/dev/null"]])
+    assert.equal(spawnSync(bin, args).status, 2, args.join(" "));
+});
 
 test("G2 rejects wideband noise at every candidate sample rate", () => {
   let seed = 724;

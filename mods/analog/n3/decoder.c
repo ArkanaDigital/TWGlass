@@ -85,17 +85,12 @@ static int process(unsigned n, int iq) {
 // discriminator output to the line decoder directly, avoiding a trip through phase8.
 static void decode_fms8(const int8_t *data, unsigned rate) {
     const unsigned window = rate / 1000u * N3_CAPTURE_MS, recent = rate / 40u;
-    cvbs_piece_t piece = {0};
     fm_cvbs_init(&demod, rate, 1);
     lines = good = previous = height = 0;
-    for (unsigned at = 0; at < window; at += piece.n) {
-        piece.n = window - at < CVBS_PIECE ? window - at : CVBS_PIECE;
-        for (unsigned i = 0; i < piece.n; ++i) {
-            int v = data[at+i];
-            piece.samples[i] = (v * 25736 + (v < 0 ? -63 : 63)) / 127; // pi in Q13
-        }
-        demod.skip_pixels = at + piece.n + 2 * recent < window;
-        if (fm_cvbs_finish(&demod, &piece)) field_done(at + piece.n + recent >= window);
+    for (unsigned at = 0; at < window; at += CVBS_PIECE) {
+        unsigned n = window - at < CVBS_PIECE ? window - at : CVBS_PIECE;
+        demod.skip_pixels = at + n + 2 * recent < window;
+        if (fm_cvbs_process_fms8(&demod, data + at, n)) field_done(at + n + recent >= window);
     }
 }
 

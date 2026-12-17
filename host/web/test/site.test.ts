@@ -26,7 +26,7 @@ const walk = (dir: string): string[] =>
 const files = () => walk(SITE).map((f) => relative(SITE, f).split(sep).join("/"));
 const read = (rel: string) => readFileSync(join(SITE, rel));
 const { analog: { n3Analog }, hdzeroReplay } = targets.zv300;
-const skipN3 = skip || (!existsSync(join(SITE, hdzeroReplay.bundle)) && process.env.TG_SITE_TEST !== "1" && "no N3 bench build");
+const skipNdk = skip || (!existsSync(join(SITE, "bundle/n3-decoder")) && process.env.TG_SITE_TEST !== "1" && "no NDK build");
 
 /** Run the built worker's install against this build's files (with `override` replacing some). */
 async function installBuilt(override: Record<string, Uint8Array> = {}) {
@@ -56,7 +56,16 @@ test("built site: the service worker precaches the whole build", { skip }, async
   assert.ok(cached.filter((f) => f.startsWith("_app/immutable/")).length >= 10, "the hashed assets");
 });
 
-test("built site: N3 Analog and the HDZero bench receiver have separate verified payloads", { skip: skipN3 }, () => {
+test("built site: Goggles 2 offers the ARM64 receiver with its matching digest", { skip: skipNdk }, () => {
+  const path = targets.zv900.analog.pigeon.bundle;
+  const data = read(path);
+  assert.equal(data.readUInt32BE(), 0x7f454c46);
+  assert.equal(data.readUInt16LE(18), 183); // EM_AARCH64
+  const sha = createHash("sha256").update(data).digest("hex");
+  assert.ok(files().some(f => f.endsWith(".js") && read(f).includes(sha)));
+});
+
+test("built site: N3 Analog and the HDZero bench receiver have separate verified payloads", { skip: skipNdk }, () => {
   const digest = (path: string) => {
     const data = read(path);
     assert.ok(data.length, path);

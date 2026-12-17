@@ -166,11 +166,22 @@ The historical G3 results below apply to their respective builds.
 
 ### Goggles 2 analog bench
 
-The [standalone G2 tools](../mods/analog/g2/README.md) use an already configured Linux
-SDR input in read-only mode. A successful probe checks the driver interface only. The
-tools do not select a channel, replace the stock display, install firmware or start on boot.
-There is no verified G2 firmware version for internal analog reception. The tests used
-synthetic samples, a simulated driver and an SDL surface. Keep this build on the bench.
+The [G2 receiver](../mods/analog/g2/README.md) is a separate download for
+an already prepared OpenDJI Pigeon session. It reads the specified USB bulk
+input after checking the device and interface. It never selects a channel,
+loads radio firmware, installs a display hook or starts at boot. An independent
+Linux V4L2 probe checks a preconfigured SDR driver only.
+
+Panel mode writes the shared display in the existing OpenDJI directory. The
+launcher mode also publishes status and consumes a stop command. Only one
+process may own the USB interface. On signal loss or normal exit the receiver
+publishes black. A forced termination can leave a stale image. Stopping the
+reader does not stop the radio producer or restore the normal display.
+Use the session owner's shutdown procedure.
+
+**Host-tested only.** Tests used synthetic fields, simulated USB and V4L2
+input, an OSDR mapping and an SDL surface. No physical G2, firmware version,
+colour fidelity, latency or return to the stock UI has been verified by TWGlass.
 
 ### N3 decoder
 
@@ -691,7 +702,7 @@ menu.
 
 | # | Invariant | Enforced by |
 |---|---|---|
-| I1 | We write only `/vendor/tinkerglass/**` (including the fixed `boot.rc`), `/data/tinkerglass/**` (and the removal of `/data/vendor/tinkerglass/**`, where versions up to 0.3.0 kept it), the boot-trigger files in `/cache/upgrade_test/`, and — only on a Goggles 2, only when `tg adb` or the site's root ADB button is asked — the single marker file `/data/enable_uvc` that its boot reads for the USB mode (plus the network name it writes and immediately puts back). On Goggles 3 the trigger is exactly the two files `tgd` writes. On the N3, `tg adb --persist` writes a third file there (`persist.sh`) and its own log under `/data/local/tmp/`; `tg adb --remove` deletes all four. The optional N3 Analog receiver (installed only from the N3 page, firmware `01.00.0900`) writes its runtime files as flat entries in `/vendor` (`s2_sdr_daemon`, `s2_usb3_ctl`, `die_probe`, `libodji_loader.so`, `mod_*.so`) plus state under `/data/local/tmp/odji/` and `/data/local/tmp/o/`, staging/backup under `/data/dji/n3analog-*`, and — only for boot auto-start — `/vendor/b.so`, `/vendor/odji_boot.sh` and the MD5-gated 14-byte patch of `/vendor/lib64/gps.default.so` (stock backup kept on device and downloaded; **Remove** restores it). `/system` is never written, and no radio flash or partition write is used. One bounded exception: the network mod creates `/data/misc/wifi/wifi_board_config.ini`, the file the Wi-Fi driver reads at load, only when it is missing (DJI's `dji_network` has not created it yet), as a copy of the stock `/vendor/firmware/wifi_board_ww.ini` (what `dji_network` copies there itself); an existing file is never replaced or changed. | `tgd commit` writes only below the version dir plus `boot.rc`; index paths are validated; `boot.c` writes only the trigger pair; `host/core/src/persist.ts`; `host/core/src/g2root.ts` (the marker path from the contract, the name read back); `mods/analog/web/n3analog.ts`, `n3gps.ts` (contract paths and MD5 gate, stage, remount, verify, kill switch, restore); `mods/network` `board_ini()` (create-if-missing with `link()`, never over an existing file, never the directory); tests |
+| I1 | We write only `/vendor/tinkerglass/**` (including the fixed `boot.rc`), `/data/tinkerglass/**` (and the removal of `/data/vendor/tinkerglass/**`, where versions up to 0.3.0 kept it), the boot-trigger files in `/cache/upgrade_test/`, and — only on a Goggles 2, only when `tg adb` or the site's root ADB button is asked — the single marker file `/data/enable_uvc` that its boot reads for the USB mode (plus the network name it writes and immediately puts back). On Goggles 3 the trigger is exactly the two files `tgd` writes. On the N3, `tg adb --persist` writes a third file there (`persist.sh`) and its own log under `/data/local/tmp/`; `tg adb --remove` deletes all four. The separate G2 Pigeon receiver in panel mode writes only the canvas in `/data/local/tmp/odji/` and, in launcher mode, the status file, its temporary copy and the stop command there. The optional N3 Analog receiver (installed only from the N3 page, firmware `01.00.0900`) writes its runtime files as flat entries in `/vendor` (`s2_sdr_daemon`, `s2_usb3_ctl`, `die_probe`, `libodji_loader.so`, `mod_*.so`) plus state under `/data/local/tmp/odji/` and `/data/local/tmp/o/`, staging/backup under `/data/dji/n3analog-*`, and — only for boot auto-start — `/vendor/b.so`, `/vendor/odji_boot.sh` and the MD5-gated 14-byte patch of `/vendor/lib64/gps.default.so` (stock backup kept on device and downloaded; **Remove** restores it). `/system` is never written, and no radio flash or partition write is used. One bounded exception: the network mod creates `/data/misc/wifi/wifi_board_config.ini`, the file the Wi-Fi driver reads at load, only when it is missing (DJI's `dji_network` has not created it yet), as a copy of the stock `/vendor/firmware/wifi_board_ww.ini` (what `dji_network` copies there itself); an existing file is never replaced or changed. | `tgd commit` writes only below the version dir plus `boot.rc`; index paths are validated; `boot.c` writes only the trigger pair; `host/core/src/persist.ts`; `host/core/src/g2root.ts` (the marker path from the contract, the name read back); `mods/analog/web/n3analog.ts`, `n3gps.ts` (contract paths and MD5 gate, stage, remount, verify, kill switch, restore); `mods/network` `board_ini()` (create-if-missing with `link()`, never over an existing file, never the directory); tests |
 | I2 | No code of ours runs in `init`, `dji_sys`, `dji_network`, `adbd`, `dji_upgrade`. | the loader does nothing outside `dji_glasses`; only `tgd` sets `LD_PRELOAD`, only for `dji_glasses`; apps get none; `core.display`'s `read`/`ioctl` interposers are inactive in any process where it was not initialised (`dji_glasses`' children may inherit `LD_PRELOAD`); the boot trigger is one fixed command line that runs in `start_dji_system`'s domain and only calls `setprop` |
 | I3 | Every failure of our code ends with the stock `dji_glasses` running. | `tgd` supervisor; tests |
 | I4 | Missing or unreadable state means "not armed" / "paused". | `tgd boot`; tests |

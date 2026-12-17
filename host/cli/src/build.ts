@@ -10,6 +10,7 @@ import { BUNDLE_SCHEMA, sha256Hex, writeBundle, type BundleMeta, type BundleMod,
 import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import targets from "../../../contract/targets.json" with { type: "json" };
+import { g2AnalogFlags } from "../../core/src/g2analog.ts";
 import { n3HDZeroSources, prepareHDZero } from "./hdzero.ts";
 import { gen, genMod, MOD_CONTRACT } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
@@ -93,19 +94,26 @@ function checkElf(readelf: string, dst: string, name: string) {
 }
 
 // A separate bench executable. No G2 file belongs in a G3 or N3 install.
-export function buildG2Analog(root: string, viewer: boolean) {
-  const { source, rates, maxBuffer, inputTimeoutMs, signalTimeoutMs } = targets.zv900.analog;
+export function buildG2Analog(root: string, viewer: boolean, android = false) {
+  if (viewer && android) throw new Error("The SDL2 viewer needs a Linux build.");
+  const ndk = android ? findNdk() : null;
+  if (android && !ndk) throw new Error(ndkMissing());
+  const tc = ndk && toolchain(ndk);
   const dir = join(root, "mods/analog");
-  const dst = join(root, "out/g2", viewer ? "twglass-g2-view" : "twglass-g2-check");
+  const dst = join(root, "out/g2", android ? "pigeon_sdr_daemon" : viewer ? "twglass-g2-view" : "twglass-g2-check");
   mkdirSync(dirname(dst), { recursive: true });
   const flags = viewer ? execFileSync("pkg-config", ["--cflags", "--libs", "sdl2"], { encoding: "utf8" })
-    .trim().split(/\s+/) : ["-static"];
-  run(process.env.CC || "cc", ["-O3", "-std=gnu11", "-Wall", "-Wextra", "-DCVBS_OUT_YUV",
-    `-DG2_SOURCE=${JSON.stringify(source)}`, `-DG2_RATES=${rates.join(",")}`, `-DG2_MAX_BUFFER=${maxBuffer}`,
-    `-DG2_SIGNAL_MS=${signalTimeoutMs}`, `-DG2_TIMEOUT_MS=${inputTimeoutMs}`,
+    .trim().split(/\s+/) : tc ? [tc.target, "-fPIE", "-pie", "-fstack-protector-strong",
+      "-Wl,-z,relro,-z,now", "-D_FORTIFY_SOURCE=2", "-Wl,--build-id=none"] : ["-static"];
+  run(tc ? tc.cc : process.env.CC || "cc", ["-O3", "-std=gnu11", "-Wall", "-Wextra", "-DCVBS_OUT_YUV",
+    ...g2AnalogFlags(),
     `-DG2_NOTICE=${JSON.stringify(readFileSync(join(dir, "view/LICENSE.OpenDJI"), "utf8"))}`,
-    join(dir, "g2/receiver.c"), join(dir, "view/fm_cvbs_demod.c"),
+    join(dir, "g2/receiver.c"), join(dir, "g2/pigeon.c"), join(dir, "g2/canvas.c"), join(dir, "view/fm_cvbs_demod.c"),
     ...(viewer ? ["-DG2_SDL", join(dir, "g2/display.c")] : []), ...flags, "-lm", "-o", dst]);
+  if (tc) {
+    run(tc.strip, ["--strip-all", dst]);
+    checkElf(tc.readelf, dst, basename(dst));
+  }
   return dst;
 }
 

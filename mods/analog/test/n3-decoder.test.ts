@@ -7,6 +7,7 @@ import { sha256Hex } from "#core/bundle.ts";
 import { n3Decoder } from "../web/n3install.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
 import { ccSanitized, linuxC } from "../../../host/testing.ts";
+import { fmPattern } from "./fm-pattern.ts";
 import { decodedField, pattern, previewFields, recording, verifyPattern, type Format } from "../web/decoder.ts";
 
 const { test, before, after } = linuxC;
@@ -33,12 +34,11 @@ function run(input: Uint8Array, format: Format = "phase8") {
 for (const pal of [false, true]) {
   for (const [hz, ms] of [[rate, captureMs], [apRate, captureMs], [apRate, captureMs * 2]]) {
     test(`N3 native FM-S8 BBD1 ${pal ? "PAL" : "NTSC"} at ${hz} Hz for ${ms} ms`, async () => {
-      const ph = pattern(pal, hz, ms), h = Buffer.alloc(40 + 24);
+      const deltas = fmPattern(pal, hz, ms), h = Buffer.alloc(40 + 24);
       h.write("BBD1");
       h.writeUInt32LE(1, 4);
-      h.writeBigUInt64LE(BigInt(ph.length), 8);
+      h.writeBigUInt64LE(BigInt(deltas.length), 8);
       h.writeUInt32LE(1, 24);
-      const deltas = ph.map((p, i) => Math.round(((p - (ph[i - 1] ?? 0)) << 24 >> 24) * 127 / 128));
       deltas.fill(127, 4000, 4096);
       deltas.fill(128, 4096, 4256);
       const { input, format } = await recording(new Blob([h, deltas]), "bbd");

@@ -100,8 +100,8 @@ typedef struct {
     /* Output framebuffer (ARGB8888, 640 x active_h) */
     uint32_t fb[CVBS_OUT_W * CVBS_OUT_H_MAX];
     int      skip_pixels;      /* track sync, levels and colour burst only between preview captures */
-    uint32_t rendered_rows;    /* caller resets at each field boundary */
 #endif
+    uint32_t rendered_rows;    /* caller resets at each field boundary */
     int      out_h;            /* 240 for NTSC, 288 for PAL */
     uint8_t  line_noise[288];  /* per line drawn: its longest stretch of noise, in 64 samples (4.2 us) */
 
@@ -249,6 +249,10 @@ int fm_cvbs_process_i16_strided(fm_cvbs_demod_t *d, const int16_t *iq, uint32_t 
  * the discriminator reduces to a byte subtraction. Do not mix with the I/Q entry points
  * on one demodulator instance. */
 int fm_cvbs_process_phase8(fm_cvbs_demod_t *d, const uint8_t *ph, uint32_t count);
+
+/* N3 recordings and G2 Pigeon carry signed FM increments, 127 per pi radians.
+ * Already demodulated. Never mix these with absolute phase or I/Q on one instance. */
+int fm_cvbs_process_fms8(fm_cvbs_demod_t *d, const int8_t *src, uint32_t count);
 
 /* Preserve block boundaries, including a leading partial group. */
 #define CVBS_PIECE 2048u

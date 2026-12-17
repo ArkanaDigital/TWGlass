@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
+  import { asset } from "$app/paths";
   import { device } from "#core/contract.ts";
   import { targets } from "#core/targets.ts";
   import { enableAdb } from "#core/usb.ts";
@@ -9,6 +10,7 @@
   import Icon from "./Icon.svelte";
 
   const marker = targets.zv900.root.marker;
+  const receiverSha = import.meta.env.VITE_TG_G2_SHA256;
   let link = $state.raw<Awaited<ReturnType<typeof connectFlight>>>();
   let capture = $state.raw<AbortController>();
   let busy = $state(false), error = $state(""), status = $state("");
@@ -119,6 +121,14 @@
         <summary>What do I need for PC Display?</summary>
         <p class="small muted">Use a desktop browser with WebUSB and H.264 encoding. PC Display sends video only and works on stock firmware without mods.</p>
       </details>
+      {#if receiverSha}
+        <details>
+          <summary>Analog receiver · Bench test</summary>
+          <p class="small muted">For Goggles 2 with an OpenDJI Pigeon stream and display already set up. The TWGlass N3 decoder handles NTSC and PAL. Reception on physical goggles is unverified.</p>
+          <a href={(asset as (p: string) => string)(targets.zv900.analog.pigeon.bundle)} download="pigeon_sdr_daemon">Download Android ARM64 receiver</a>
+          <p class="small muted">SHA-256 <code style="overflow-wrap: anywhere">{receiverSha}</code></p>
+        </details>
+      {/if}
       <details>
         <summary>Standalone tools · Experimental root ADB</summary>
         <p class="small muted">Only for standalone tools on V01.05. Writing <code>{marker}</code> enables diagnostic USB on every boot. DJI’s updater cannot see the goggles until you return to stock mode.</p>

@@ -1,45 +1,77 @@
 # Goggles 2 internal analog bench
 
-Experimental Linux tools for DJI Goggles 2 (ZV900). TWGlass has not verified
-internal analog reception on any G2 firmware. Keep these tools on the bench. They
-run separately from the web installer, G3 runtime, N3 decoder and PC Display.
+The experimental receiver for DJI Goggles 2 (ZV900) uses TWGlass's N3
+FM-S8 decoder with the internal Pigeon stream. TWGlass has tested it with
+synthetic video only. Keep it on the bench. The G3 installer, N3 receiver
+and PC Display remain separate.
 
-## Feasibility
+This model is distinct from DJI FPV Goggles V2. [DJI's compatibility
+note](https://support.dji.com/help/content?customId=01700007228&documentType=&lang=en&paperDocType=ARTICLE&re=US&spaceId=17)
+rules out analog input on stock Goggles 2. Virtual Flight takes H.264
+video and cannot supply the receiver's radio samples.
 
-[DJI's specifications](https://www.dji.com/goggles-2/specs) list 5.725–5.850 GHz
-and a 1920 × 1080 panel per eye at up to 100 Hz. This covers part of the 5.8 GHz
-video band. [DJI's compatibility note](https://support.dji.com/help/content?customId=01700007228&documentType=&lang=en&paperDocType=ARTICLE&re=US&spaceId=17)
-rules out stock analog support on this model. DJI FPV Goggles V2 is a different product.
+## OpenDJI Pigeon input
 
-[OpenG2](https://github.com/unRealityWorks/OpenG2#status) lists analog SDR as
-work in progress. Its firmware status does not establish a usable sample stream
-on V01.05 or V01.14. [HaloOS](https://halo.racecopter.io/) lists P1 analog work in
-development and separately describes an external capture card. Neither provides
-a public G2 radio interface that TWGlass can use here. No OpenG2 code is used
-in this receiver.
+[OpenDJI](https://github.com/LAP87/OpenDJI/pull/68) reported NTSC video from
+the G2 radio. The [first bench report](https://github.com/LAP87/OpenDJI/blob/c27c5437934d34f22fd5c3caf79d50cf0c5248a7/docs/g2-analog.md)
+covered one unit with radio image 10.00.81.84 and measured 4 to 10 frames
+per second. Its [follow-up](https://github.com/LAP87/OpenDJI/pull/69)
+added a full-screen display path and a lower sample rate. TWGlass follows
+the [OpenDJI receiver interface](https://github.com/LAP87/OpenDJI/blob/c27c5437934d34f22fd5c3caf79d50cf0c5248a7/sdr/pigeon_sdr_daemon.c).
+It requires a compatible OpenDJI session with the radio producer and display
+configured separately. The receiver cannot start analog reception on stock
+firmware. It includes no radio image, channel control, display hook or installer.
 
-[OpenDJI's G2 bench guide](https://github.com/LAP87/OpenDJI/blob/main/docs/g2-analog.md)
-reports a first NTSC colour picture on the G2 panels from the goggles' own radio
-on 2026-12-13, with the code public since 2026-12-14
-([pull request](https://github.com/LAP87/OpenDJI/pull/68)). The report covers one
-unit whose radio image is versioned 10.00.81.84, which matches no public
-firmware package. It runs a modified copy of the radio's stock image from RAM,
-and a restore step returns the stock radio. Its stated limits are a channel change of about 30 s,
-4 to 10 frames per second in the first run and periodic noise bands whose fix
-is not yet tested on hardware. TWGlass has not reproduced it and knows of no
-independent confirmation (checked 2026-12-17).
+Build the ARM64 Android receiver with the Android NDK.
 
-That route differs from the one these tools test. There the radio's own
-processor does the FM step and passes phase samples over its internal USB link
-to a program on the goggles. No V4L2 SDR node is involved, so `probe` and
-`check` do not cover it. The [OpenDJI](https://github.com/LAP87/OpenDJI) FM/CVBS
-decoder already in TWGlass takes complex samples. Using that route here would
-need a phase-sample input for the decoder, a reader for that link, enough CPU
-throughput and a supported way to present fields on the panel. The radio image
-derives from DJI's firmware. A digital H.264 input such as
-Virtual Flight cannot supply the radio samples.
+```sh
+./tg dev g2 --android
+```
 
-## Build and test on Linux
+The output is `out/g2/pigeon_sdr_daemon`. A web build with the NDK also offers
+the same file and its SHA-256 in **Goggles 2 → Analog receiver · Bench test**.
+Downloading it does not change the goggles.
+
+Use a single reader. In a prepared session the binary takes the place of
+OpenDJI's host receiver. Its launcher form is
+`-d --ntsc --freq 5804 USB_DEVICE`, with `--pal` or `--auto` for other sources.
+The frequency is reported as metadata only. The reader acknowledges startup
+after claiming the USB input and opening the canvas, allows up to 60 seconds
+for the first samples, updates `analog.status` and accepts `stop` in
+`analog.cmd`. Stopping this process only releases the reader and blanks the
+canvas. The session owner remains responsible for stopping the producer
+and returning to the normal UI.
+
+For foreground use with an active stream, `panel --pigeon USB_DEVICE`
+publishes to the same OpenDJI OSDR canvas until SIGINT, SIGTERM or input
+failure. Supply the exact internal USB device node. The reader checks the
+USB descriptors and submits only bulk input requests. It leaves a busy
+interface alone.
+
+- The default input is signed FM-S8 at 15.36 MS/s. Append `--7m68` for a
+  matching 7.68 MS/s monochrome stream. These are headerless FM increments,
+  distinct from BBD1 containers, phase bytes and I/Q.
+- The decoder keeps incomplete sample groups across USB transfers. A gap
+  over 20 ms restarts sync acquisition. After 100 ms without a valid field
+  the display clears. A two-second input stall ends reception.
+- Two complete fields of the same standard establish lock. The canvas
+  shows 4:3 video with black side bars in a 640 × 360 ARGB surface.
+
+## Check a recording on Linux
+
+```sh
+./tg dev g2
+out/g2/twglass-g2-check check --fms8 < capture.s8
+out/g2/twglass-g2-check frame --fms8 --7m68 < mono.s8 > field.y4m
+./tg dev g2 --viewer
+out/g2/twglass-g2-view view --fms8 < capture.s8
+```
+
+`check` and `frame` require one second of raw samples. The viewer consumes
+input as it arrives. These three commands also accept `--pigeon USB_DEVICE`
+in place of `--fms8` for a live feed.
+
+## Separate Linux V4L2 tests
 
 ```sh
 ./tg dev g2
@@ -71,20 +103,23 @@ time, then a matching C runtime, SDL2 and a working application display.
 - `view` presents each field directly in an SDL window. Escape or closing the
   window exits. A missing signal clears the picture. A stalled input ends the run.
 
-The candidate path and limits come from `zv900.analog` in `contract/targets.json`.
+Without an explicit input, the candidate V4L2 path and limits come from
+`zv900.analog` in `contract/targets.json`.
 The path is a hypothesis. A missing node leaves other driver designs untested.
 The input must already be tuned and support read-only capture of CU8, CS8 or
 CU16LE at 7.68, 15.36 or 20 MS/s. These are test rates. At 15.36 MS/s the raw
-input alone requires 30.72 MB/s for CU8 and 61.44 MB/s for CU16LE. The receiver
+input alone requires 30.72 MB/s for CU8 and 61.44 MB/s for CU16LE. This V4L2 path
 rejects USB SDRs, never sets radio parameters and does not change firmware.
 
 ## Evidence still needed
 
-Linux tests use synthetic FM, a simulated driver and pixel readback on an SDL
-surface. ARM emulation also checked 640 × 240 NTSC and 640 × 288 PAL fields
-and recovery across a signal gap. Emulator timings cannot predict G2 latency.
+Linux tests cover both FM-S8 rates, simulated USB completions, NTSC and
+PAL, loss and recovery, the shared display, launcher commands, V4L2 input
+and SDL pixel readback. With synthetic FM-S8, Linux ARM64 under QEMU and
+x86-64 produced byte-identical Y4M fields for both standards at both rates.
+Emulator timings cannot predict G2 latency.
 
-On a physical unit, verify the firmware version and ABI, then correlate a known
-local source going on and off with the received picture. Check sustained decode
-and display timing, temperature, signal recovery and return to the stock UI.
-Until then there is no on-device analog mode or supported firmware matrix.
+On a physical G2, verify the firmware version and ABI, then correlate a
+known local video source going on and off with the received picture.
+Check colour, sustained display timing, temperature, signal recovery
+and return to the stock UI. No G2 firmware is verified for this receiver.
