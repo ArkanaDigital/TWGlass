@@ -26,6 +26,18 @@
 #define DCF_STEPD  30    /* same, for an ungated fit to count as a step */
 #define DCF_HOT    6u    /* fits after a step that are taken over directly (settling) */
 #define DCF_TAKE   512u  /* segment length: one fit per half line */
+/* N3 01.00.0900: each re-programming of the radio's DC compensation (every 0.5 ms in steady state) shows as a
+ * pulse of 16..24 samples at ~1000 counts on both antennas at once, with the new offset behind it (ring
+ * captures 2026-12-17). The pulse marks the step exactly, so the chunk is cut around it: the samples before
+ * it keep the old DC and the fits behind it follow the settling. FM error over 10 captures, antenna A against
+ * B: 6.65 codes rms before, 2.31 with it, 2.19 with a look-ahead DC. */
+#define DCF_PULSE_X4  12u    /* a pulse sample is further than sqrt(X4 / 4) = 1.7 radii from the DC */
+#define DCF_PULSE_LEN 60u    /* chunk that holds the pulse: it starts 16..34 samples in (lanes round the cut) */
+#define DCF_PULSE_GAP 4096u  /* samples without a pulse search behind one: at most 2 more cuts per 8192 */
+#ifndef DCF_HOT_PA           /* probe spacing while the offset settles: a fit from every chunk's own samples */
+#define DCF_HOT_PA 11u
+#define DCF_HOT_PB 13u
+#endif
 /* Circle tolerances on |z - c|^2 - r^2: r^2 >> SH + ADD. Gate = fit probes (SH - 1 while settling),
  * OFF = step search. ADD is the receiver noise term: noise spreads |z - c|^2 by ~2 r sigma, so at the N3's
  * small carrier (r 15..60 counts, sigma ~1.4) the relative term alone threw out good probes and cut on
@@ -54,6 +66,8 @@ typedef struct {
     uint32_t pp, have, n, nbad, carry, es, en, sp, ng;
     uint32_t r2;                 /* tracked radius^2, 0 = unknown */
     uint32_t hot, raw;           /* fits left that follow directly / chunks left with the gate open */
+    uint32_t rp;                 /* last tracked radius^2: stays known across a step, for the pulse search */
+    uint32_t pz, pq;             /* samples of a pulse still to come / samples until the next pulse search */
 } dcf_t;
 
 static void dcf_reset(dcf_t *st)
@@ -152,6 +166,39 @@ static __attribute__((noinline)) uint32_t dcf_find_step(const uint32_t *src, uin
     return n_samps;
 }
 
+static uint32_t dcf_far(uint32_t w, int32_t cx, int32_t cy, uint32_t lim)
+{
+    int32_t di = (int16_t)(w & 0xffffu) - cx;
+    int32_t dq = (int16_t)(w >> 16) - cy;
+    return ((uint32_t)(di * di) + (uint32_t)(dq * dq) > lim) ? 1u : 0u;
+}
+
+/* A sample of a recalibration pulse: every 16th sample is looked at; further than `lim` from the DC, and so
+ * are two of the samples 4 and 8 before and behind it (noise alone passes ~70 times a second). n_samps = none. */
+static __attribute__((noinline)) uint32_t dcf_find_pulse(const uint32_t *src, uint32_t ws, uint32_t n_samps,
+                                                         int32_t cx, int32_t cy, uint32_t lim)
+{
+    for (uint32_t k = 8u; k + 8u < n_samps; k += 16u) {
+        if (!dcf_far(src[k * ws], cx, cy, lim)) continue;
+        if (dcf_far(src[(k - 8u) * ws], cx, cy, lim) + dcf_far(src[(k - 4u) * ws], cx, cy, lim) +
+            dcf_far(src[(k + 4u) * ws], cx, cy, lim) + dcf_far(src[(k + 8u) * ws], cx, cy, lim) >= 2u) return k;
+    }
+    return n_samps;
+}
+
+/* A chunk that is a recalibration pulse: the DC stays as it is and nothing of it enters a fit; the fits behind
+ * it start afresh and are followed directly. Also for the other antenna of a chunk dcf_update marked (bit 0
+ * of *o_cut): the pulse is on both at the same samples. */
+static __attribute__((noinline)) uint32_t dcf_hold(dcf_t *st, const int32_t *dc_i_q10, const int32_t *dc_q_q10)
+{
+    st->l[0] = 0; st->l[1] = 0; st->l[2] = 0; st->l[3] = 0; st->l[4] = 0;
+    st->sx = 0; st->sy = 0;
+    st->have = 0u; st->n = 0u; st->nbad = 0u; st->carry = 0u; st->sp = 0u; st->ng = 0u;
+    st->r2 = 0u;
+    st->hot = DCF_HOT;
+    return ((uint32_t)(uint16_t)(int16_t)(*dc_i_q10 >> 10)) | ((uint32_t)(uint16_t)(int16_t)(*dc_q_q10 >> 10) << 16);
+}
+
 /* Chord sums over all probes of a chunk, no radius gate (after a step or without a known radius) */
 static __attribute__((noinline)) uint32_t dcf_fit_raw(const uint32_t *src, uint32_t ws, uint32_t n_samps,
                                                       int32_t *ocx, int32_t *ocy)
@@ -178,7 +225,8 @@ static __attribute__((noinline)) uint32_t dcf_fit_raw(const uint32_t *src, uint3
 
 /* Probes the chunk about to be demodulated (n_samps samples, ws words apart), updates the DC estimate
  * and the envelope mean_abs, returns the DC as packed int16 I | Q << 16.
- * *o_cut (optional): != 0 -> demodulate only this many samples with the returned DC, a DC step follows. */
+ * *o_cut (optional): bits 3.. != 0 -> demodulate only this many samples (a multiple of 8) with the returned
+ * DC, a DC step follows; bit 0 -> the chunk is a recalibration pulse: dcf_hold() for the other antenna. */
 static __attribute__((noinline)) uint32_t dcf_update(
     const uint32_t *src, uint32_t ws, uint32_t n_samps, dcf_t *st,
     int32_t *io_dc_i_q10, int32_t *io_dc_q_q10, uint32_t *io_mean_abs, uint32_t *o_cut)
@@ -187,12 +235,35 @@ static __attribute__((noinline)) uint32_t dcf_update(
     uint32_t k = st->carry, n = st->n, nbad = st->nbad, have = st->have, pp = st->pp;
     int32_t px = st->px, py = st->py, sx = st->sx, sy = st->sy;
     uint32_t es = st->es, en = st->en, sp = st->sp, ng = st->ng;
-    uint32_t hot = st->hot, raw = st->raw, r2 = st->r2, tail = 0u;
+    uint32_t hot = st->hot, raw = st->raw, r2 = st->r2, tail = 0u, pre = 0u;
+    if (o_cut && st->rp) {
+        uint32_t c = st->pz;                               /* the rest of a pulse found in the chunk before */
+        if (!c) {
+            if (st->pq > n_samps) st->pq -= n_samps;
+            else {
+                st->pq = 0u;
+                const uint32_t p = dcf_find_pulse(src, ws, n_samps, dci, dcq,
+                                                  st->rp < 0x10000000u ? (st->rp * DCF_PULSE_X4) >> 2 : 0xffffffffu);
+                if (p >= 80u && p < n_samps) {
+                    n_samps = (p - 16u) & ~7u;             /* what is before it: as always, then cut */
+                    st->pz = DCF_PULSE_LEN;
+                    pre = 1u;
+                } else if (p < n_samps) c = (p + 32u) & ~7u;
+            }
+        }
+        if (c) {
+            st->pz = (c > n_samps) ? c - n_samps : 0u;
+            st->pq = DCF_PULSE_GAP;
+            *o_cut = ((c < n_samps) ? c : 0u) | 1u;
+            return dcf_hold(st, io_dc_i_q10, io_dc_q_q10);
+        }
+    }
     /* radius gate: 6 % (12 % while the offset settles), open without a known radius */
     const uint32_t gate = (raw == 0u && r2 != 0u) ? (r2 >> (hot ? DCF_GATE_SH - 1u : DCF_GATE_SH)) + DCF_GATE_ADD
                                                   : 0xffffffffu;
     int64_t l0 = st->l[0], l1 = st->l[1], l2 = st->l[2], l3 = st->l[3], l4 = st->l[4];
-    const uint32_t pa = DCF_PA, pb = DCF_PB;      /* read once: DCF_PA may be a live setting */
+    /* read once: DCF_PA may be a live setting */
+    const uint32_t pa = hot ? DCF_HOT_PA : DCF_PA, pb = hot ? DCF_HOT_PB : DCF_PB;
     for (; k < n_samps; k += (k & 1u) ? pb : pa) {
         uint32_t w = src[k * ws];
         int32_t x = (int16_t)(w & 0xffffu);
@@ -288,10 +359,15 @@ static __attribute__((noinline)) uint32_t dcf_update(
             int32_t mx = sx / (int32_t)ng, my = sy / (int32_t)ng;
             int32_t rr = (int32_t)((sp / ng) << 8) - 2 * (dci * mx + dcq * my) + dci * dci + dcq * dcq;
             if (rr > 0) r2 = (r2 && !hot) ? r2 - (r2 >> 2) + ((uint32_t)rr >> 2) : (uint32_t)rr;
+            if (r2) st->rp = r2;
         }
         l0 = l1 = l2 = l3 = l4 = 0;
         n = 0u; nbad = 0u;
         sx = 0; sy = 0; sp = 0u; ng = 0u;
+    }
+    if (pre) {
+        if (cut) st->pz = 0u;                             /* an earlier step: the pulse is found again behind it */
+        else cut = n_samps;
     }
     if (o_cut) *o_cut = cut;
     st->l[0] = l0; st->l[1] = l1; st->l[2] = l2; st->l[3] = l3; st->l[4] = l4;
