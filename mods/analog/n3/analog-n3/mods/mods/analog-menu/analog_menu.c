@@ -203,7 +203,8 @@ enum {
     AM_RES_APPLY_CLOSE= 4, /* apply & close menu (e.g. exit analog) */
     AM_RES_CLEAN_LOGS = 5, /* trigger safe internal log cleanup */
     AM_RES_SCAN_LOGS  = 6, /* rescan internal log size */
-    AM_RES_SOUND_PREV = 7  /* live audio sample while scrolling pack/volume */
+    AM_RES_SOUND_PREV = 7, /* live audio sample while scrolling pack/volume */
+    AM_RES_EXIT_HDZERO= 8  /* stop the live stream without touching Analog settings */
 };
 
 typedef struct {
@@ -215,6 +216,7 @@ typedef struct {
 
     unsigned pressed;
     int quick, quick_tile;
+    int hdzero;           /* Exit only. The Analog controls cannot tune this receiver. */
     int direct;           /* Up from live video returns there without entering the console. */
     long quick_until, confirm_until;
     int confirm_id;
@@ -1562,9 +1564,10 @@ static am_rect_t am_pop_rect(const am_settings_t *s, int opt_count)
     return r;
 }
 
-static am_rect_t am_quick_rect(void)
+static am_rect_t am_quick_rect(const am_ui_t *ui)
 {
-    return (am_rect_t){AM_EDGE_MGN, AM_TOP_Y + AM_COL_H - 190, AM_FRAME_W - 2*AM_EDGE_MGN, 190};
+    int w = ui->hdzero ? 640 : AM_FRAME_W - 2*AM_EDGE_MGN;
+    return (am_rect_t){(AM_FRAME_W - w)/2, AM_TOP_Y + AM_COL_H - 190, w, 190};
 }
 
 static am_rect_t am_grid_rect(const am_settings_t *s)
@@ -1606,7 +1609,7 @@ static am_rect_t am_effective_cascade_rect(const am_settings_t *s,
 {
     am_rect_t r;
     if (ui->quick) {
-        r = am_quick_rect();
+        r = am_quick_rect(ui);
     } else if (ui->channel_panel || ui->stats) {
         r = am_grid_rect(s);
     } else {
@@ -2050,8 +2053,15 @@ enum { Q_EXIT, Q_SEARCH, Q_BAND, Q_CHANNEL, Q_COUNT };
 static void am_draw_quick(uint32_t *fb, int stride, const am_theme_t *t, const am_settings_t *s,
                           const am_status_t *st, const am_ui_t *ui)
 {
-    am_rect_t r = am_quick_rect();
+    am_rect_t r = am_quick_rect(ui);
     am_draw_glass_box(fb, stride, r, t, am_clampi(t->bg_alpha+s->brightness, 150, 250), t->border, 0);
+    if (ui->hdzero) {
+        am_center(fb, stride, AM_FRAME_W/2, r.y+50, "Exit HDZero?", 3, t->accent);
+        am_center(fb, stride, AM_FRAME_W/2, r.y+99, ui->toast[0] ? ui->toast : "Return to DJI O4", 1, t->text);
+        int x = am_keycap(fb, stride, t, r.x+140, r.y+150, "OK", ui->confirm_until ? "Confirm" : "Exit");
+        am_keycap(fb, stride, t, x, r.y+150, "BACK", "Cancel");
+        return;
+    }
     int pending = ui->chan_band != s->band || ui->chan_ch != s->channel;
     char channel[16], freq[24], signal[24];
     snprintf(channel, sizeof channel, "%d", ui->chan_ch+1);
@@ -2564,7 +2574,12 @@ static void am_open_channels(am_ui_t *ui, const am_settings_t *s, int quick, lon
     ui->toast[0] = 0;
 }
 
-static void am_open_session(am_ui_t *ui, const am_settings_t *s, int key, long ms)
+static int am_hdzero(const am_status_t *st)
+{
+    return !strcmp(st->die, "Sparrow2-HDZero-RX");
+}
+
+static void am_open_session(am_ui_t *ui, const am_settings_t *s, const am_status_t *st, int key, long ms)
 {
     /* Left opens Home in either mode. OK remains a shortcut into Analog FPV. */
     int analog = s->mode && key != TG_KEY_LEFT_CODE;
@@ -2577,6 +2592,13 @@ static void am_open_session(am_ui_t *ui, const am_settings_t *s, int key, long m
     ui->confirm_until = 0;
     ui->quick = ui->channel_panel = ui->stats = 0;
     ui->toast[0] = 0;
+    ui->hdzero = am_hdzero(st);
+    if (ui->hdzero) {
+        ui->direct = ui->quick = 1;
+        ui->quick_tile = Q_EXIT;
+        ui->quick_until = ms + AM_QUICK_IDLE_MS;
+        return;
+    }
     if (results) {
         am_open_channels(ui, s, 0, ms);
         return;  /* Keep the original Back destination. */
@@ -2660,7 +2682,8 @@ static int am_confirm(am_ui_t *ui, int id, long ms)
         ui->toast[0] = 0;
         return 1;
     }
-    am_toast(ui, id == R_MODE ? "Press OK again to exit Analog" :
+    am_toast(ui, ui->hdzero ? "Press OK again to exit HDZero" :
+                 id == R_MODE ? "Press OK again to exit Analog" :
                  id == R_SEARCH ? "Search interrupts video. Press OK again" :
                  "Press OK again to clear internal logs");
     ui->confirm_id = id;
@@ -2705,6 +2728,22 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
     if (key != TG_KEY_OK_CODE) {
         ui->confirm_until = 0;
         ui->toast[0] = 0;
+    }
+    if (ui->hdzero != am_hdzero(st)) return AM_RES_CLOSE;
+    if (ui->hdzero) {
+        if (key == TG_KEY_BACK_CODE || key == 1) {
+            ui->tick_kind = 3;
+            return AM_RES_CLOSE;
+        }
+        if (key != TG_KEY_OK_CODE) return AM_RES_NONE;
+        if (st->armed) {
+            ui->confirm_until = 0;
+            am_toast(ui, "Aircraft armed");
+            return AM_RES_NONE;
+        }
+        ui->tick_kind = 2;
+        ui->quick_until = now_ms + AM_QUICK_IDLE_MS;
+        return am_confirm(ui, R_MODE, now_ms) ? AM_RES_EXIT_HDZERO : AM_RES_NONE;
     }
     if (!ui->stats && !ui->channel_panel && !ui->quick &&
         (key == TG_KEY_LEFT_CODE || key == TG_KEY_RIGHT_CODE)) {
@@ -3243,11 +3282,20 @@ static int g_panel_valid;
 static time_t g_theme_mtime;
 static pthread_mutex_t g_state_mtx = PTHREAD_MUTEX_INITIALIZER;
 static int g_open_key;
+static void am_read_status(am_status_t *out);
+static int am_live_analog_active(void);
 
 /* sdr-view owns the shortcuts. Publish the requested page and the existing
  * menu flag under the same lock so the worker cannot open the wrong page. */
 ODJI_MOD_API_EXPORT void odji_analog_menu_open(int key)
 {
+    /* HDZero can be waiting for signal with no video surface yet. Leave
+     * ordinary Back presses on DJI's home screen alone. */
+    if (key == TG_KEY_BACK_CODE && !am_live_analog_active()) {
+        am_status_t st = {0};
+        am_read_status(&st);
+        if (!am_hdzero(&st)) return;
+    }
     pthread_mutex_lock(&g_state_mtx);
     /* A zero key reports the end of the scan card. Leave web scans alone. */
     if (!key && !g_ui.scan_running) {
@@ -3559,6 +3607,17 @@ static void am_spawn_log_job(int do_clean)
 
 static void am_handle_result(int r)
 {
+    /* A web start/stop can race the one-second status refresh. Never send
+     * a command or persist a channel from the previous receiver. */
+    if (r == AM_RES_EXIT_HDZERO || r == AM_RES_APPLY || r == AM_RES_APPLY_CLOSE) {
+        am_status_t st = {0};
+        am_read_status(&st);
+        if (g_ui.hdzero != am_hdzero(&st)) {
+            unlink(AM_FLAG_ON);
+            return;
+        }
+        if (r == AM_RES_EXIT_HDZERO && !st.armed) am_append_cmd("set-mode digital");
+    }
     if (r == AM_RES_SOUND_PREV) {
         if (g_sound_preview && g_ui.preview_vol > 0)
             g_sound_preview(g_ui.preview_pack, g_ui.preview_vol, 1);
@@ -3568,7 +3627,7 @@ static void am_handle_result(int r)
         int k = g_ui.tick_kind - 1; /* 0 move, 1 confirm, 2 back */
         g_sound_tick(k);
     }
-    if (r == AM_RES_CLOSE) {
+    if (r == AM_RES_CLOSE || r == AM_RES_EXIT_HDZERO) {
         unlink(AM_FLAG_ON);
         am_log("back -> close");
     } else if (r == AM_RES_THEME_PREV) {
@@ -3918,11 +3977,11 @@ static void *am_worker(void *arg)
             int live_analog = am_live_analog_active();
             g_set.mode = live_analog ? 1 : 0;
             /* Adopt the channel the daemon streams (Search / auto-lock) so the next Apply keeps it */
-            if (am_adopt_channel(&g_set, &g_st)) am_write_conf();
+            if (!am_hdzero(&g_st) && am_adopt_channel(&g_set, &g_st)) am_write_conf();
             am_scan_themes();
             am_scan_backgrounds();
             am_load_theme(g_set.theme_idx);
-            am_open_session(&g_ui, &g_set, g_open_key, ms);
+            am_open_session(&g_ui, &g_set, &g_st, g_open_key, ms);
             g_open_key = 0;
             g_menu_rev++;
             g_on = 1;
@@ -3964,7 +4023,10 @@ static void *am_worker(void *arg)
                 g_menu_rev++;
             }
             /* The newly tuned channel can arrive after the first video frame. */
-            if ((g_ui.scan_running || g_ui.channel_panel) && next_st.link &&
+            if (g_ui.hdzero != am_hdzero(&next_st)) {
+                unlink(AM_FLAG_ON);
+                on = g_on = 0;
+            } else if ((g_ui.scan_running || g_ui.channel_panel) && next_st.link &&
                 (!g_st.link || next_st.tuned_band != g_st.tuned_band || next_st.tuned_ch != g_st.tuned_ch ||
                  strcmp(next_st.scan_mask, g_st.scan_mask))) {
                 if (am_scan_result(&g_ui, &g_set, &next_st)) am_write_conf();
@@ -4030,7 +4092,7 @@ static void *am_worker(void *arg)
                     g_menu_rev++;
                     pthread_mutex_unlock(&g_state_mtx);
                     am_handle_result(r);
-                    if (r == AM_RES_CLOSE || r == AM_RES_APPLY_CLOSE) {
+                    if (r == AM_RES_CLOSE || r == AM_RES_APPLY_CLOSE || r == AM_RES_EXIT_HDZERO) {
                         on = g_on = 0;
                         break;
                     }

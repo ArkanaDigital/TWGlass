@@ -36,8 +36,24 @@ typedef struct {
     int busy, stream, panel;
 } result_t;
 
+static int continuous, requested_stop, disconnected;
 static int finished(const result_t *r) {
-    return r->deadline && (hdz_stop || hdz_mono_us() >= r->deadline);
+    return hdz_stop || __atomic_load_n(&disconnected, __ATOMIC_RELAXED) || (r->deadline && hdz_mono_us() >= r->deadline) ||
+           __atomic_load_n(&r->busy, __ATOMIC_RELAXED);
+}
+
+// Only the reader checks the controller, including during RF setup. Each
+// invocation gets its own working directory, so a late Stop cannot cancel
+// a new session. A closed ADB output must also release the receiver.
+static int controller_gone(uint64_t now) {
+    static uint64_t next;
+    if (!continuous || now < next) return 0;
+    next = now + N3_IDLE_MS * 1000u;
+    struct pollfd out = { .fd = STDOUT_FILENO };
+    requested_stop = access(N3_STOP_FILE, F_OK) == 0;
+    if (!requested_stop && poll(&out, 1, 0) <= 0) return 0;
+    __atomic_store_n(&disconnected, 1, __ATOMIC_RELAXED);
+    return 1;
 }
 
 // Call only after the equalizer has delivered its final callback.
@@ -57,7 +73,7 @@ static void picture(void *ctx, const uint8_t *cells, size_t n, const hdz_mode_t 
         r->frames++;
         // The source sets the cadence. Never hold a live frame to pace a replay.
         if (r->stream && r->panel) {
-            r->busy = hdz_n3_frame(&r->display, dst, m->w, m->h);
+            __atomic_store_n(&r->busy, hdz_n3_frame(&r->display, dst, m->w, m->h), __ATOMIC_RELAXED);
             if (!r->busy) __atomic_store_n(&r->last_picture, hdz_mono_us(), __ATOMIC_RELAXED);
         }
         return;
@@ -110,9 +126,14 @@ static int read_block(FILE *in, void *dst, size_t n, const result_t *r) {
     size_t got = 0;
     while (got < n) {
         uint64_t now = hdz_mono_us();
-        if (hdz_stop || now >= r->deadline) return -1;
-        int ms = (r->deadline - now + 999) / 1000;
-        if (poll(&fd, 1, ms < N3_IDLE_MS ? ms : N3_IDLE_MS) <= 0) return -1;
+        if (hdz_stop || controller_gone(now) || (r->deadline && now >= r->deadline)) return -1;
+        int ms = N3_IDLE_MS;
+        if (r->deadline && r->deadline - now < N3_IDLE_MS * 1000u)
+            ms = (int)((r->deadline - now + 999) / 1000);
+        if (poll(&fd, 1, ms) <= 0) {
+            controller_gone(hdz_mono_us());
+            return -1;
+        }
         ssize_t bytes = read(fd.fd, (uint8_t *)dst + got, n - got);
         if (!bytes && !got) return 0;
         if (bytes <= 0) return -1;
@@ -215,20 +236,38 @@ static int replay_symbols(FILE *in, size_t remaining, hdz_frontend_t *fe, result
     uint32_t previous = 0;
     int have_previous = 0;
     while (remaining && !finished(r)) {
-        size_t n = sizeof packets;
+        // A pipe can close between any two symbols, even inside a USB batch.
+        size_t n = r->stream ? sizeof packets[0] : sizeof packets;
         if (n > remaining) n = remaining;
-        if (fread(packets, 1, n, in) != n) return -1;
+        int got = read_block(in, packets, n, r);
+        if (!got && have_previous) return 0;
+        if (got != 1) return -1;
         remaining -= n;
         for (size_t i = 0; i < n / sizeof packets[0]; ++i) {
             const struct s2_hdz_sym_pkt *p = &packets[i];
             // Newer G3 captures carry antenna telemetry in the reserved word.
             if (p->magic != S2_HDZ_SYM_PKT_MAGIC || p->ph > 3 || (p->flags & ~flags) ||
-                p->inner_q15 > 32768 || !isfinite(p->band_pwr) || p->band_pwr < 0 ||
-                (have_previous && !(p->flags & S2_HDZ_SYM_FLAG_LOCK_RESET) && p->sym_idx != previous + 1u))
-                return -1;
+                p->inner_q15 > 32768 || !isfinite(p->band_pwr) || p->band_pwr < 0) return -1;
+            uint8_t state = p->flags;
+            int gap = have_previous && !(state & S2_HDZ_SYM_FLAG_LOCK_RESET) && p->sym_idx != previous + 1u;
+            if (gap && !r->stream) return -1;
+            if (r->stream) {
+                ++r->packets;
+                r->pairs += HDZ_T;
+                r->gaps += gap;
+                // The symbol frontend is synchronous. Drop partial cells and
+                // stale video before passing the first symbol of the new run.
+                if (have_previous && (gap || (state & S2_HDZ_SYM_FLAG_LOCK_RESET) ||
+                    (r->last_picture && hdz_mono_us() >= r->last_picture + N3_IDLE_MS * 1000u))) {
+                    release_picture(r);
+                    if (r->busy) return 0;
+                    ++r->resets;
+                    state |= S2_HDZ_SYM_FLAG_LOCK_RESET;
+                }
+            }
             previous = p->sym_idx;
             have_previous = 1;
-            hdz_frontend_push_s2_pkt(fe, p->sym_idx, p->ph, p->flags, p->inner_q15, p->evm_q15,
+            hdz_frontend_push_s2_pkt(fe, p->sym_idx, p->ph, state, p->inner_q15, p->evm_q15,
                                      p->band_pwr, p->dl_iq, p->nib, picture, r);
         }
     }
@@ -238,6 +277,8 @@ static int replay_symbols(FILE *in, size_t remaining, hdz_frontend_t *fe, result
 static int replay(FILE *in, size_t bytes, format_t fmt, unsigned rate, hdz_band_t band,
                   result_t *r, hdz_status_t *status) {
     struct iqp_frame_hdr resume = {0};
+    enum { RESET_LIMIT = N3_BENCH_MS / N3_IDLE_MS };
+    uint64_t recent[RESET_LIMIT] = {0};
     int rc;
     for (;;) {
         hdz_frontend_t *fe = hdz_frontend_create(rate, 0.0, 8, band);
@@ -260,11 +301,14 @@ static int replay(FILE *in, size_t bytes, format_t fmt, unsigned rate, hdz_band_
         if (rc != 1) break;
         release_picture(r);
         if (finished(r) || r->busy) return 0;
-        // Bound thread and buffer churn even if every packet reports loss.
-        if (r->resets >= N3_BENCH_MS / N3_IDLE_MS) {
+        // Bound reset churn in a rolling window. Occasional losses over a
+        // long run must not exhaust a lifetime quota.
+        uint64_t now = hdz_mono_us(), *slot = &recent[r->resets % RESET_LIMIT];
+        if (*slot && now - *slot < N3_BENCH_MS * 1000u) {
             fprintf(stderr, "HDZero replay: too many IQ44 stream resets\n");
             return -1;
         }
+        *slot = now;
         ++r->resets;
     }
     if (!r->stream && ((!finished(r) && fgetc(in) != EOF) || ferror(in))) return -1;
@@ -313,12 +357,14 @@ static int remove_fifo(const struct stat *created) {
 }
 
 static int request_live(int reader) {
-    static const char request[] = "hdzero-live\n";
+    const char *request = continuous ? "hdzero-continuous\n" : "hdzero-live\n";
+    const size_t len = strlen(request);
+    if (controller_gone(hdz_mono_us())) return -1;
     int cmd = open(N3_COMMANDS, O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (cmd < 0) return -1;
     struct stat st;
     int sent = !fstat(cmd, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1 && !hdz_stop &&
-               write(cmd, request, sizeof request - 1) == sizeof request - 1;
+               write(cmd, request, len) == (ssize_t)len;
     if (close(cmd) || !sent) return -1;
 
     // The daemon can take longer to prepare the receiver than the entire
@@ -327,7 +373,7 @@ static int request_live(int reader) {
     uint64_t end = hdz_mono_us() + N3_SETUP_MS * 1000u;
     while (!hdz_stop) {
         uint64_t now = hdz_mono_us();
-        if (now >= end) break;
+        if (now >= end || controller_gone(now)) break;
         int ms = (end - now + 999) / 1000;
         int ready = poll(&fd, 1, ms < N3_IDLE_MS ? ms : N3_IDLE_MS);
         if (ready) return ready > 0 && !hdz_stop && (fd.revents & POLLIN) ? 0 : -1;
@@ -355,7 +401,8 @@ static FILE *open_live(struct stat *created) {
 }
 
 int main(int argc, char **argv) {
-    int live = argc == 2 && !strcmp(argv[1], "--live");
+    continuous = argc == 3 && !strcmp(argv[1], "--live") && !strcmp(argv[2], "--continuous");
+    int live = continuous || (argc == 2 && !strcmp(argv[1], "--live"));
     char *live_args[] = { argv[0], "narrow", "iqp", "15360000", "-", "-", "--panel", NULL };
     if (live) {
         argc = sizeof live_args / sizeof live_args[0] - 1;
@@ -377,7 +424,7 @@ int main(int argc, char **argv) {
     if (!rate) return fail("unsupported sample rate for this band and format");
 
     int stream = !strcmp(argv[4], "-");
-    if (stream && fmt != IQP) return fail("stdin requires Narrow IQ44 packets");
+    if (stream && fmt == CS16) return fail("stdin requires Narrow IQ44 or Sparrow2 symbol packets");
     size_t unit = fmt == SYMBOLS ? sizeof(struct s2_hdz_sym_pkt) : fmt == IQP ? 1 : 2 * sizeof(int16_t);
     size_t bytes = SIZE_MAX;
     FILE *in = stdin;
@@ -411,8 +458,10 @@ int main(int argc, char **argv) {
     }
     hdz_blocks_init();
     struct stat fifo;
-    if (live && !(in = open_live(&fifo)))
+    if (live && !(in = open_live(&fifo))) {
+        if (requested_stop) { puts("{\"stopped\":true}"); return 0; }
         return fail(hdz_stop ? "N3 live setup cancelled" : "cannot start N3 live IQP stream");
+    }
     hdz_status_t status = {0};
     // DJI's services keep the N3's four cores busy. At nice 0 the decoder fell
     // behind the sample clock in some sessions and never caught up (bench
@@ -420,7 +469,7 @@ int main(int argc, char **argv) {
     if (live) setpriority(PRIO_PROCESS, 0, -15);
     decoder_start(&r.worker);
     double start = now_ms();
-    if (stream) r.deadline = hdz_mono_us() + N3_BENCH_MS * 1000u;
+    if (stream && !continuous && fmt == IQP) r.deadline = hdz_mono_us() + N3_BENCH_MS * 1000u;
     int invalid = replay(in, bytes, fmt, rate, band, &r, &status);
     double elapsed = now_ms() - start;
     // Closing the presenter clears last_picture. A frame from before a loss
@@ -442,7 +491,12 @@ int main(int argc, char **argv) {
     if (live && remove_fifo(&fifo)) invalid = 1;
     if (fclose(in)) invalid = 1;
     int rc = 0;
-    if (live && hdz_stop) rc = fail("N3 live preview cancelled");
+    if (requested_stop && !r.busy && !invalid) {
+        printf("{\"stopped\":true,\"frames\":%u,\"published\":%u,\"gaps\":%u,\"packets\":%u}\n",
+               r.frames, r.published, r.gaps, r.packets);
+        return 0;
+    }
+    if (live && (hdz_stop || disconnected)) rc = fail("N3 live preview cancelled");
     else if (invalid) rc = fail(stream ? "invalid, stalled or truncated stream" : "invalid or truncated recording");
     else if (probe) {
         // A short N3 capture can acquire pilots before a full picture fits.
@@ -460,7 +514,7 @@ int main(int argc, char **argv) {
     }
     // Preserve the counters even when a stream breaks after the first picture.
     if ((!rc || (stream && !hdz_stop)) && !probe) {
-        double input_ms = (fmt == SYMBOLS ? (bytes / unit) * HDZ_T : r.pairs) * 1000.0 / rate;
+        double input_ms = (fmt == SYMBOLS && !stream ? (bytes / unit) * HDZ_T : r.pairs) * 1000.0 / rate;
         char evm[32] = "null";
         if (isfinite(status.evm_db)) snprintf(evm, sizeof evm, "%.2f", status.evm_db);
         printf("{\"width\":%d,\"height\":%d,\"mode\":\"%s\",\"frames\":%u,\"dropped\":%" PRIu64

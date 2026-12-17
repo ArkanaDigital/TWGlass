@@ -15,8 +15,8 @@ The test is limited to firmware 01.00.0900, build 29024.
 | G3, build 38460 | Operator confirmed video on L4 with CPU and RF Band set to Narrow. Earlier 540p90 Wide worked on CPU and DSP. | Check the new Auto fallback and the appearance of the Select Aircraft tile. |
 | N3 display | The operator saw a moving synthetic pattern and the DJI wallpaper on exit. The eight-second replay submitted 235 pictures. | Live camera input and sustained delivery. |
 | N3 recorded radio | A contiguous 4.67 ms region of one L4 capture yielded Narrow prefix and pilot lock with a shorter acquisition window. No complete frame. | Never concatenate snapshots. |
-| N3 live stream | Four consecutive eight-second sessions carried 8.00 s of samples in 8.00 s with no gap, reset or skipped packet, then returned to DJI on the original channel. No transmitter was on. See the [bench record](safety.md#n3-hdzero-continuous-receiver). | Lock and pictures from the VTX. |
-| Linux host | The IQ44 feeder sent 384 packets with a deliberate sequence gap. The decoder reset once and submitted 11 synthetic 540p60 pictures. The CLI also distinguished a lost picture from a recovered picture in eight-second simulations. | The physical radio, USB path and panel together with a VTX. |
+| N3 live stream | Four consecutive eight-second sessions carried 8.00 s of samples in 8.00 s with no gap, reset or skipped packet, then returned to DJI on the original channel. No transmitter was on. See the [bench record](safety.md#n3-hdzero-continuous-receiver). | Continuous operation, stop controls and pictures from the VTX. |
+| Linux host | The IQ44 feeder sent 384 packets with a deliberate sequence gap. The decoder reset once and submitted 11 synthetic 540p60 pictures. A longer FIFO simulation submitted 5,004 pictures and a fresh frame after 125 seconds. See the [host test notes](safety.md#n3-hdzero-continuous-receiver). | The physical radio, USB path and panel together with a VTX. |
 
 The G3 currently runs the tile build with CPU/Narrow. Commit `1ea61f0`
 also changes CPU Auto to try the other bandwidth after three seconds
@@ -27,9 +27,9 @@ G3 HDZero is opt-in in the beta picker. From the channel list, push
 The [N3 web bench test](../mods/hdzero/README.md#n3-live-receiver-bench-test)
 uses the same CPU and Narrow path as the CLI. Test switching from Analog
 to the combined receiver and back on hardware. Check that boot and picture
-preferences survive. A separate N3 DSP receiver would need to feed HDZero
-symbols into the decoder and pass the same lock and recovery checks before
-offering the option. The existing Analog DSP processes FM.
+preferences survive. The decoder now accepts [S2SYM on stdin](../mods/hdzero/README.md#n3-bench-replay)
+at 17 MS/s Narrow or 27 MS/s Wide. The N3 radio still needs a source of HDZero
+symbols and the same lock and recovery checks. The Analog DSP processes FM.
 
 ## Reproduce the N3 work offline
 
@@ -39,15 +39,14 @@ Android NDK, ARM embedded GCC, Node and the workspace dependencies.
 ```sh
 ./tg dev n3-hdzero --receiver --json
 pnpm typecheck
-pnpm exec tsx --test host/cli/test/hdzero.test.ts mods/hdzero/test/n3*.test.ts
+pnpm exec tsx --test host/cli/test/hdzero.test.ts mods/hdzero/test/n3*.test.ts mods/analog/test/n3-menu.test.ts
 ```
 
 The build produces `out/n3/hdzero-decode` and
 `out/n3/hdzero-receiver/manifest.json`. It does not install anything.
-Only `s2_ap_hook_cp.bin` and `s2_sdr_daemon` differed from the 34-file
-standard receiver in the bench comparison. The radio binary is 23,516
-bytes against the 24,576-byte build limit. The website ships both N3
-variants. Analog alone remains the default.
+The website ships both N3 variants. Analog alone remains the default.
+Use a matching receiver and decoder for continuous mode. The earlier
+eight-second receiver lacks the `hdz_continuous=1` capability.
 
 For the optional end-to-end test, set `HDZ_TEST_540P60` to a generated
 15.36 MS/s little-endian CS16 Narrow test card lasting at least 205 ms.
@@ -83,6 +82,11 @@ the build cache. See [the generator and timing notes](safety.md#n3-hdzero-file-d
   dropped frames. A fresh picture at exit cannot establish smooth motion
   across the whole session.
   Keep raw captures, identifiers and private logs out of Git.
+- [ ] **Verify continuous mode over USB.** Keep the bench setup above.
+  Choose **Start HDZero**, confirm motion beyond eight seconds, then use
+  **Stop HDZero**. Repeat with **Back → OK → OK** on N3, including while
+  waiting for the first picture. Test `./tg dev n3-hdzero --live --bench --continuous`
+  and stop with Ctrl+C. Check DJI recovery after each run.
 - [ ] **Verify recovery.** Seen after every bench session, also when the
   reader went away during setup or mid-stream: FIFO and SHM3 presenter
   released and two fresh DJI status readings on the original channel.

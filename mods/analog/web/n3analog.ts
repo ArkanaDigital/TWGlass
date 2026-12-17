@@ -357,6 +357,8 @@ export function n3VideoStatus({ running, status, switching }: Pick<AnalogState, 
   if (!running) return { label: "Receiver stopped", mode: null, live: false, channel: undefined };
   if (status.die === "Stock-O4-Digital")
     return { label: "DJI O4", mode: "DJI" as const, live: false, channel: undefined };
+  if (status.die === "Sparrow2-HDZero-RX")
+    return { label: "HDZero", mode: "HDZero" as const, live: false, channel: undefined };
   const live = status.link === 1;
   if (status.die !== "Sparrow2-Analog-RX" && !status.ant_active && !live)
     return { label: "Waiting for receiver…", mode: null, live: false, channel: undefined };
@@ -368,6 +370,7 @@ export function n3RuntimeBlock(state: Pick<AnalogState, "switching" | "running" 
   if (state.switching) return "Switching video source. Wait for the goggles to finish.";
   if (!state.running) return state.killSwitch ? "Enable Start at power-on below to allow manual starts." : "";
   const video = n3VideoStatus(state);
+  if (video.mode === "HDZero") return "Stop HDZero before stopping the receiver.";
   return video.mode === "DJI" || video.live ? "" : "Return to DJI O4 before stopping the receiver.";
 }
 

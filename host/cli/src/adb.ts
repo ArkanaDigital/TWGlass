@@ -1,6 +1,6 @@
 // Device over the system `adb` binary (platform-tools). Works next to a
 // running adb server and `adb shell` in another terminal.
-import { execFile, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,6 +42,20 @@ export class AdbDevice implements Device {
     this.serial = serial;
     this.sel = serial ? ["-s", serial] : [];
     this.label = serial ? `adb ${serial}` : "adb";
+  }
+
+  // Keep the reader alive across terminal Ctrl+C. The caller sends Stop over
+  // a second shell and needs this shell's exit marker before removing files.
+  supervisedShell(cmd: string): Promise<ShellResult> {
+    return new Promise((resolve, reject) => {
+      const child = spawn(ADB, [...this.sel, "shell", wrapRc(cmd)], {
+        detached: true, stdio: ["ignore", "pipe", "ignore"],
+      });
+      let output = "";
+      child.stdout.setEncoding("utf8").on("data", chunk => { output = (output + chunk).slice(-65536); });
+      child.on("error", reject);
+      child.on("close", () => resolve(parseRc(output)));
+    });
   }
 
   async sh(cmd: string): Promise<ShellResult> {

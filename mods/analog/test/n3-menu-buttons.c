@@ -107,6 +107,19 @@ int main(void)
     now += 70;
     event(TG_KEY_BACK_CODE, 0);
     assert(calls == 5 && opened == TG_KEY_BACK_CODE);
+    /* While waiting for the first frame, only forward short Back to the
+     * menu callback. It decides whether the HDZero receiver is active. */
+    live = 0;
+    event(TG_KEY_BACK_CODE, 1);
+    now += 70;
+    event(TG_KEY_BACK_CODE, 0);
+    assert(calls == 6 && opened == TG_KEY_BACK_CODE);
+    menu = 1;
+    event(TG_KEY_BACK_CODE, 1);
+    menu = 0;
+    now += 70;
+    event(TG_KEY_BACK_CODE, 0);
+    assert(calls == 6);
     close(keys[0]);
     close(keys[1]);
     return 0;

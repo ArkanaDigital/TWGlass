@@ -236,6 +236,7 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, benchIQ
     "-DN3_HDZERO_IQP", "-I", join(root, "mods/hdzero/n3"),
     `-DN3_IQP_FIFO=${JSON.stringify(replay.fifo)}`, `-DN3_CHANNEL_MHZ=${replay.channelMHz}`,
     `-DN3_SETUP_MS=${replay.setupMs}`, `-DN3_BENCH_MS=${targets.zv300.analog.decoder.panel.benchMs}`,
+    `-DN3_STALLED_MS=${replay.stalledMs}`,
   ] : [];
   rmSync(tmp, { recursive: true, force: true });
   rmSync(dstDir, { recursive: true, force: true });

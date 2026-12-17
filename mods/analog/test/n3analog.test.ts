@@ -39,6 +39,9 @@ test("N3 hides stale video after Stop and return to DJI, but keeps the channel o
   assert.equal(stock.live, false);
   assert.equal(stock.channel, undefined);
   assert.equal(stock.mode, "DJI");
+  const hd = { ...state, switching: false, killSwitch: false, status: { ...status, die: "Sparrow2-HDZero-RX" } };
+  assert.deepEqual(n3VideoStatus(hd), { label: "HDZero", mode: "HDZero", live: false, channel: undefined });
+  assert.match(n3RuntimeBlock(hd), /Stop HDZero/);
   const stopped = n3VideoStatus({ running: false, status });
   assert.equal(stopped.live, false);
   assert.equal(stopped.channel, undefined);

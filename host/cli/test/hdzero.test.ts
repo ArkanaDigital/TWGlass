@@ -39,6 +39,12 @@ test("N3 live reception requires an explicit bench session separate from builds 
     await commands[cmd].run({ cmd, flags: new Map(flags.map(f => [f, true as const])), pos, json: false }, () => {});
   }, reason);
   await reject(["live"], [], /--bench/);
+  await reject(["continuous"], [], /tg dev n3-hdzero/);
+  await reject(["live", "continuous"], [], /--bench/);
+  await reject(["live", "bench", "symbols"], [], /tg dev n3-hdzero/);
+  await reject(["symbols"], ["narrow", "17000000", "input.iqp"], /tg dev n3-hdzero/);
+  await reject(["symbols"], ["narrow", "15360000", "-"], /17 MS/);
+  await reject(["symbols"], ["wide", "17000000", "-"], /27 MS/);
   await reject(["bench"], [], /tg dev n3-hdzero/);
   await reject(["live", "bench", "receiver"], [], /tg dev n3-hdzero/);
   await reject(["live", "bench", "panel"], [], /tg dev n3-hdzero/);

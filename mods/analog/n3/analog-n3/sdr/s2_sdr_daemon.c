@@ -1745,7 +1745,7 @@ static void write_analog_status_now(int link, s32 signal_db, u32 frames, u32 upt
     p = buf_str(p, "recording="); p = buf_u64(p, (u64)(__atomic_load_n(&g_dvr_recording, __ATOMIC_ACQUIRE) ? 1 : 0)); p = buf_str(p, "\n");
     const char *die = rf_hk ? "Sparrow2-Analog-RX\n" : "Stock-O4-Digital\n";
 #ifdef N3_HDZERO_IQP
-    p = buf_str(p, "hdz_iqp=1\n");
+    p = buf_str(p, "hdz_iqp=1\nhdz_continuous=1\n");
     if (__atomic_load_n(&g_hdz_fifo, __ATOMIC_ACQUIRE) >= 0) die = "Sparrow2-HDZero-RX\n";
 #endif
     p = buf_str(p, "die=");       p = buf_str(p, die);
@@ -4865,7 +4865,7 @@ static void hdz_log(const char *stage, u64 a, s64 b)
     out_str(line);
 }
 
-static void hdz_live(sdr_cmd_cursor *cursor, u64 t_start, u32 frames)
+static void hdz_live(sdr_cmd_cursor *cursor, u64 t_start, u32 frames, int continuous)
 {
     int fifo = hdz_fifo_open();
     if (fifo < 0) { hdz_log("no reader fifo", 0, fifo); return; }
@@ -4920,10 +4920,15 @@ static void hdz_live(sdr_cmd_cursor *cursor, u64 t_start, u32 frames)
     g_hdz_skipped = 0u;
     mset(g_hdz_why, 0, sizeof g_hdz_why);
     const u64 began = now_us();
-    deadline = began + N3_BENCH_MS * 1000ULL;
+    deadline = began + (continuous ? N3_STALLED_MS : N3_BENCH_MS) * 1000ULL;
     for (; !g_hdz_drop && !hdz_cancelled(journal, cursor, deadline); ++epoch) {
         if (!(epoch & 31u)) write_analog_status(0, -110, frames, (u32)((now_us() - t_start) / 1000000ULL));
+        const u32 skipped = g_hdz_skipped;
         if (s2_cmd_stream_to_ring(fd, CMD_HDZ_IQP, HDZ_WIRE_TOTAL, 0, 0, 0, &rsp, 3000)) break;
+        // Only progress extends a continuous session. A hung decoder can
+        // leave its FIFO open while every full packet gets skipped.
+        if (continuous && g_hdz_skipped - skipped < HDZ_PACKETS)
+            deadline = now_us() + N3_STALLED_MS * 1000ULL;
     }
     hdz_log("stream epochs, ms", epoch, (s64)((now_us() - began) / 1000ULL));
     if (g_hdz_drop) hdz_log("pipe write ended the stream, bytes waiting, result", g_hdz_used, g_hdz_wrote);
@@ -5125,9 +5130,9 @@ int c_main(int argc, char **argv)
                         char saved = *nl;
                         *nl = 0;
 #ifdef N3_HDZERO_IQP
-                        if (streq(line, "hdzero-live")) {
+                        if (streq(line, "hdzero-live") || streq(line, "hdzero-continuous")) {
                             if (cur_mode == 0 && fd < 0 && line == cbuf && saved && !nl[1])
-                                hdz_live(&cmd_cur, t_start, frames);
+                                hdz_live(&cmd_cur, t_start, frames, streq(line, "hdzero-continuous"));
                         } else
 #endif
                         if (starts_with(line, "set-mode analog")) {

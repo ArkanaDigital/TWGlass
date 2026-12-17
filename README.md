@@ -33,11 +33,13 @@ the decoder in temporary storage and checks synthetic NTSC and PAL signals. Test
 `.cs16` or `.phase8` recording, or a 10.24 or 15.36 MS/s [analog-n3](https://github.com/TamairNV/analog-n3) `.bbd` capture.
 These tests run without installing OpenN3Display. Leave the aircraft off for these checks.
 
-**Include HDZero with Analog FPV** adds the [N3 USB bench test](mods/hdzero/README.md#n3-live-receiver-bench-test).
-It runs for eight seconds at L4, 540p60 Narrow, on the CPU. Keep the aircraft disarmed.
+**Include HDZero with Analog FPV** adds the [N3 USB bench receiver](mods/hdzero/README.md#n3-live-receiver-bench-test)
+for L4, 540p60 Narrow on the CPU. With the aircraft disarmed, choose **Start HDZero**.
+Use **Stop HDZero** or press **Back → OK → OK** on the goggles. Keep USB connected
+until DJI mode returns. This interrupts DJI video and control.
 The separate [HDZero replay tool](mods/hdzero/README.md#n3-bench-replay)
 decodes recorded samples on N3 and can show the first frame through TWGlass.
-Live HDZero video on N3 is still under development. See the [N3 HDZero backlog](docs/hdzero-n3-backlog.md).
+Continuous operation and live camera pictures still need [N3 hardware tests](docs/hdzero-n3-backlog.md).
 
 ### N3 Analog receiver
 
@@ -180,7 +182,7 @@ includes the interactive preview. See the [mod library](docs/images/screenshots/
 | [Sounds](mods/sounds) | Customize the button clicks (soft clicks, chimes, bubbles, wood, tick, or off) and the buzzer volume, for the clicks only or for every sound including warnings *(beta)*. |
 | [Aircraft List](mods/aircraft_list) | Hide aircraft you don't fly from the goggles' Select Aircraft list; pairing and switching stay as they are. |
 | [Analog FPV](mods/analog) | Analog 5.8 GHz video, received by the goggles' own radio: no receiver module, no PC *(beta)*. |
-| [HDZero FPV](mods/hdzero) | Optional receiver for Goggles 3 build 38460. L4 tested at 540p60 Narrow on CPU and 540p90 Wide on CPU and Sparrow2 DSP. CPU had fewer picture errors. Beta, bench only. |
+| [HDZero FPV](mods/hdzero) | Beta, bench only. Goggles 3 build 38460 tested on L4 at 540p60 Narrow on CPU and 540p90 Wide on CPU and Sparrow2 DSP. CPU had fewer picture errors. N3 build 29024 has a separate USB bench receiver for L4 Narrow on CPU. |
 | [Screen Cast](mods/screencast) | Share the goggles' video with a PC over USB or a network (beta). |
 | [Network](mods/network) | Set up a Wi-Fi connection for supported mods (beta). |
 | [template](mods/template) | Minimal starter template for authoring new mods. |

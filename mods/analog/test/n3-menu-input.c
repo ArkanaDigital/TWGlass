@@ -93,7 +93,7 @@ static void channels(void) {
 
 static void shortcuts(void) {
     focus(AM_CAT_ANALOG, R_QUICK);
-    am_open_session(&ui, &settings, TG_KEY_LEFT_CODE, ms);
+    am_open_session(&ui, &settings, &status, TG_KEY_LEFT_CODE, ms);
     assert(ui.cat == AM_CAT_HOME && ui.depth == AM_DEPTH_RAIL && !ui.quick);
     assert(!am_accept_key(&ui, TG_KEY_LEFT_CODE, 2)); // held opener
     assert(!am_accept_key(&ui, TG_KEY_UP_CODE, 2));
@@ -103,32 +103,32 @@ static void shortcuts(void) {
     assert(!am_accept_key(&ui, TG_KEY_UP_CODE, 2));
     assert(!am_accept_key(&ui, TG_KEY_OK_CODE, 2));
     assert(KEY(BACK) == AM_RES_CLOSE);
-    am_open_session(&ui, &settings, TG_KEY_OK_CODE, ms);
+    am_open_session(&ui, &settings, &status, TG_KEY_OK_CODE, ms);
     assert(ui.cat == AM_CAT_ANALOG && ui.depth == AM_DEPTH_SUB && !ui.quick);
     KEY(OK);
     assert(ui.quick && !ui.direct && KEY(BACK) == AM_RES_NONE && !ui.quick);
 
-    am_open_session(&ui, &settings, TG_KEY_UP_CODE, ms);
+    am_open_session(&ui, &settings, &status, TG_KEY_UP_CODE, ms);
     assert(ui.direct && ui.quick && ui.quick_tile == Q_BAND);
     KEY(RIGHT); KEY(UP);
     assert(KEY(OK) == AM_RES_APPLY && settings.channel == 1 && ui.quick);
     KEY(UP);
     assert(KEY(BACK) == AM_RES_CLOSE && settings.channel == 1);
-    am_open_session(&ui, &settings, TG_KEY_UP_CODE, ms);
+    am_open_session(&ui, &settings, &status, TG_KEY_UP_CODE, ms);
     KEY(UP);
     ms = ui.quick_until - 1;
     assert(KEY(OK) == AM_RES_CLOSE && settings.band == 4 && !ui.quick);
 
     focus(AM_CAT_ANALOG, R_QUICK);
-    am_open_session(&ui, &settings, TG_KEY_BACK_CODE, ms);
+    am_open_session(&ui, &settings, &status, TG_KEY_BACK_CODE, ms);
     assert(ui.direct && ui.quick_tile == Q_EXIT && !ui.confirm_until);
     assert(KEY(OK) == AM_RES_NONE && ui.confirm_until && settings.mode);
     assert(KEY(BACK) == AM_RES_CLOSE && !ui.confirm_until && settings.mode && !ui.dirty);
-    am_open_session(&ui, &settings, TG_KEY_UP_CODE, ms);
+    am_open_session(&ui, &settings, &status, TG_KEY_UP_CODE, ms);
     KEY(LEFT); KEY(OK);
     assert(KEY(OK) == AM_RES_APPLY && ui.channel_panel && ui.scan_running && !ui.quick);
     assert(KEY(OK) == AM_RES_NONE && !ui.backend_dirty);
-    am_open_session(&ui, &settings, 0, ms); // card closed, first picture is live
+    am_open_session(&ui, &settings, &status, 0, ms); // card closed, first picture is live
     assert(ui.channel_panel && ui.direct && !ui.quick && !ui.scan_running);
     status.tuned_band = 5;
     status.tuned_ch = 6;
@@ -140,8 +140,43 @@ static void shortcuts(void) {
     assert(ui.chan_ch == 6); // a manual selection remains pending
     assert(KEY(BACK) == AM_RES_CLOSE && settings.mode);
     settings.mode = 0;
-    am_open_session(&ui, &settings, TG_KEY_UP_CODE, ms);
+    am_open_session(&ui, &settings, &status, TG_KEY_UP_CODE, ms);
     assert(!ui.quick && ui.cat == AM_CAT_HOME && ui.depth == AM_DEPTH_RAIL);
+}
+
+static void hdzero(void) {
+    const int openers[] = {TG_KEY_BACK_CODE, TG_KEY_UP_CODE, TG_KEY_LEFT_CODE, TG_KEY_OK_CODE};
+    for (int live = 0; live <= 1; live++) {
+        focus(AM_CAT_ANALOG, R_QUICK);
+        settings.mode = live; // Searching has no video surface yet.
+        am_status_parse("hdz_continuous=1\ndie=Sparrow2-HDZero-RX\n", &status);
+        am_settings_t saved = settings;
+        for (size_t i = 0; i < sizeof openers / sizeof *openers; ++i) {
+            am_open_session(&ui, &settings, &status, openers[i], ms);
+            assert(ui.hdzero && ui.quick && ui.direct && ui.quick_tile == Q_EXIT);
+            assert(KEY(OK) == AM_RES_NONE && ui.confirm_until && strstr(ui.toast, "HDZero"));
+            assert(KEY(RIGHT) == AM_RES_NONE && !ui.confirm_until);
+            assert(KEY(UP) == AM_RES_NONE && KEY(LEFT) == AM_RES_NONE && KEY(DOWN) == AM_RES_NONE);
+            assert(ui.quick_tile == Q_EXIT && !ui.scan_running && !ui.channel_panel);
+            assert(KEY(OK) == AM_RES_NONE && KEY(BACK) == AM_RES_CLOSE);
+        }
+        am_open_session(&ui, &settings, &status, TG_KEY_BACK_CODE, ms);
+        assert(KEY(OK) == AM_RES_NONE);
+        ms = ui.confirm_until;
+        assert(KEY(OK) == AM_RES_NONE && ui.confirm_until);
+        status.armed = 1;
+        assert(KEY(OK) == AM_RES_NONE && !ui.confirm_until);
+        status.armed = 0;
+        assert(KEY(OK) == AM_RES_NONE && KEY(OK) == AM_RES_EXIT_HDZERO);
+        assert(!ui.dirty && !ui.backend_dirty && !ui.action[0] && !memcmp(&settings, &saved, sizeof saved));
+
+        am_open_session(&ui, &settings, &status, TG_KEY_BACK_CODE, ms);
+        assert(KEY(OK) == AM_RES_NONE);
+        am_status_parse("hdz_continuous=1\ndie=Sparrow2-Analog-RX\n", &status);
+        assert(KEY(OK) == AM_RES_CLOSE); // Web stopped HDZero while the dialog was open.
+        am_open_session(&ui, &settings, &status, TG_KEY_UP_CODE, ms);
+        assert(!ui.hdzero && ui.quick == live);
+    }
 }
 
 static void confirmations(void) {
@@ -272,7 +307,7 @@ static void picture(void) {
 
 int main(void) {
     ms = am_now_ms();
-    navigation(0); navigation(1); channels(); shortcuts(); confirmations();
+    navigation(0); navigation(1); channels(); shortcuts(); hdzero(); confirmations();
     snapshots(); picture();
     focus(AM_CAT_HUD, R_HUD_SIZE);
     assert(KEY(RIGHT) == AM_RES_APPLY && settings.hud_size == G3H_SIZE_LARGE);

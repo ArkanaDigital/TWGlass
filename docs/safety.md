@@ -363,12 +363,26 @@ operation nor glass-to-glass latency has been validated on the N3.
 
 The beta web app offers a separate N3 receiver with HDZero bench support.
 Installing it uses the Analog installer and preserves the boot preference.
-The decoder is verified and staged temporarily only after the operator
-confirms an eight-second bench run. The web app and CLI share the checks
-for idle status, upload integrity, an available display, a current picture
-and a return to DJI on the original channel. The web package, changing
-receivers and the test controls have host coverage only. The hardware
-observations below predate the web controls.
+The web app and CLI check idle status and display availability, stage
+the verified decoder temporarily and check the return to DJI on the
+original channel. The hardware observations below cover short runs only.
+
+**Continuous mode needs hardware verification.** Keep USB connected during
+the [N3 bench session](../mods/hdzero/README.md#n3-live-receiver-bench-test)
+and through the restore check. Stop with **Stop HDZero**, **Back → OK → OK**
+on N3, or Ctrl+C in the continuous CLI session. The receiver stops after
+two seconds without progress. The decoder stops after 250 ms without
+input. If samples continue but pictures stop, it releases the stale
+picture after 250 ms. The eight-second CLI diagnostic remains available.
+
+A Linux host test repeated a 540p60 test card with one sequence gap per
+rewind. In a longer run the sender waited for a new SHM3 frame after
+125 seconds before requesting Stop. The decoder submitted 5,004 pictures
+from 160,135 packets with 417 deliberate gaps. The sender paced each pass
+over 300 ms, so the count does not measure real-time radio throughput.
+An emulated ARM64 Linux build also submitted three synthetic Narrow
+pictures from 805 S2SYM packets. The physical N3 DSP has yet to supply
+HDZero symbols.
 
 The [bench build](hdzero-n3-backlog.md) takes single-antenna IQ before FM
 processing. The existing radio daemon owns the switch and requests a
@@ -436,7 +450,7 @@ cause was not recorded.
 
 In a later eight-second Linux host simulation, IQ continued after the
 synthetic picture disappeared. The decoder submitted six early
-frames and finished without lock. The live CLI now rejects that result.
+frames and finished without lock. The eight-second CLI diagnostic rejects that result.
 A second run with the test card returning before the end passed the final
 lock and picture freshness checks. A truncated stream after six frames
 kept its packet and picture counts. These checks used a Linux FIFO

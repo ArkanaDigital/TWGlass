@@ -1884,8 +1884,10 @@ static void sv_poll_buttons(int *fds, int nfds,
                     /* A short Back selects Exit, without taking the picture away. */
                     if (!*back_trig && !*back_in_menu && cooled_down &&
                         held > 20L && held < 800L &&
-                        video_active && !popup_active && !menu_open && !sv_file_exists(SV_ANALOG_ON)) {
-                        sv_open_menu(TG_KEY_BACK_CODE);
+                        !popup_active && !menu_open && !sv_file_exists(SV_ANALOG_ON)) {
+                        if (video_active) sv_open_menu(TG_KEY_BACK_CODE);
+                        /* Only the menu can check the receiver while HDZero is searching. */
+                        else if (g_menu_open) g_menu_open(TG_KEY_BACK_CODE);
                     }
                     *back_down_ms = 0;
                     *back_trig = 0;

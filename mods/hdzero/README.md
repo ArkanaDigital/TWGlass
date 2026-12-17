@@ -6,6 +6,7 @@ confirmed CPU and DSP reception at 540p90 on L4. We also confirmed 540p60
 Narrow on the installed CPU receiver. The first supported Lowband channel
 is L4 (5473 MHz). L1 through L3 are below the receiver range. Keep aircraft
 disarmed. Scanning and viewing interrupt the DJI video and control links.
+For Goggles N3, see the separate [USB bench receiver](#n3-live-receiver-bench-test).
 
 ## Build
 
@@ -104,6 +105,8 @@ Keep the aircraft off and the goggles on the bench.
 ./tg dev n3-hdzero narrow 15360000 sample.iqp --json
 ./tg dev n3-hdzero narrow 15360000 - --json < sample.iqp
 ./tg dev n3-hdzero wide 27000000 sample.s2sym --json
+./tg dev n3-hdzero narrow 17000000 - --symbols < narrow.s2sym
+./tg dev n3-hdzero wide 27000000 - --symbols < wide.s2sym
 ./tg dev n3-hdzero narrow 15360000 burst.cs16 --probe
 ./tg dev n3-hdzero wide 15360000 burst.cs16 --probe
 ./tg dev n3-hdzero narrow 15360000 sample.cs16 --panel
@@ -128,9 +131,12 @@ the next complete packet. Separate snapshots cannot form a continuous stream.
 continuous CS16 recording on a little-endian host. Build it with the pinned
 receiver's `view/` directory on the include path.
 
-Use `-` as the input name to feed IQP over USB. The decoder consumes stdin
-once, without staging samples on the N3. A stream ends at EOF or after
-eight seconds. A stall of 250 ms aborts the run. Stream `decode_ms` includes
+Use `-` to feed IQP over USB or `- --symbols` for S2SYM. This tests the
+decoder with supplied symbols. For S2SYM the frontend fills in nominal
+prefix and pilot values. Count the packets and pictures to check this path.
+The N3 radio has no HDZero DSP source yet.
+The decoder consumes stdin once, without staging samples on the N3.
+An input stall of 250 ms aborts the run. Stream `decode_ms` includes
 input waits. With `--panel` each complete frame goes straight to the idle
 presenter, without replay or artificial pacing. The normal N3 Analog build
 does not advertise a continuous IQ source.
@@ -157,12 +163,17 @@ with Analog FPV** and choose **Install Analog + HDZero** or **Add HDZero**.
 This replaces the shared receiver. The decoder runs only on request over USB.
 To switch back, clear the checkbox and choose **Keep Analog only**.
 
-With the receiver running in DJI mode and the aircraft disarmed, **Test HDZero
-for 8 seconds** runs CPU demodulation on L4 at 540p60 Narrow. It interrupts
-DJI video and control. Leave USB connected until the app verifies the original
-channel and DJI mode. Pictures from a live transmitter on N3 remain unverified.
-The N3 Analog DSP program handles FM. It cannot demodulate HDZero. Replaying
-recorded Sparrow2 symbols does not run a DSP on the N3.
+**Bench only.** This interrupts DJI video and control. Verify disarm yourself
+and provide airflow to the goggles and transmitter. Continuous operation and
+pictures from a live transmitter still need N3 hardware tests.
+
+1. Leave the N3 idle in DJI mode. Set the transmitter to **L4 (5473 MHz),
+   540p60 Narrow**. Live reception uses the CPU. The Analog DSP handles FM.
+2. Choose **Start HDZero**. Keep the USB session open. There is no fixed
+   eight-second limit on this session.
+3. Choose **Stop HDZero** or press **Back → OK → OK** on the goggles.
+   Press **Back** again to cancel the dialog. Wait for the app to verify
+   DJI mode and the original channel before disconnecting USB.
 
 With the NDK and ARM embedded GCC available, build both sides offline with
 `./tg dev n3-hdzero --receiver`. This produces the decoder and a separate
@@ -170,15 +181,22 @@ N3 bench receiver in `out/n3/hdzero-receiver/`. It does not contact the goggles.
 `./tg install --bundle=out/n3/hdzero-receiver` installs that receiver and
 `./tg install` returns to the standard one. Both keep boot start and settings.
 
-On a verified bench receiver, `./tg dev n3-hdzero --live --bench --json`
-requests eight seconds of Narrow on L4 (5473 MHz). This interrupts DJI
-video and control. The operator must confirm the aircraft is disarmed.
-The command refuses a normal receiver and requires an idle DJI session,
+On a verified bench receiver, use one of these CLI commands.
+
+```sh
+./tg dev n3-hdzero --live --bench --continuous  # Ctrl+C to stop
+./tg dev n3-hdzero --live --bench --json        # eight-second diagnostic
+```
+
+Both require an idle DJI session,
 no recording, a known previous channel, and neither a presenter file nor a
-stream FIFO left on the goggles. Verify DJI operation afterwards.
+stream FIFO left on the goggles. In continuous mode the receiver stops after
+two seconds without progress. The decoder stops after 250 ms without input
+and releases a picture older than 250 ms even if samples keep arriving.
+Verify DJI video and control after the session.
 
 A stream reports complete `packets`, `gaps` and `resets` alongside frame
-counts and the last acquisition scores (`cp` and `pilots`). The live CLI
+counts and the last acquisition scores (`cp` and `pilots`). The short diagnostic
 requires eight seconds of elapsed time and input samples within the 250 ms
 idle allowance. It also checks final lock and a picture submitted to the
 presenter within the last 250 ms (`picture_fresh`). This permits recovery

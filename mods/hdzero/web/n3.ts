@@ -29,10 +29,12 @@ export function idle({ running, switching, status }: Receiver) {
   return running && !switching && status.die === "Stock-O4-Digital" && status.link === 0 && status.armed === 0;
 }
 
-async function liveReady(dev: AnalogDevice) {
+async function liveReady(dev: AnalogDevice, continuous: boolean) {
   const state = await readAnalogStatus(dev);
   if (!/^hdz_iqp=1$/m.test(state.text))
     throw new Error("The installed N3 receiver does not advertise HDZero IQP support.");
+  if (continuous && !/^hdz_continuous=1$/m.test(state.text))
+    throw new Error("Update the N3 HDZero receiver to use continuous video.");
   const channel = tunedChannel(state.status);
   if (!idle(state) || state.status.recording !== 0 || !channel || state.status.uptime_s == null)
     throw new Error("Live HDZero needs an idle DJI receiver, a known channel and no recording in progress.");
@@ -56,9 +58,9 @@ export function liveDiagnosis(r: LiveStats) {
     : `No lock (prefix ${r.cp.toFixed(2)}, pilots ${r.pilots.toFixed(2)}): ${flow}.`;
 }
 
-export function checkLivePicture(r: LiveStats) {
+export function checkLivePicture(r: LiveStats, continuous = false) {
   const minimum = target.analog.decoder.panel.benchMs - target.hdzeroReplay.idleMs;
-  if (!(r.decode_ms >= minimum && r.input_ms >= minimum))
+  if (!continuous && !(r.decode_ms >= minimum && r.input_ms >= minimum))
     throw new Error(`Incomplete N3 HDZero bench interval. ${liveDiagnosis(r)}`);
   if (typeof r.picture_fresh !== "boolean")
     throw new Error("Rebuild the N3 decoder with ./tg dev n3-hdzero to check the final picture.");
@@ -89,14 +91,14 @@ async function waitForDji(dev: AnalogDevice, channel: string) {
   throw new Error(`Could not confirm DJI mode and channel ${channel} after the HDZero bench run. Check the goggles.`);
 }
 
-export async function stageN3Decoder(dev: AnalogDevice, exe: Uint8Array, live: boolean) {
+export async function stageN3Decoder(dev: AnalogDevice, exe: Uint8Array, live: boolean, continuous = false) {
   const { abi, firmware } = await checkModel(dev);
   if (abi !== target.analog.decoder.abi || firmware !== target.firmware)
     throw new Error("The N3 replay decoder needs a verified ARM64 firmware.");
-  if (live) await liveReady(dev);
+  if (live) await liveReady(dev, continuous);
   const dir = target.analog.decoder.prefix + "hdz-" + crypto.randomUUID();
   await shOk(dev, `mkdir -m 700 ${shq(dir)}`);
-  const cleanup = () => shOk(dev, `cd ${shq(dir)} && rm -f frame input decode && rmdir ${shq(dir)}`);
+  const cleanup = () => shOk(dev, `cd ${shq(dir)} && rm -f frame input decode ${shq(target.hdzeroReplay.stopFile)} && rmdir ${shq(dir)}`);
   try {
     await dev.push(dir + "/decode", exe, 0o700);
     const hash = await sha256Hex(exe);
@@ -114,15 +116,32 @@ export type N3LiveReport = LiveStats & {
   mode: string; width: number; height: number; dropped: number; evm_db: number | null;
 };
 
+interface ContinuousSession {
+  onStop: (stop: (() => Promise<void>) | undefined) => void;
+  run?: AnalogDevice["sh"];
+}
+type Stopped = { live: false; restoredChannel: string; published: number; gaps: number };
+
 // The caller must confirm a disarmed bench session. N3's armed field is always zero.
-export async function runN3HDZeroLive(dev: AnalogDevice, exe: Uint8Array): Promise<N3LiveReport> {
-  const { dir, cleanup } = await stageN3Decoder(dev, exe, true);
+export async function runN3HDZeroLive(dev: AnalogDevice, exe: Uint8Array, session?: ContinuousSession): Promise<N3LiveReport | Stopped> {
+  const { dir, cleanup } = await stageN3Decoder(dev, exe, true, !!session);
   let confirmed = true;
+  let stopping: Promise<void> | undefined;
   try {
-    const channel = await liveReady(dev);
+    const channel = await liveReady(dev, !!session);
+    const command = `cd ${shq(dir)} && ./decode --live${session ? " --continuous" : ""} 2>&1`;
+    let active = true;
+    session?.onStop(async () => {
+      if (!active) return;
+      stopping ??= shOk(dev, `cd ${shq(dir)} && touch ${shq(target.hdzeroReplay.stopFile)}`)
+        .then(() => {}).catch(e => { stopping = undefined; throw e; });
+      await stopping;
+    });
     // Only a remote exit marker proves that the executable is no longer mapped.
     confirmed = false;
-    const reply = await dev.sh(`cd ${shq(dir)} && ./decode --live 2>&1`).catch(() => ({ code: -1, out: "" }));
+    const reply = await (session?.run ? session.run(command) : dev.sh(command)).catch(() => ({ code: -1, out: "" }));
+    active = false;
+    session?.onStop(undefined);
     confirmed = reply.code >= 0;
     await waitForDji(dev, channel);
     if (!confirmed) throw new Error("Decoder exit was not confirmed. The temporary executable was retained.");
@@ -133,11 +152,14 @@ export async function runN3HDZeroLive(dev: AnalogDevice, exe: Uint8Array): Promi
       throw new Error([liveDiagnosis(JSON.parse(json)), ...lines.filter(line => !line.startsWith("{"))].join(" "));
     if (reply.code !== 0 || !json) throw new Error(reply.out.trim() || "N3 HDZero bench run failed.");
     const result = JSON.parse(json);
-    checkLivePicture(result);
+    if (session && result.stopped === true)
+      return { live: false, restoredChannel: channel, published: result.published ?? 0, gaps: result.gaps ?? 0 };
+    checkLivePicture(result, !!session);
     if (result.engine !== "CPU" || result.band !== "Narrow")
       throw new Error("Unexpected N3 HDZero receiver or bandwidth.");
     return { ...result, live: true, channelMHz: target.hdzeroReplay.channelMHz, restoredChannel: channel };
   } finally {
+    await stopping?.catch(() => {});
     if (confirmed) await cleanup();
   }
 }
