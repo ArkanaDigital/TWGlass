@@ -378,6 +378,30 @@ linuxC.test("N3 HDZero publishes synthetic 540p60 through the live FIFO across a
     assert.ok(failed.frames > 0 && failed.published > 0);
     assert.equal(existsSync(video), false);
 
+    // Keep the IQ clock continuous after the picture disappears. The stale
+    // panel must close before EOF without spending a tracker reset.
+    const quiet = spawn(bin, ["narrow", "iqp", "15360000", "-", "-", "--panel"], { timeout: 3000 });
+    const ended = once(quiet, "close");
+    let report = "";
+    quiet.stdout.setEncoding("utf8").on("data", chunk => { report += chunk; });
+    quiet.stdin.write(packed);
+    const silence = Buffer.alloc(16 + 8192);
+    packed.copy(silence, 0, 0, 16);
+    let shown = false;
+    for (let seq = 96; seq < 116; seq++) {
+      silence.writeUInt16LE(seq, 4);
+      quiet.stdin.write(Buffer.from(silence));
+      await delay(30);
+      shown ||= existsSync(video);
+    }
+    const retired = !existsSync(video);
+    quiet.stdin.end();
+    assert.equal((await ended)[0], 0);
+    assert.ok(shown && retired);
+    const loss = JSON.parse(report);
+    assert.deepEqual([loss.packets, loss.gaps, loss.resets], [116, 0, 0]);
+    assert.ok(loss.published > 0 && loss.partial >= 0 && loss.replaced >= 0);
+
     // Exercise more than 32 resets over the course of a long session.
     // Stop only after a new SHM3 picture beyond 10.5 seconds.
     const session = await startLive(true);

@@ -20,6 +20,7 @@
 #include "display.h"
 #include "hdz_frontend.h"
 #include "iq_pack.h"
+#include "picture.h"
 #include "probe.h"
 #include "radio_iqp.h"
 #include "s2_usb_proto.h"
@@ -31,11 +32,23 @@
 static uint8_t scratch[HDZ_MAX_W * HDZ_MAX_H * 3 / 2];
 typedef enum { CS16, IQP, SYMBOLS } format_t;
 
+// As on G3, keep only the newest complete picture behind the active one.
+// The equalizer reuses both its mode and its cells after each callback.
+typedef struct {
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    picture_queue_t queue;
+    struct { hdz_mode_t mode; uint64_t ready; uint8_t cells[HDZ_MAX_STREAM]; } slot[PIC_SLOTS];
+    int active, stop;
+} picture_pipe_t;
+
 typedef struct {
     decoder worker;
+    picture_pipe_t *pictures;
     uint8_t *preview;
     hdz_mode_t first;
-    unsigned frames, published, resets, packets, gaps, discarded;
+    unsigned frames, published, resets, packets, gaps, discarded, partial;
+    uint64_t replaced;
     size_t pairs;
     hdz_n3_display_t display;
     uint64_t deadline, next, last_picture;
@@ -62,25 +75,29 @@ static int controller_gone(uint64_t now) {
     return 1;
 }
 
-// Call only after the equalizer has delivered its final callback.
+// Only the owner of the display may close it.
 static void release_picture(result_t *r) {
     r->published += r->display.seq;
-    if (hdz_n3_close(&r->display)) r->busy = 4;
-    r->last_picture = 0;
+    if (hdz_n3_close(&r->display)) __atomic_store_n(&r->busy, 4, __ATOMIC_RELAXED);
+    __atomic_store_n(&r->last_picture, 0, __ATOMIC_RELAXED);
 }
 
-static void picture(void *ctx, const uint8_t *cells, size_t n, const hdz_mode_t *m) {
-    result_t *r = ctx;
-    if (n != hdz_mode_stream(m) || finished(r) || r->busy) return;
+static int stale(uint64_t ready) {
+    return ready && hdz_mono_us() - ready >= N3_IDLE_MS * 1000u;
+}
+
+static void render(result_t *r, const uint8_t *cells, const hdz_mode_t *m, uint64_t ready) {
+    if (finished(r) || stale(ready)) return;
     uint8_t *dst = !r->frames && r->preview ? r->preview : scratch;
-    decode_picture(&r->worker, m, cells, n, dst, dst + m->w * m->h, m->w);
+    decode_picture(&r->worker, m, cells, hdz_mode_stream(m), dst, dst + m->w * m->h, m->w);
+    if (ready && (finished(r) || stale(ready))) return;
     if (!r->frames) r->first = *m;  // Mode names are string literals in hdz_mode.h.
     if (r->stream || !r->deadline) {
         r->frames++;
         // The source sets the cadence. Never hold a live frame to pace a replay.
         if (r->stream && r->panel) {
             __atomic_store_n(&r->busy, hdz_n3_frame(&r->display, dst, m->w, m->h), __ATOMIC_RELAXED);
-            if (!r->busy) __atomic_store_n(&r->last_picture, hdz_mono_us(), __ATOMIC_RELAXED);
+            if (!r->busy) __atomic_store_n(&r->last_picture, ready ? ready : hdz_mono_us(), __ATOMIC_RELAXED);
         }
         return;
     }
@@ -93,6 +110,55 @@ static void picture(void *ctx, const uint8_t *cells, size_t n, const hdz_mode_t 
     if (finished(r)) return;
     r->next = (now > due ? now : due) + period;
     r->busy = hdz_n3_frame(&r->display, dst, m->w, m->h);
+}
+
+static void picture(void *ctx, const uint8_t *cells, size_t n, const hdz_mode_t *m) {
+    result_t *r = ctx;
+    if (n != hdz_mode_stream(m) || n > HDZ_MAX_STREAM) { ++r->partial; return; }
+    picture_pipe_t *p = r->pictures;
+    if (!p) { render(r, cells, m, 0); return; }
+    if (finished(r)) return;
+    pthread_mutex_lock(&p->mu);
+    unsigned i = picture_offer(&p->queue, &r->replaced);
+    p->slot[i].mode = *m;
+    p->slot[i].ready = hdz_mono_us();
+    memcpy(p->slot[i].cells, cells, n);
+    pthread_cond_signal(&p->cv);
+    pthread_mutex_unlock(&p->mu);
+}
+
+static void *show_pictures(void *ctx) {
+    result_t *r = ctx;
+    picture_pipe_t *p = r->pictures;
+    pthread_mutex_lock(&p->mu);
+    for (;;) {
+        while (!p->queue.pending && !p->stop) pthread_cond_wait(&p->cv, &p->mu);
+        if (!p->queue.pending) break; // On clean EOF, finish the last picture.
+        unsigned i = picture_take(&p->queue);
+        p->active = 1;
+        pthread_mutex_unlock(&p->mu);
+        render(r, p->slot[i].cells, &p->slot[i].mode, p->slot[i].ready);
+        // Under sustained load the reader may never see an idle worker.
+        if (stale(r->last_picture)) release_picture(r);
+        pthread_mutex_lock(&p->mu);
+        p->active = 0;
+        pthread_cond_signal(&p->cv);
+    }
+    pthread_mutex_unlock(&p->mu);
+    return NULL;
+}
+
+// A gap invalidates all pending work. Never let a late picture reopen the
+// presenter after release. The frontend has drained before we get here.
+static void reset_picture(result_t *r) {
+    picture_pipe_t *p = r->pictures;
+    if (p) {
+        pthread_mutex_lock(&p->mu);
+        p->queue.pending = 0;
+        while (p->active) pthread_cond_wait(&p->cv, &p->mu);
+        pthread_mutex_unlock(&p->mu);
+    }
+    release_picture(r);
 }
 
 // Each N3 packet spans 0.53 ms. Keep draining the radio while the tracker
@@ -196,13 +262,20 @@ static int replay_iq(FILE *in, size_t remaining, format_t fmt, unsigned rate, hd
                 fprintf(stderr, "HDZero replay: discontinuous IQ44 recording\n");
                 break;
             }
-            // IQ can continue through a signal loss. Retire a frozen panel
-            // once, then wait for a complete picture before timing it again.
-            uint64_t last = __atomic_load_n(&r->last_picture, __ATOMIC_RELAXED);
-            if (pairs && (gap || (last && hdz_mono_us() >= last + N3_IDLE_MS * 1000u))) {
+            if (pairs && gap) {
                 *resume = h;
                 rc = 1;
                 break;
+            }
+            uint64_t last = __atomic_load_n(&r->last_picture, __ATOMIC_RELAXED);
+            if (stale(last)) {
+                // A quiet panel alone does not break the sample clock. Let the
+                // tracker keep its lock while retiring the previous picture.
+                picture_pipe_t *out = r->pictures;
+                if (!out) { *resume = h; rc = 1; break; }
+                pthread_mutex_lock(&out->mu);
+                if (!out->active && r->last_picture == last) release_picture(r);
+                pthread_mutex_unlock(&out->mu);
             }
         }
         size_t n = fmt == IQP ? (h.n < PAIRS ? h.n : PAIRS) : (remaining < sizeof iq ? remaining : sizeof iq);
@@ -320,7 +393,7 @@ static int replay(FILE *in, size_t bytes, format_t fmt, unsigned rate, hdz_band_
         }
         hdz_frontend_destroy(fe);
         if (rc != 1) break;
-        release_picture(r);
+        reset_picture(r);
         if (finished(r) || r->busy) return 0;
         // Bound reset churn in a rolling window. Occasional losses over a
         // long run must not exhaust a lifetime quota.
@@ -543,13 +616,27 @@ int main(int argc, char **argv) {
     // 2026-12-17); the threads started below inherit the level Analog uses.
     if (live || onboard) setpriority(PRIO_PROCESS, 0, -15);
     decoder_start(&r.worker);
+    static picture_pipe_t pictures = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
+    pthread_t presenter;
+    if (stream && panel && fmt == IQP) {
+        r.pictures = &pictures;
+        if (pthread_create(&presenter, NULL, show_pictures, &r)) r.pictures = NULL;
+    }
     double start = now_ms();
     if (stream && !continuous && !onboard && fmt == IQP) r.deadline = hdz_mono_us() + N3_BENCH_MS * 1000u;
     int invalid = replay(in, bytes, fmt, rate, band, &r, &status);
+    if (r.pictures) {
+        pthread_mutex_lock(&pictures.mu);
+        if (invalid) pictures.queue.pending = 0;
+        pictures.stop = 1;
+        pthread_cond_signal(&pictures.cv);
+        pthread_mutex_unlock(&pictures.mu);
+        pthread_join(presenter, NULL);
+    }
     double elapsed = now_ms() - start;
     // Closing the presenter clears last_picture. A frame from before a loss
     // does not show that the camera was still visible at the end of the run.
-    int fresh = r.last_picture && hdz_mono_us() - r.last_picture < N3_IDLE_MS * 1000u;
+    int fresh = r.last_picture && !stale(r.last_picture);
     if (!stream && !invalid && r.frames && panel) {
         // Validate and time the file once. Loop without caching decoded frames.
         // Each pass starts a new tracker so samples never span a rewind.
@@ -567,8 +654,9 @@ int main(int argc, char **argv) {
     if (fclose(in)) invalid = 1;
     int rc = 0;
     if (requested_stop && !r.busy && !invalid) {
-        printf("{\"stopped\":true,\"frames\":%u,\"published\":%u,\"gaps\":%u,\"packets\":%u,\"discarded\":%u}\n",
-               r.frames, r.published, r.gaps, r.packets, r.discarded);
+        printf("{\"stopped\":true,\"frames\":%u,\"published\":%u,\"gaps\":%u,\"packets\":%u,\"discarded\":%u"
+               ",\"partial\":%u,\"replaced\":%" PRIu64 "}\n",
+               r.frames, r.published, r.gaps, r.packets, r.discarded, r.partial, r.replaced);
         return 0;
     }
     if (live && (hdz_stop || disconnected)) rc = fail("N3 live preview cancelled");
@@ -593,11 +681,12 @@ int main(int argc, char **argv) {
         char evm[32] = "null";
         if (isfinite(status.evm_db)) snprintf(evm, sizeof evm, "%.2f", status.evm_db);
         printf("{\"width\":%d,\"height\":%d,\"mode\":\"%s\",\"frames\":%u,\"dropped\":%" PRIu64
-               ",\"published\":%u,\"resets\":%u,\"packets\":%u,\"gaps\":%u,\"discarded\":%u,\"locked\":%s,\"evm_db\":%s"
+               ",\"published\":%u,\"resets\":%u,\"packets\":%u,\"gaps\":%u,\"discarded\":%u"
+               ",\"partial\":%u,\"replaced\":%" PRIu64 ",\"locked\":%s,\"evm_db\":%s"
                "%s%s,\"cp\":%.4f,\"pilots\":%.4f,\"input_ms\":%.3f,\"decode_ms\":%.3f"
                ",\"track_us\":%" PRIu64 ",\"rot_us\":%" PRIu64 ",\"eq_us\":%" PRIu64 ",\"wait_us\":%" PRIu64 "}\n",
                r.first.w, r.first.h, r.frames ? r.first.name : "", r.frames, status.dropped, r.published, r.resets,
-               r.packets, r.gaps, r.discarded, status.locked ? "true" : "false", evm,
+               r.packets, r.gaps, r.discarded, r.partial, r.replaced, status.locked ? "true" : "false", evm,
                live ? ",\"engine\":\"CPU\",\"band\":\"Narrow\",\"picture_fresh\":" : "",
                !live ? "" : fresh ? "true" : "false",
                isfinite(status.acq_cp) ? status.acq_cp : 0, isfinite(status.acq_pil) ? status.acq_pil : 0,

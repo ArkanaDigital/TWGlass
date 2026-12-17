@@ -127,6 +127,10 @@ nibble. The shift may change per packet. A pause, lost samples, a sequence
 gap or a different antenna ends a file replay. During streaming the decoder
 discards the incomplete picture, resets synchronization and starts again at
 the next complete packet. Separate snapshots cannot form a continuous stream.
+For live IQP with the panel enabled, a picture worker runs the NV12 decoder
+and submits frames to SHM3. While it draws, only the newest complete frame
+waits. A gap cancels pending work. If IQ continues without a fresh picture,
+the display clears after 250 ms and the tracker keeps processing samples.
 [pack.c](n3/pack.c) produces bench input from a
 continuous CS16 recording on a little-endian host. Build it with the pinned
 receiver's `view/` directory on the include path.
@@ -206,7 +210,10 @@ and releases a picture older than 250 ms even if samples keep arriving.
 Verify DJI video and control after the session.
 
 A stream reports complete `packets`, `gaps` and `resets` alongside frame
-counts and the last acquisition scores (`cp` and `pilots`). The short diagnostic
+counts and the last acquisition scores (`cp` and `pilots`). The frontend
+counts rejected picture candidates in `dropped`. The decoder counts
+incomplete callbacks in `partial`, superseded pending pictures in `replaced`
+and stale IQ packets removed on restart in `discarded`. The short diagnostic
 requires eight seconds of elapsed time and input samples within the 250 ms
 idle allowance. It also checks final lock and a picture submitted to the
 presenter within the last 250 ms (`picture_fresh`). This permits recovery
