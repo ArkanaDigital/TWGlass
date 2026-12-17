@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { targets } from "#core/targets.ts";
 import { g2AnalogFlags } from "#core/g2analog.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
@@ -12,17 +14,28 @@ import { fmPattern } from "./fm-pattern.ts";
 const { test, before, after } = linuxC;
 const dir = tmpDir("tw-g2-");
 const bin = join(dir, "g2");
+const canvasBin = join(dir, "g2-canvas");
+const canvasDir = join(dir, "odji");
 const { rates, pigeon } = targets.zv900.analog;
 
 const flags = [
   "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-O3", "-DCVBS_OUT_YUV",
-  ...g2AnalogFlags(), "mods/analog/g2/canvas.c", "mods/analog/g2/pigeon.c",
+  ...g2AnalogFlags(), "-UG2_DIR", `-DG2_DIR=${JSON.stringify(canvasDir)}`,
+  "mods/analog/g2/canvas.c", "mods/analog/g2/pigeon.c",
   // Reuse the read-only Linux SDR fixture. It rejects every unexpected ioctl.
   "-DN3_SOURCE=G2_SOURCE", "-DN3_MAX_BUFFER=G2_MAX_BUFFER", `-DN3_RATE=${rates[0]}`,
   "mods/analog/test/n3-sdr.c", "-Wl,--wrap=open,--wrap=ioctl,--wrap=fstat",
   "mods/analog/view/fm_cvbs_demod.c",
 ];
-before(() => ccSanitized(bin, "mods/analog/g2/receiver.c", flags, ["-lm"]));
+before(() => {
+  mkdirSync(canvasDir, { recursive: true });
+  ccSanitized(bin, "mods/analog/g2/receiver.c", flags, ["-lm"]);
+  ccSanitized(canvasBin, "mods/analog/g2/receiver.c", [
+    "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-O3", "-DCVBS_OUT_YUV",
+    ...g2AnalogFlags(), "-UG2_DIR", `-DG2_DIR=${JSON.stringify(canvasDir)}`,
+    "mods/analog/g2/canvas.c", "mods/analog/g2/pigeon.c", "mods/analog/view/fm_cvbs_demod.c",
+  ], ["-lm"]);
+});
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 function run(hz: number, scenario: string, input?: Uint8Array) {
@@ -121,6 +134,51 @@ test("G2 sends complete NV12 previews to the web and reports the end of sample i
       }
     }, /No sample stream/);
     assert.ok(frames > 0);
+  }
+});
+
+test("G2 display mode writes preview fields and the OSDR canvas while running", async () => {
+  const input = fmPattern(false, pigeon.rate, 400);
+  const child = spawn(canvasBin, ["display", "--fms8"], { stdio: ["pipe", "pipe", "pipe"], timeout: 10000 });
+  const closed = once(child, "close");
+  let preview = "";
+  child.stdout.on("data", (d) => { preview += d.toString("latin1"); });
+  child.stdin.write(input);
+  try {
+    for (let i = 0; i < 80 && !preview.includes("NTSC"); i++) await wait(50);
+    assert.ok(preview.includes("NTSC"), preview.slice(0, 40));
+    const image = readFileSync(join(canvasDir, pigeon.canvas));
+    assert.equal(image.readUInt32LE(0), 0x5244534f);
+    assert.equal(image.readUInt32LE(12) & 1, 0);
+    let bright = 0;
+    for (let x = 0; x < 640; x++)
+      if (image.readUInt32LE(64 + (180 * 640 + x) * 4) !== 0xff000000) bright++;
+    assert.ok(bright > 10, "canvas carries the field");
+  } finally {
+    child.kill("SIGKILL");
+    await closed;
+  }
+});
+
+test("G2 pattern mode publishes a moving bar on the shared canvas", async () => {
+  const child = spawn(canvasBin, ["pattern", "--ms", "2000"], { timeout: 10000 });
+  const closed = once(child, "close");
+  try {
+    let found = false;
+    for (let i = 0; i < 40 && !found; i++) {
+      await wait(50);
+      try {
+        const image = readFileSync(join(canvasDir, pigeon.canvas));
+        if (image.length === 64 + 640 * 360 * 4 && image.readUInt32LE(12) % 2 === 0) {
+          for (let x = 0; x < 640; x++)
+            if (image.readUInt32LE(64 + (120 * 640 + x) * 4) > 0xffff0000) { found = true; break; }
+        }
+      } catch { /* file not created yet */ }
+    }
+    assert.ok(found, "moving bar reached the canvas");
+  } finally {
+    child.kill("SIGTERM");
+    await closed;
   }
 });
 

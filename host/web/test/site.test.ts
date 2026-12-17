@@ -56,13 +56,29 @@ test("built site: the service worker precaches the whole build", { skip }, async
   assert.ok(cached.filter((f) => f.startsWith("_app/immutable/")).length >= 10, "the hashed assets");
 });
 
-test("built site: Goggles 2 offers the ARM64 receiver with its matching digest", { skip: skipNdk }, () => {
-  const path = targets.zv900.analog.pigeon.bundle;
-  const data = read(path);
+test("built site: Goggles 2 offers the verified native bundle", { skip: skipNdk }, async () => {
+  const { validateG2Bundle } = await import("#mods/analog/web/g2bundle.ts");
+  const raw = read(targets.zv900.analog.pigeonNative.manifest);
+  const manifest = validateG2Bundle(JSON.parse(raw.toString()));
+  const manifestSha = createHash("sha256").update(raw).digest("hex");
+  assert.ok(files().some(f => f.endsWith(".js") && read(f).includes(manifestSha)), "the app knows the manifest digest");
+  const digest = (path: string) => {
+    const data = read(path);
+    assert.ok(data.length, path);
+    return { sha256: createHash("sha256").update(data).digest("hex"), size: data.length };
+  };
+  for (const entry of manifest.entries)
+    assert.deepEqual(digest(`${targets.zv900.analog.pigeon.bundle}/${entry.path}`), { sha256: entry.sha256, size: entry.size }, entry.path);
+  const receiver = manifest.entries.find(e => e.role === "receiver")!;
+  assert.ok(files().some(f => f.endsWith(".js") && read(f).includes(receiver.sha256)), "the app knows the receiver digest");
+  const data = read(`${targets.zv900.analog.pigeon.bundle}/${receiver.path}`);
   assert.equal(data.readUInt32BE(), 0x7f454c46);
   assert.equal(data.readUInt16LE(18), 183); // EM_AARCH64
-  const sha = createHash("sha256").update(data).digest("hex");
-  assert.ok(files().some(f => f.endsWith(".js") && read(f).includes(sha)));
+  const hook = manifest.entries.find(e => e.path === "pigeon_rta7_hook.bin");
+  assert.ok(hook && hook.size <= 0x1000, "hook fits RTOS_HOOK_MAX_BYTES");
+  const hookElf = read(`${targets.zv900.analog.pigeon.bundle}/pigeon_iq_tx`);
+  assert.equal(hookElf.readUInt32BE(), 0x7f454c46);
+  assert.equal(hookElf.readUInt16LE(18), 40); // EM_ARM
 });
 
 test("built site: N3 Analog and the HDZero bench receiver have separate verified payloads", { skip: skipNdk }, () => {

@@ -1,54 +1,117 @@
 # Goggles 2 internal analog bench
 
-The experimental receiver for DJI Goggles 2 (ZV900) uses TWGlass's N3
-FM-S8 decoder with the internal Pigeon stream. The web app installs one
-standalone receiver with a browser preview and a VIDEO0 client. Only
-synthetic video has been tested. Keep it on the bench.
+The native analog receiver for DJI Goggles 2 (ZV900, internal Pigeon radio) is
+built from TWGlass's N3 FM-S8 decoder, TWGlass's own receiver and the OpenDJI
+Pigeon control/display sources vendored under `opendji/` (MIT). From an
+authorized root-ADB session the web app installs the helpers and display mods,
+patches the unit's **own** stock Pigeon images in the page, brings the radio up
+through volatile LK mode 0, streams the receiver into the browser and publishes
+to the goggles' display. No external OpenDJI installation or desktop process is
+needed for reception.
+
+Only synthetic and simulated tests have run in TWGlass. OpenDJI's bench report
+verified the same approach on a physical unit (Android build 19109, radio image
+10.00.81.84); the TWGlass native flow is not yet verified on hardware. Keep it
+on the bench.
 
 This model is distinct from DJI FPV Goggles V2. [DJI's compatibility
 note](https://support.dji.com/help/content?customId=01700007228&documentType=&lang=en&paperDocType=ARTICLE&re=US&spaceId=17)
-rules out analog input on stock Goggles 2. Virtual Flight takes H.264
-video and cannot supply the receiver's radio samples.
+rules out analog input on stock Goggles 2. Virtual Flight takes H.264 video and
+cannot supply the receiver's radio samples.
 
-## Install from the web app
+## Install and run from the web app
 
-Use an NDK build of TWGlass in desktop Chrome or Edge. Connect Goggles 2
-with USB debugging already authorized. The app checks the model, ARM64 ABI,
-Android API level (28 or newer), build and file locking support. It does
-not change the USB mode. A standard `flock` or BusyBox with `flock` is required.
+Use an NDK build of TWGlass in desktop Chrome or Edge, with `arm-none-eabi-gcc`
+available at build time. Connect Goggles 2 with root ADB already authorized
+(**Enable root ADB**, then power-cycle). The app checks the model, ARM64 ABI,
+Android API level (28 or newer), Android build 19109 and `flock`/BusyBox. The
+native radio also requires the stock Pigeon image set 10.00.81.84; the app
+verifies the SHA-256 of the unit's own `normal.img`, `cp.img`, `info.img` and
+`bootarea.img` before patching and refuses any other image set. Nothing is
+patched or written before those checks pass.
 
 1. Open **Goggles 2 → Analog → Connect for analog**.
-2. Choose **Install & test receiver**. TWGlass verifies the file hash,
-   runs the synthetic decoder test and publishes the executable in temporary
-   storage. There is no separate display package or boot service.
-3. **Check inputs** lists the local platform SDR and any unique Pigeon
-   candidate. A Pigeon stream must already be active. Choose its current
-   rate. If an SDR driver reports a supported RF tuner, an optional whole
-   MHz setting applies to that input only. Leave it empty to keep the channel.
-4. Use **Preview** to check live video in the browser. On Android build
-   19109, **Test display** submits a moving white bar to VIDEO0 for eight
-   seconds without needing a radio. Only confirm visibility if both eyes
-   show movement and the normal UI returns. This enables **Show on goggles**
-   for this session. If the stock UI covers the picture, leave the box clear.
-5. Keep the tab and cable connected. **Stop** requests a clean shutdown.
-   Wait for confirmation before **Disconnect** or **Remove receiver**.
-   Removal checks the current build's hash and refuses an active reader.
+2. **Install & test receiver** verifies the build manifest, the ARM64 receiver
+   (published in `/data/local/tmp/twglass-g2-<receiver-sha>`), runs its
+   synthetic decoder test and installs the Pigeon helpers and display mods in
+   `/data/local/tmp/twglass-g2-pigeon-<manifest-prefix>/`.
+3. **Test display** starts the display mods, submits an independent moving
+   white bar for eight seconds and restores the stock UI. Confirm that both
+   eyes show movement and the normal screen returns, then tick the checkbox.
+4. Paste the public o-gs **`TBIE-2020-02`** key (32 hex characters; it is not
+   embedded in TWGlass and stays in the tab), choose a receive frequency
+   (5470–5969 MHz) and rate (15.36 MS/s colour or 7.68 MS/s mono), then
+   **Start analog**. TWGlass reads the stock images, patches them in the page,
+   uploads only patched copies to `/data/local/tmp`, loads them over volatile
+   LK, starts the Pigeon FM-S8 producer, the display mods and the receiver, and
+   shows the browser preview plus both goggle panels.
+5. **Stop** stops the producer and receiver, restores the stock Pigeon radio
+   through `dji.sdrs_agent_service` and the GPIO reset, and restarts the stock
+   `dji_glasses` UI. Wait for the stopped message before **Disconnect** or
+   **Remove receiver**. A channel change needs Stop then Start again (the
+   channel is pinned in the patched image and loaded with LK; OpenDJI measured
+   about 30 seconds per reload). **Recovery → Restore stock radio and screen**
+   is available if a previous session was interrupted. A forced tab close,
+   cable pull or power loss can leave the patched radio running until a
+   power-cycle, which also returns the radio to stock.
 
-The web receiver runs independently of OpenDJI's launcher and canvas.
-The stock radio producer remains an open [hardware prerequisite](../../../docs/analog-g2-backlog.md).
-Neither a successful USB probe nor a submitted display frame confirms
-reception on a physical unit.
+### What the native radio writes
+
+- Only `/data/local/tmp/twglass-g2-pigeon-<manifest-prefix>/` (patched
+  `normal_volatile.img`, `cp_volatile.img`, `info_volatile.img` and helpers)
+  plus transient state/canvas/log files under `/data/local/tmp/odji/`.
+- The patched images are loaded via LK fastboot into the `modem-*` staging
+  partitions `modem-share_info`, `modem-rta7_nvram`, `modem-rf_nvram`,
+  `modem-amt`, `modem-package` and `modem-normal`. **`modem-pub_key` is
+  deliberately omitted**, so Pigeon LK stays in checksum-only verify mode 0.
+  No `/vendor` or `/system` write, no bootloader/efuse/OTP/RPMB write and no
+  flash update is performed. The stock `dji_sdrs_agent` re-stages all stock
+  images from `/vendor/modem_firmware/pigeon` on every normal boot; Stop and
+  Recovery explicitly trigger that path.
+- The LRFS patch makes `system/bin/setup_usb.sh` choose its ADB branch;
+  `cp.img` gets the receive-only RTA7 IQ-ring hook, the widened 5.8 GHz Band 4
+  range and channel/search table values in RTOS/X164. The patched containers
+  are plaintext with recomputed checksums. No radio image is distributed and
+  the user's stock files are never modified.
+- An advanced checkbox exposes OpenDJI's `--lock-all-tables` extra 5.8 GHz
+  slots (`0x0E8C24..`, `0x0E8DDC..` etc.); it is off by default because OpenDJI
+  had not completed live RF bench verification for those slots.
+
+### Display mods
+
+The verified display path is OpenDJI's `libodji_loader.so`,
+`mod_display_hook.so` and `mod_sdr_view.so` (with `/data/local/tmp/odji/g2-fullscreen`)
+started by restarting `dji_glasses` with `LD_PRELOAD` and `ODJI_MODS_DIR`; TWGlass
+copies only the chosen route into its own mods directory under the stage path.
+An optional `VIDEO0` route (`mod_g2_video0.so`) is also built and selectable in
+Advanced; OpenDJI observed that `VIDEO0` plane 4 can stay behind the stock
+`GRAP0` wallpaper, so the fullscreen `sdr-view` route is the default. The
+display mods have no boot service and no `/vendor` install; **Test display**
+gates live video on the operator seeing the test bar and the stock UI returning.
+`Stop` and **Restore** restart stock `dji_glasses` without the preload.
 
 ## Pigeon compatibility
 
 [OpenDJI](https://github.com/LAP87/OpenDJI/pull/68) reported NTSC video from
 the G2 radio. The [first bench report](https://github.com/LAP87/OpenDJI/blob/c27c5437934d34f22fd5c3caf79d50cf0c5248a7/docs/g2-analog.md)
-covered one unit with radio image 10.00.81.84 and measured 4 to 10 frames
-per second. Its [follow-up](https://github.com/LAP87/OpenDJI/pull/69)
-added a full-screen display path and a lower sample rate. TWGlass follows
-the [OpenDJI receiver interface](https://github.com/LAP87/OpenDJI/blob/c27c5437934d34f22fd5c3caf79d50cf0c5248a7/sdr/pigeon_sdr_daemon.c).
-TWGlass needs a compatible FM-S8 source. It cannot activate analog mode
-on the stock Pigeon radio and includes no radio image or display hook.
+covered one unit with radio image 10.00.81.84 and measured 4 to 10 frames per
+second. Its [follow-up](https://github.com/LAP87/OpenDJI/pull/69)
+added the fullscreen display path, lower sample rate and extra table patches.
+TWGlass follows the [OpenDJI receiver interface](https://github.com/LAP87/OpenDJI/blob/c27c5437934d34f22fd5c3caf79d50cf0c5248a7/sdr/pigeon_sdr_daemon.c)
+and ports the Pigeon image patcher (`pigeon_patch_analog.py`), volatile
+bringup (`pigeon_bringup.py`), on-die RTA7 hook and FM-S8 producer
+(`pigeon_rta7_hook.c`, `pigeon_iq_tx.c`, `pigeon_adb.c`), helper loader and
+display mods into TWGlass (`mods/analog/g2/opendji/`, MIT). TWGlass's native
+flow uses its own receiver and ADB/WebUSB UI; there is no external OpenDJI
+process.
+
+The frequency is no longer only metadata on the native path: it is pinned in
+the patched RTOS/X164 tables and loaded with LK. Runtime `CMD_SET_NF` is present
+in the hook but OpenDJI's live test showed CEVA X164 caches its tuned channel
+in private TCM, so the native UI changes channel by stopping and re-patching
+for a new LK reload.
+
+### Receiver binary and OpenDJI compatibility mode
 
 Build the ARM64 Android receiver with the Android NDK.
 
@@ -56,34 +119,31 @@ Build the ARM64 Android receiver with the Android NDK.
 ./tg dev g2 --android
 ```
 
-The output is `out/g2/pigeon_sdr_daemon`. A web build with the NDK also offers
-the same file and its SHA-256 in **Goggles 2 → Analog → Manual download**.
-Downloading it does not change the goggles.
+The output is `out/g2/pigeon_sdr_daemon`. `./tg web` builds the complete native
+bundle (`bundle/g2-pigeon/manifest.json`, receiver, helpers and display mods)
+with the NDK and `arm-none-eabi-gcc`; **Manual download** on the G2 page offers
+the receiver and its SHA-256.
 
-Use a single reader. In an existing OpenDJI session the binary can also take the place of
-OpenDJI's host receiver. Its launcher form is
-`-d --ntsc --freq 5804 USB_DEVICE`, with `--pal` or `--auto` for other sources.
-The frequency is reported as metadata only. The reader acknowledges startup
-after claiming the USB input and opening the canvas, allows up to 60 seconds
-for the first samples, updates `analog.status` and accepts `stop` in
-`analog.cmd`. Stopping this process only releases the reader and blanks the
-canvas. The session owner remains responsible for stopping the producer
-and returning to the normal UI.
+The receiver still accepts an already-running OpenDJI Pigeon stream or a
+compatible platform SDR directly. Use a single reader. In an existing OpenDJI
+session the binary can also take the place of OpenDJI's host receiver: its
+launcher form is `-d --ntsc --freq 5804 USB_DEVICE`, with `--pal` or `--auto`
+for other sources. The launcher publishes `analog.status`, consumes
+`analog.cmd` and writes the OSDR canvas. `display --pigeon auto` adds the
+browser preview and the OSDR canvas used by the native display mods;
+`pattern` draws the moving display test bar on the canvas.
 
-For foreground use with an active stream, `panel --pigeon USB_DEVICE`
-publishes to the same OpenDJI OSDR canvas until SIGINT, SIGTERM or input
-failure. Supply the exact internal USB device node. The reader checks the
-USB descriptors and submits only bulk input requests. It leaves a busy
-interface alone.
+The receiver checks the USB descriptors and submits only bulk input requests.
+It leaves a busy interface alone.
 
 - The default input is signed FM-S8 at 15.36 MS/s. Append `--7m68` for a
   matching 7.68 MS/s monochrome stream. These are headerless FM increments,
   distinct from BBD1 containers, phase bytes and I/Q.
-- The decoder keeps incomplete sample groups across USB transfers. A gap
-  over 20 ms restarts sync acquisition. After 100 ms without a valid field
-  the display clears. A two-second input stall ends reception.
-- Two complete fields of the same standard establish lock. The canvas
-  shows 4:3 video with black side bars in a 640 × 360 ARGB surface.
+- The decoder keeps incomplete sample groups across USB transfers. A gap over
+  20 ms restarts sync acquisition. After 100 ms without a valid field the
+  display clears. A two-second input stall ends reception.
+- Two complete fields of the same standard establish lock. The canvas shows
+  4:3 video with black side bars in a 640 × 360 ARGB surface.
 
 ## Check a recording on Linux
 
@@ -132,25 +192,30 @@ time, then a matching C runtime, SDL2 and a working application display.
   window exits. A missing signal clears the picture. A stalled input ends the run.
 
 Without an explicit input, the candidate V4L2 path and limits come from
-`zv900.analog` in `contract/targets.json`.
+`zv900.analog` and `zv900.analog.pigeonNative` in `contract/targets.json`.
 The path is a hypothesis. A missing node leaves other driver designs untested.
 The input must already be tuned and support read-only capture of CU8, CS8 or
 CU16LE at 7.68, 15.36 or 20 MS/s. These are test rates. At 15.36 MS/s the raw
 input alone requires 30.72 MB/s for CU8 and 61.44 MB/s for CU16LE. This V4L2 path
-rejects USB SDRs. These commands leave the radio settings alone. Only
-the explicit `--tune` option for web preview or screen mode requests an RF
-change on a compatible platform SDR. Normal shutdown restores the exact
-original driver value and reads it back.
+rejects USB SDRs. These commands leave the radio settings alone. Only the
+explicit `--tune` option for web preview or screen mode requests an RF change
+on a compatible platform SDR. Normal shutdown restores the exact original
+driver value and reads it back.
 
 ## Evidence still needed
 
-Linux tests cover both FM-S8 rates, simulated USB completions, NTSC and
-PAL, loss and recovery, the shared display, launcher commands, V4L2 input
-and SDL pixel readback. With synthetic FM-S8, Linux ARM64 under QEMU and
-x86-64 produced byte-identical Y4M fields for both standards at both rates.
-Emulator timings cannot predict G2 latency.
+Linux tests cover both FM-S8 rates, simulated USB completions, NTSC and PAL,
+loss and recovery, the shared display, launcher commands, V4L2 input and SDL
+pixel readback. Host tests cover the synthetic IM*H reader/repack and analog
+patch offsets, the image-hash gates, simulated LK bringup and restore,
+forbidden-partition refusal, producer chunks, bundle install/remove and the
+moving-bar canvas. With synthetic FM-S8, Linux ARM64 under QEMU and x86-64
+produced byte-identical Y4M fields for both standards at both rates. Emulator
+timings cannot predict G2 latency.
 
-On a physical G2, verify the firmware version and ABI, then correlate a
-known local video source going on and off with the received picture.
-Check colour, sustained display timing, temperature, signal recovery
-and return to the stock UI. No G2 firmware is verified for this receiver.
+On a physical G2 verify the firmware version and ABI, install from TWGlass on a
+clean unit, choose two distinct channels and both rates, confirm the picture on
+both panels and in the browser, confirm the stopping source clears the picture,
+and check shutdown, cable loss, cold restart and removal. Check colour,
+sustained display timing, temperature and return to the stock UI. No G2
+firmware is verified by TWGlass for this receiver.

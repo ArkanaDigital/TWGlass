@@ -484,6 +484,15 @@ format and the video decoder, changed. The Goggles 2 receiver also uses
 the Pigeon USB stream and OSDR shared display protocols from revision
 c27c5437934d34f22fd5c3caf79d50cf0c5248a7. https://github.com/LAP87/OpenDJI
 
+The Goggles 2 native radio path ports the Pigeon IM*H image reader/patcher
+(`tools/pigeon/pigeon_{unpack,repack,patch_analog}.py`) to TypeScript and
+vendors the freestanding helpers (`sdr/pigeon_adb.c`, `sdr/pigeon_iq_tx.c`,
+`pigeon_rta7_hook.c/.ld`, `sdr/die-usb/die_probe.c`) and display mods
+(`mods/loader`, `mods/mods/{display-hook,sdr-view,g2-video0}`, `api.h`,
+`canvas_shm.h`) under `mods/analog/g2/opendji/` (MIT; notices in
+`LICENSE.OpenDJI` and `LICENSE.OpenDJI-mods`). TWGlass does not include the
+TBIE key, OpenDJI's vendor images or any DJI binary/firmware.
+
 MIT License
 
 Copyright (c) 2026 LAP87

@@ -10,7 +10,9 @@ import { BUNDLE_SCHEMA, sha256Hex, writeBundle, type BundleMeta, type BundleMod,
 import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import targets from "../../../contract/targets.json" with { type: "json" };
-import { g2AnalogFlags, g2ScreenFlags } from "../../core/src/g2analog.ts";
+import { G2_BUNDLE_PATHS, g2AnalogFlags, g2ScreenFlags } from "../../core/src/g2analog.ts";
+import type { G2BundleEntry, G2BundleManifest, G2BundleRole } from "../../../mods/analog/web/g2bundle.ts";
+import { RTOS_HOOK_MAX_BYTES } from "../../../mods/analog/web/pigeon-image.ts";
 import { n3HDZeroSources, prepareHDZero } from "./hdzero.ts";
 import { gen, genMod, MOD_CONTRACT } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
@@ -118,6 +120,89 @@ export function buildG2Analog(root: string, viewer: boolean, android = false) {
     checkElf(tc.readelf, dst, basename(dst));
   }
   return dst;
+}
+
+/** Build the complete G2 analog bundle: receiver, Pigeon helpers, RTA7 hook
+ * and the OpenDJI MIT display mods. Served only on the G2 page. */
+export function buildG2Bundle(root: string, dstDir: string): G2BundleManifest {
+  const ndk = findNdk();
+  if (!ndk) throw new Error(ndkMissing());
+  const tc = toolchain(ndk);
+  const arm = findArmGcc();
+  if (!arm) throw new Error(armGccMissing());
+  const armDir = /[\\/]/.test(arm) ? dirname(arm) : "";
+  const armTool = (name: string) => armDir ? join(armDir, `arm-none-eabi-${name}`) : `arm-none-eabi-${name}`;
+  const odj = join(root, "mods/analog/g2/opendji");
+  const tmp = join(root, "out/build/g2-bundle");
+  rmSync(dstDir, { recursive: true, force: true });
+  rmSync(tmp, { recursive: true, force: true });
+  mkdirSync(dstDir, { recursive: true });
+  mkdirSync(tmp, { recursive: true });
+  const entries: G2BundleEntry[] = [];
+  try {
+    const put = (path: string, role: G2BundleRole, mode: number, data: Uint8Array) => {
+      const dst = join(dstDir, path);
+      mkdirSync(dirname(dst), { recursive: true });
+      writeFileSync(dst, data);
+      entries.push({ path, role, mode, size: data.length, sha256: sha256Of(data) });
+    };
+    const receiver = readFileSync(buildG2Analog(root, false, true));
+    put(G2_BUNDLE_PATHS.receiver, "receiver", 0o755, receiver);
+
+    const free = (name: string, src: string) => {
+      const out = join(tmp, name);
+      run(tc.cc, ["--target=aarch64-linux-gnu", "-mcpu=cortex-a53", "-O2", "-Wall", "-Wextra",
+        "-fno-stack-protector", "-ffreestanding", "-fno-builtin", "-nostdlib", "-nostdinc", "-static",
+        "-fuse-ld=lld", "-Wl,--build-id=none", "-Wl,-z,noseparate-code", "-Wl,-z,max-page-size=4096",
+        "-Wno-unused-function", "-o", out, src]);
+      run(tc.strip, ["--strip-all", out]);
+      checkElf(tc.readelf, out, name);
+      if (/\(NEEDED\)/.test(execFileSync(tc.readelf, ["-d", out]).toString()))
+        throw new Error(`${name} must stay freestanding without libc`);
+      return readFileSync(out);
+    };
+    put(G2_BUNDLE_PATHS.pigeonAdb, "device", 0o755, free("pigeon_adb", join(odj, "sdr/pigeon_adb.c")));
+    put(G2_BUNDLE_PATHS.dieProbe, "device", 0o755, free("die_probe", join(odj, "sdr/die-usb/die_probe.c")));
+
+    const hookElf = join(tmp, "pigeon_rta7_hook.elf");
+    const hookBin = join(tmp, "pigeon_rta7_hook.bin");
+    run(arm, ["-mcpu=cortex-a7", "-marm", "-O2", "-ffreestanding", "-nostdlib",
+      "-T", join(odj, "sdr/pigeon_rta7_hook.ld"), join(odj, "sdr/pigeon_rta7_hook.c"), "-o", hookElf]);
+    run(armTool("objcopy"), ["-O", "binary", hookElf, hookBin]);
+    const hook = readFileSync(hookBin);
+    if (!hook.length || hook.length > RTOS_HOOK_MAX_BYTES)
+      throw new Error(`G2 RTA7 hook is ${hook.length} bytes (limit ${RTOS_HOOK_MAX_BYTES})`);
+    put(G2_BUNDLE_PATHS.hook, "browser", 0o644, hook);
+
+    const iqTx = join(tmp, "pigeon_iq_tx");
+    run(arm, ["-mcpu=cortex-a7", "-marm", "-O3", "-ffreestanding", "-nostdlib", "-fno-builtin", "-static",
+      "-Wl,--build-id=none", "-Wl,-e,_start", "-Wall", "-Wextra", join(odj, "sdr/pigeon_iq_tx.c"), "-o", iqTx]);
+    put(G2_BUNDLE_PATHS.pigeonIqTx, "device", 0o755, readFileSync(iqTx));
+
+    for (const [path, src] of [
+      [G2_BUNDLE_PATHS.loader, "mods/loader/loader.c"],
+      [G2_BUNDLE_PATHS.hookLib, "mods/mods/display-hook/display_hook.c"],
+      [G2_BUNDLE_PATHS.view, "mods/mods/sdr-view/sdr_view.c"],
+      [G2_BUNDLE_PATHS.video0, "mods/mods/g2-video0/g2_video0.c"],
+    ] as const) {
+      const out = join(tmp, basename(path));
+      run(tc.cc, [tc.target, "-O2", "-Wall", "-Wextra", "-fPIC", "-fvisibility=hidden",
+        "-I", join(odj, "mods"), "-shared", "-Wl,--build-id=none", "-Wl,-z,max-page-size=4096",
+        "-o", out, join(odj, src)]);
+      run(tc.strip, ["--strip-unneeded", out]);
+      checkElf(tc.readelf, out, basename(path));
+      put(path, "device", 0o755, readFileSync(out));
+    }
+
+    const manifest: G2BundleManifest = {
+      format: 1, target: "zv900", incremental: targets.zv900.analog.pigeonNative.incremental,
+      version: buildVersion(root), entries,
+    };
+    writeFileSync(join(dstDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+    return manifest;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 // The HDZero bench decoder is never part of an installable bundle.

@@ -14,15 +14,15 @@ export function radioInputs(text: string) {
   return { pigeon: m[1] === "FOUND", ambiguous: m[1] === "MULTIPLE", sdr, rate, min, max };
 }
 
-type View = "preview" | "screen";
-export type G2Command = readonly ["radio" | "screen-test" | View]
+type View = "preview" | "screen" | "display";
+export type G2Command = readonly ["radio" | "screen-test" | "pattern" | View]
   | readonly [View, "--pigeon", "auto"] | readonly [View, "--pigeon", "auto", "--7m68"]
   | readonly [View, "--tune", string];
 
 function allowed(args: readonly string[]) {
   const [mode, option, value, low] = args;
-  if (mode === "radio" || mode === "screen-test") return args.length === 1;
-  if (mode !== "preview" && mode !== "screen") return false;
+  if (mode === "radio" || mode === "screen-test" || mode === "pattern") return args.length === 1;
+  if (mode !== "preview" && mode !== "screen" && mode !== "display") return false;
   if (args.length === 1) return true;
   if (option === "--pigeon") return value === "auto" && (args.length === 3 || (args.length === 4 && low === "--7m68"));
   const [min, max] = pigeon.frequencyMHz;
@@ -31,6 +31,29 @@ function allowed(args: readonly string[]) {
 }
 
 // Connect only through the user's authorized ADB session. No model setup or reconnect.
+export async function g2Target(dev: Pick<Device, "sh">, requireIncremental?: string) {
+  const r = await dev.sh("getprop ro.product.device && getprop ro.product.name && getprop ro.build.version.incremental" +
+    " && getprop ro.product.cpu.abi && getprop ro.build.version.sdk");
+  const parts = r.out.trimEnd().split(/\r?\n/);
+  const [model, name, incremental, abi, sdk] = parts;
+  if (r.code || parts.length !== 5 || platform(model) !== "zv900" || platform(name) !== "zv900" || !incremental.trim())
+    throw new Error("Cannot verify Goggles 2 identity and build.");
+  if (abi !== receiver.abi || !/^\d+$/.test(sdk) || Number(sdk) < receiver.minSdk)
+    throw new Error(`G2 Analog requires ${receiver.abi} and Android API ${receiver.minSdk} or later.`);
+  const build = incremental.trim();
+  if (requireIncremental && build !== requireIncremental)
+    throw new Error(`G2 internal radio requires Android build ${requireIncremental}; this Goggles 2 reports ${build}.`);
+  return { incremental: build, abi, sdk: Number(sdk) };
+}
+
+export async function g2LockTool(dev: Pick<Device, "sh">) {
+  const r = await dev.sh("if command -v flock >/dev/null 2>&1; then echo flock; elif busybox --list 2>/dev/null | grep -qx flock; then echo busybox; fi");
+  const tool = r.out.trim();
+  if (r.code || (tool !== "flock" && tool !== "busybox"))
+    throw new Error("G2 Analog needs flock or BusyBox with flock to protect the running receiver.");
+  return tool === "busybox" ? "busybox flock" : "flock";
+}
+
 export function g2Installer(dev: Pick<Device, "sh" | "push">, sha: string) {
   if (!/^[0-9a-f]{64}$/.test(sha)) throw new Error("No G2 receiver in this build.");
   const file = shq(receiver.prefix + sha);
@@ -39,15 +62,7 @@ export function g2Installer(dev: Pick<Device, "sh" | "push">, sha: string) {
   const verify = (p: string) => `${matches(p)} && test -x ${p}`;
 
   async function checkTarget() {
-    const r = await dev.sh("getprop ro.product.device && getprop ro.product.name && getprop ro.build.version.incremental" +
-      " && getprop ro.product.cpu.abi && getprop ro.build.version.sdk");
-    const parts = r.out.trimEnd().split(/\r?\n/);
-    const [model, name, incremental, abi, sdk] = parts;
-    if (r.code || parts.length !== 5 || platform(model) !== "zv900" || platform(name) !== "zv900" || !incremental.trim())
-      throw new Error("Cannot verify Goggles 2 identity and build.");
-    if (abi !== receiver.abi || !/^\d+$/.test(sdk) || Number(sdk) < receiver.minSdk)
-      throw new Error(`G2 Analog requires ${receiver.abi} and Android API ${receiver.minSdk} or later.`);
-    return incremental.trim();
+    return (await g2Target(dev)).incremental;
   }
 
   async function inspect() {

@@ -11,6 +11,7 @@
 
   const marker = targets.zv900.root.marker;
   const receiverSha = import.meta.env.VITE_TG_G2_SHA256;
+  const manifestSha = import.meta.env.VITE_TG_G2_MANIFEST_SHA256;
   let analog = $state(false);
   let session = $state<{ locked(): boolean }>();
   let link = $state.raw<Awaited<ReturnType<typeof connectFlight>>>();
@@ -97,14 +98,14 @@
   }
 </script>
 
-  {#if receiverSha}
+  {#if receiverSha && manifestSha}
     <div class="row" role="group" aria-label="Goggles 2 tools">
       <button aria-pressed={!analog} class:primary={!analog} disabled={locked()} onclick={() => analog = false}>PC Display</button>
       <button aria-pressed={analog} class:primary={analog} disabled={locked()} onclick={() => { rootArm = false; analog = true; }}>Analog</button>
     </div>
   {/if}
   {#if analog}
-    <G2Analog bind:this={session} sha={receiverSha} />
+    <G2Analog bind:this={session} sha={receiverSha} manifestSh={manifestSha} />
   {:else if link}
     <p role="status">{status || "Goggles 2 connected. Check that the moving bar is visible before sharing your screen."}</p>
     <div class="row">

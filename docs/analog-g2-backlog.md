@@ -8,6 +8,27 @@ video source. See the [receiver guide](../mods/analog/g2/README.md) and
 video on both panels, stop, and return to normal digital video. No external
 OpenDJI installation or desktop process should be required for reception.
 
+## Ported natively into TWGlass · host-tested
+
+- [x] Bundle and installer: receiver, `pigeon_adb`, `pigeon_iq_tx`, `die_probe`,
+  RTA7 hook and OpenDJI MIT display mods are built by `./tg web` and verified
+  against the bundle manifest.
+- [x] Stock-image gate: pulls the unit's own `normal.img`, `cp.img`, `info.img`
+  and checks the `10.00.81.84` SHA-256 set plus bootarea; other images are refused.
+- [x] Patch builder in the page: LRFS ADB branch, RTOS/X164 5.8 GHz band and
+  channel tables, plaintext repack; public TBIE key supplied by the operator,
+  never embedded.
+- [x] Volatile bringup/restore: stops/starts `dji.sdrs_agent_service`, GPIO0
+  reset, BootROM `brload`, LK `fastboot` of only the six allowed `modem-*`
+  partitions (never `modem-pub_key`), stock agent restore on Stop/Recovery.
+- [x] Producer and display control: chunks `pigeon_iq_tx` through `pigeon_adb`
+  (15.36 MS/s colour or 7.68 MS/s mono), streams the receiver into preview and
+  the OSDR canvas, runs the display mods with `LD_PRELOAD`, and restarts stock
+  `dji_glasses` on Stop. Channel changes re-patch and reload LK.
+- [x] Tests: synthetic IM*H decrypt/repack/patch offsets, hash and partition
+  guards, simulated bringup/restore, producer chunks, display route copy,
+  bundle install/remove, receiver display/pattern canvas.
+
 ## P0 · Inputs needed from the owner
 
 - [ ] **Identify the test unit.** Record the model, Android incremental build,
@@ -16,23 +37,22 @@ OpenDJI installation or desktop process should be required for reception.
   names Android build 19109 and radio image 10.00.81.84. Matching either
   value alone does not establish compatibility. Keep serials and raw device
   logs out of Git.
-- [ ] **Obtain a supported radio source.** Establish which authorized interface
-  can start and stop a receive-only Pigeon stream on this unit from a cold
-  boot. Supply its interface contract and supported versions, or a documented
-  platform SDR driver. USB enumeration alone is insufficient. The stock G2
-  producer is the blocker for one-click analog on a clean unit. TWGlass does
-  not alter firmware verification or distribute a radio image.
+- [ ] **Validate the ported radio source on the unit.** Run the native TWGlass
+  flow from a cold boot: image gates, LK bringup, `pigeon_iq_tx` producer and
+  Stop/Recovery restore. TWGlass does not embed the TBIE key or distribute a
+  radio image; the operator supplies the public key. Power-cycle recovery must
+  also be exercised.
 - [ ] **Verify channel and rate control.** With a known local signal, confirm
-  that selecting two distinct receive channels actually changes reception.
-  Check FM-S8 at 15.36 MS/s and, if available, 7.68 MS/s monochrome. Record
-  supported rates, time to first sample, time to sync and whether the previous
-  setting is restored on stop. The existing Pigeon frequency label is metadata.
-- [ ] **Confirm visibility in both eyes.** Try the independent moving test
-  pattern before attempting live video. Record whether the stock wallpaper
-  covers it, whether the motion is continuous, and whether the normal UI
-  returns after the test. A successful VIDEO0 submission alone does not pass
-  this check. If it stays hidden, identify an authorized foreground display
-  surface available to a standalone client on that build.
+  that selecting two distinct receive frequencies (each a Stop ➜ Start with a
+  new patched image and LK reload) actually changes reception. Check FM-S8 at
+  15.36 MS/s and, if available, 7.68 MS/s monochrome, and test the experimental
+  `lock-all-tables` extra slots. Record supported rates, time to first sample,
+  time to sync and whether the previous setting is restored on stop.
+- [ ] **Confirm visibility in both eyes.** Run the moving-bar display test and
+  record whether the stock wallpaper covers it, whether motion is continuous,
+  and whether the normal UI returns. Compare the default `sdr-view` fullscreen
+  route with the optional VIDEO0 route. A successful canvas submission alone
+  does not pass this check.
 
 ## P1 · Hardware acceptance
 

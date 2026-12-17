@@ -166,41 +166,60 @@ The historical G3 results below apply to their respective builds.
 
 ### Goggles 2 analog bench
 
-The web app installs the [G2 receiver](../mods/analog/g2/README.md) over an
-already authorized ADB session. It checks both product IDs, incremental
-build, ABI, API level and file locking support. A random staging file
-is checked against the site's SHA-256 digest before execution. The
-receiver must decode a synthetic test signal at all three rates before
-publication. Install and removal use exclusive locks. Run commands hold
-a shared lock on the verified file. No system service, firmware image,
-boot entry, system partition or USB setting is changed by the installer.
+The web app installs the [G2 receiver](../mods/analog/g2/README.md) and its
+native Pigeon helpers/display mods over an authorized root-ADB session. It
+checks both product IDs, Android build 19109, ARM64 ABI, API level and file
+locking support. The build manifest, receiver and every helper are checked
+against SHA-256 before publication or execution. The receiver must decode a
+synthetic test signal at all three rates before publication. Install and
+removal use locks; commands verify their files at execution. No system service,
+boot entry, `/system` or `/vendor` partition is changed by the installer.
 
-Discovery checks for a single Pigeon USB candidate and reads the platform
-SDR capabilities. Pigeon input validates the USB descriptors before claiming
-the bulk interface. It reads an existing FM-S8 stream and never changes the
-Pigeon channel or activates a stock transmitter or receiver. A separate
-V4L2 path can temporarily select a receive frequency on a compatible platform
-RF tuner. It requires explicit selection, an exclusive lock, a readable
-original setting, supported units and a bounded driver range. The receiver
-verifies the selected value and restores the original value on normal exit.
-A failed restore is reported. A forced exit can prevent restoration.
+**Native Pigeon radio.** The user supplies the public o-gs `TBIE-2020-02`
+key; TWGlass does not embed or persist it. Before any write the app pulls the
+unit's own `normal.img`, `cp.img`, `info.img` and checks their SHA-256 (and the
+bootarea hash) against the one supported stock set, radio image 10.00.81.84 on
+build 19109. Any other set is refused. Patched copies are built in the page
+from those files: `normal.img` LRFS `setup_usb.sh` chooses its ADB branch;
+`cp.img` gets the receive-only RTA7 IQ-ring hook, the widened 5.8 GHz Band 4
+range and channel/search table values in RTOS/X164; `info.img` is repacked
+plaintext. The patched files stay under `/data/local/tmp` and are pushed into
+the radio only through volatile LK mode 0: `dji_sdrs_agent_service` is stopped,
+GPIO0 is pulsed, the stock bootarea loads BootROM/LK, and the six `modem-*`
+staging partitions are written with `modem-pub_key` deliberately omitted.
+Forbidden partitions (`modem-pub_key`, `efuse`, `bootloader*`, `flyctrl*`,
+`m7fw*`, `cmpu_kdr`) are refused in code and tests. No flash image, radio
+image, bootloader, OTP, efuse or RPMB write is performed. Stock
+`dji_sdrs_agent` restages the stock `/vendor` images on restore or power-cycle,
+which is the recovery path after a forced tab close, cable loss or power loss.
+The receive-only producer runs on the radio after LK; the frequency is pinned
+in the patched image, so a channel change stops and reloads LK (about 30 s).
+Runtime `CMD_SET_NF` is not relied on because OpenDJI measured X164 caching
+its tuned channel in TCM. The advanced `lock-all-tables` extra slots remain
+experimental.
 
-Browser preview uses NV12 fields. The optional direct VIDEO0 client is
-limited to Android build 19109. It leaves a busy display alone. A synthetic
-moving bar runs for eight seconds. The operator must confirm it was visible
-in both eyes and the normal UI returned before selecting live display.
-Submitted frames can be hidden under an opaque stock UI. The web session
-requires a connected cable. Stop waits for the decoder to release its
-resources and report the result. A lost connection is not confirmation.
+**Display.** The default route starts `dji_glasses` with the vendored OpenDJI
+MIT `libodji_loader.so`, `mod_display_hook.so` and `mod_sdr_view.so` (and the
+`g2-fullscreen` flag) using `LD_PRELOAD`; an optional VIDEO0 route uses
+`mod_g2_video0.so`. There is no boot service; Stop and Recovery restart stock
+`dji_glasses`. The operator must pass the eight-second moving-bar **Test
+display** and confirm both eyes plus return of the stock UI before live video.
+The stock wallpaper can hide an alternate display layer. The viewport is an
+NV12 browser preview plus the OSDR canvas; Stop waits for the receiver and
+publishes black before closing. A lost connection is not confirmation.
 
-The separate command-line OpenDJI compatibility mode still publishes to the
-existing canvas, status and command files. Stopping it does not shut down an
-external radio producer. The web flow does not use these files.
+Discovery also supports an existing Pigeon stream and a compatible platform
+V4L2 SDR as a bench alternative; its explicit `--tune` restores the original
+frequency on normal exit, and a failed restore is reported. That path does not
+change the Pigeon channel or activate a stock transmitter. The command-line
+OpenDJI compatibility mode still publishes canvas/status/command files and
+does not stop an external producer.
 
-**Host-tested only.** Linux tests used synthetic FM-S8, simulated USB, a
-mock tuner and display, and an isolated installer. Browser tests used a
-simulated ADB device. The [G2 backlog](analog-g2-backlog.md) records the
-remaining stock-radio, visibility, live video and recovery checks.
+**Host-tested only.** Linux tests used synthetic FM-S8, simulated USB, mock
+tuner/display, synthetic IM*H containers and simulated LK/USB state. Browser
+tests used a simulated ADB device. The [G2 backlog](analog-g2-backlog.md)
+records the remaining physical-unit, visibility, live-video, recovery and
+sustained-run checks.
 
 ### N3 decoder
 
@@ -721,7 +740,7 @@ menu.
 
 | # | Invariant | Enforced by |
 |---|---|---|
-| I1 | We write only `/vendor/tinkerglass/**` (including the fixed `boot.rc`), `/data/tinkerglass/**` (and the removal of `/data/vendor/tinkerglass/**`, where versions up to 0.3.0 kept it), the boot-trigger files in `/cache/upgrade_test/`, and — only on a Goggles 2, only when `tg adb` or the site's root ADB button is asked — the single marker file `/data/enable_uvc` that its boot reads for the USB mode (plus the network name it writes and immediately puts back). On Goggles 3 the trigger is exactly the two files `tgd` writes. On the N3, `tg adb --persist` writes a third file there (`persist.sh`) and its own log under `/data/local/tmp/`; `tg adb --remove` deletes all four. The G2 web installer writes its own staged and verified executable under `/data/local/tmp/twglass-g2-*`. The separate G2 Pigeon receiver in panel mode writes only the canvas in `/data/local/tmp/odji/` and, in launcher mode, the status file, its temporary copy and the stop command there. The optional N3 Analog receiver (installed only from the N3 page, firmware `01.00.0900`) writes its runtime files as flat entries in `/vendor` (`s2_sdr_daemon`, `s2_usb3_ctl`, `die_probe`, `libodji_loader.so`, `mod_*.so`) plus state under `/data/local/tmp/odji/` and `/data/local/tmp/o/`, staging/backup under `/data/dji/n3analog-*`, and — only for boot auto-start — `/vendor/b.so`, `/vendor/odji_boot.sh` and the MD5-gated 14-byte patch of `/vendor/lib64/gps.default.so` (stock backup kept on device and downloaded; **Remove** restores it). `/system` is never written, and no radio flash or partition write is used. One bounded exception: the network mod creates `/data/misc/wifi/wifi_board_config.ini`, the file the Wi-Fi driver reads at load, only when it is missing (DJI's `dji_network` has not created it yet), as a copy of the stock `/vendor/firmware/wifi_board_ww.ini` (what `dji_network` copies there itself); an existing file is never replaced or changed. | `tgd commit` writes only below the version dir plus `boot.rc`; index paths are validated; `boot.c` writes only the trigger pair; `host/core/src/persist.ts`; `host/core/src/g2root.ts` (the marker path from the contract, the name read back); `mods/analog/web/n3analog.ts`, `n3gps.ts` (contract paths and MD5 gate, stage, remount, verify, kill switch, restore); `mods/network` `board_ini()` (create-if-missing with `link()`, never over an existing file, never the directory); tests |
+| I1 | We write only `/vendor/tinkerglass/**` (including the fixed `boot.rc`), `/data/tinkerglass/**` (and the removal of `/data/vendor/tinkerglass/**`, where versions up to 0.3.0 kept it), the boot-trigger files in `/cache/upgrade_test/`, and — only on a Goggles 2, only when `tg adb` or the site's root ADB button is asked — the single marker file `/data/enable_uvc` that its boot reads for the USB mode (plus the network name it writes and immediately puts back). On Goggles 3 the trigger is exactly the two files `tgd` writes. On the N3, `tg adb --persist` writes a third file there (`persist.sh`) and its own log under `/data/local/tmp/`; `tg adb --remove` deletes all four. The G2 web installer writes its own staged and verified executable under `/data/local/tmp/twglass-g2-*` and its native Pigeon bundle under `/data/local/tmp/twglass-g2-pigeon-*`; the native radio flow also writes transient state, canvas and logs under `/data/local/tmp/odji/`, pushes patched plaintext Pigeon images only under `/data/local/tmp`, and loads them into the LK `modem-*` staging partitions (`modem-share_info`, `modem-rta7_nvram`, `modem-rf_nvram`, `modem-amt`, `modem-package`, `modem-normal`; never `modem-pub_key`, `efuse`, `bootloader*`, `flyctrl*`, `m7fw*` or `cmpu_kdr`); stock `dji_sdrs_agent` restages `/vendor` on restore or power-cycle. The separate G2 Pigeon receiver in panel mode writes only the canvas in `/data/local/tmp/odji/` and, in launcher mode, the status file, its temporary copy and the stop command there. The optional N3 Analog receiver (installed only from the N3 page, firmware `01.00.0900`) writes its runtime files as flat entries in `/vendor` (`s2_sdr_daemon`, `s2_usb3_ctl`, `die_probe`, `libodji_loader.so`, `mod_*.so`) plus state under `/data/local/tmp/odji/` and `/data/local/tmp/o/`, staging/backup under `/data/dji/n3analog-*`, and — only for boot auto-start — `/vendor/b.so`, `/vendor/odji_boot.sh` and the MD5-gated 14-byte patch of `/vendor/lib64/gps.default.so` (stock backup kept on device and downloaded; **Remove** restores it). `/system` is never written, and no vendor flash image, OTP or efuse write is used (the G2 native path only stages the listed volatile LK `modem-*` partitions). One bounded exception: the network mod creates `/data/misc/wifi/wifi_board_config.ini`, the file the Wi-Fi driver reads at load, only when it is missing (DJI's `dji_network` has not created it yet), as a copy of the stock `/vendor/firmware/wifi_board_ww.ini` (what `dji_network` copies there itself); an existing file is never replaced or changed. | `tgd commit` writes only below the version dir plus `boot.rc`; index paths are validated; `boot.c` writes only the trigger pair; `host/core/src/persist.ts`; `host/core/src/g2root.ts` (the marker path from the contract, the name read back); `mods/analog/web/n3analog.ts`, `n3gps.ts` (contract paths and MD5 gate, stage, remount, verify, kill switch, restore); `mods/network` `board_ini()` (create-if-missing with `link()`, never over an existing file, never the directory); tests |
 | I2 | No code of ours runs in `init`, `dji_sys`, `dji_network`, `adbd`, `dji_upgrade`. | the loader does nothing outside `dji_glasses`; only `tgd` sets `LD_PRELOAD`, only for `dji_glasses`; apps get none; `core.display`'s `read`/`ioctl` interposers are inactive in any process where it was not initialised (`dji_glasses`' children may inherit `LD_PRELOAD`); the boot trigger is one fixed command line that runs in `start_dji_system`'s domain and only calls `setprop` |
 | I3 | Every failure of our code ends with the stock `dji_glasses` running. | `tgd` supervisor; tests |
 | I4 | Missing or unreadable state means "not armed" / "paused". | `tgd boot`; tests |

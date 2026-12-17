@@ -19,6 +19,17 @@ function assetSha256(path: string) {
   return existsSync(file) ? createHash("sha256").update(readFileSync(file)).digest("hex") : "";
 }
 
+function g2BundleDigests() {
+  const file = fileURLToPath(new URL(`static/${targets.zv900.analog.pigeonNative.manifest}`, import.meta.url));
+  if (!existsSync(file)) return { manifest: "", receiver: "" };
+  const raw = readFileSync(file);
+  const manifest = JSON.parse(raw.toString()) as { entries?: { role: string; sha256: string }[] };
+  return {
+    manifest: createHash("sha256").update(raw).digest("hex"),
+    receiver: manifest.entries?.find((e) => e.role === "receiver")?.sha256 ?? "",
+  };
+}
+
 export default defineConfig({
   plugins: [
     modProxy(),
@@ -32,7 +43,8 @@ export default defineConfig({
   define: {
     "import.meta.env.VITE_TG_BUNDLE_SHA256": JSON.stringify(assetSha256("bundle/twglass.zip")),
     "import.meta.env.VITE_TG_N3_SHA256": JSON.stringify(assetSha256("bundle/n3-decoder")),
-    "import.meta.env.VITE_TG_G2_SHA256": JSON.stringify(assetSha256(targets.zv900.analog.pigeon.bundle)),
+    "import.meta.env.VITE_TG_G2_SHA256": JSON.stringify(g2BundleDigests().receiver),
+    "import.meta.env.VITE_TG_G2_MANIFEST_SHA256": JSON.stringify(g2BundleDigests().manifest),
     // the mod bundle's version rule (buildVersion: -dev-/-pr- suffixes), so the footer matches it
     "import.meta.env.VITE_TG_VERSION": JSON.stringify(buildVersion(repo)),
   },

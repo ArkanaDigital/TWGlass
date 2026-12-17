@@ -3,6 +3,19 @@ import { targets } from "./targets.ts";
 const model = "zv900";
 const { receiver } = targets[model].analog;
 
+// Relative paths inside the web's bundle/g2-pigeon directory.
+export const G2_BUNDLE_PATHS = {
+  receiver: "pigeon_sdr_daemon",
+  hook: "pigeon_rta7_hook.bin",
+  pigeonAdb: "pigeon_adb",
+  pigeonIqTx: "pigeon_iq_tx",
+  dieProbe: "die_probe",
+  loader: "display/libodji_loader.so",
+  hookLib: "display/mod_display_hook.so",
+  view: "display/mod_sdr_view.so",
+  video0: "display/mod_g2_video0.so",
+} as const;
+
 // The Linux fixtures and Android receiver must agree on the Pigeon wire format.
 export function g2AnalogFlags(): string[] {
   const { source, rates, maxBuffer, inputTimeoutMs, signalTimeoutMs, pigeon: p } = targets[model].analog;
@@ -10,7 +23,7 @@ export function g2AnalogFlags(): string[] {
     `-DG2_MODEL=${JSON.stringify(model)}`,
     `-DG2_SOURCE=${JSON.stringify(source)}`, `-DG2_RATES=${rates.join(",")}`, `-DG2_MAX_BUFFER=${maxBuffer}`,
     `-DG2_SIGNAL_MS=${signalTimeoutMs}`, `-DG2_TIMEOUT_MS=${inputTimeoutMs}`,
-    `-DG2_PREVIEW_MS=${receiver.previewMs}`, `-DG2_RF_TUNER=${receiver.rfTuner}`,
+    `-DG2_PREVIEW_MS=${receiver.previewMs}`, `-DG2_RF_TUNER=${receiver.rfTuner}`, `-DG2_BENCH_MS=${receiver.panel.benchMs}`,
     `-DG2_USB_SYS=${JSON.stringify(p.sysfs)}`,
     `-DG2_USB_ROOT=${JSON.stringify(p.usbRoot)}`, `-DG2_PIGEON_VID=${p.vid}`, `-DG2_PIGEON_PID=${p.pid}`,
     `-DG2_PIGEON_IFACE=${p.interface}`, `-DG2_PIGEON_EP=${p.endpoint}`,

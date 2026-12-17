@@ -148,6 +148,46 @@
         "dir": "/data/local/tmp/odji",
         "canvas": "sdr-canvas.shm", "command": "analog.cmd", "status": "analog.status"
       },
+      "pigeonNative": {
+        "$comment": "G2 (ZV900) internal Pigeon receive-only radio bringup ported from OpenDJI (MIT). Only the stock fw 10.00.81.84 Pigeon image set is accepted (image SHA-256 gates); the patched images stay in /data/local/tmp and LK mode-0 loads modem-* staging partitions while modem-pub_key is omitted. No /vendor, /system, bootloader, OTP or efuse is written; the stock agent re-flashes stock images on restore or power-cycle.",
+        "manifest": "bundle/g2-pigeon/manifest.json",
+        "stagePrefix": "/data/local/tmp/twglass-g2-pigeon-",
+        "incremental": "19109",
+        "vendorDir": "/vendor/modem_firmware/pigeon",
+        "images": {
+          "normal": { "file": "normal.img", "sha256": "15cf0d6158a18b1d4debef71c8a6e9ef2c75db8df9362225e7ff41b2e1f217c6" },
+          "cp": { "file": "cp.img", "sha256": "bbe8d7d5a7dc6c3a8faf3d729d4c8c59eb208eb758d2513f28f93f5c84f21421" },
+          "info": { "file": "info.img", "sha256": "ef3fbce5c9127a0dfe6d448084b8f8cedbcbca87191d7661128c9a4389823b1c" },
+          "bootarea": { "file": "bootarea.img", "sha256": "a6e45c65ad1308f22acd39f040f68b1c5995193fa8150dd071cce8b02f8fd4f3" }
+        },
+        "patched": { "normal": "normal_volatile.img", "cp": "cp_volatile.img", "info": "info_volatile.img" },
+        "usb": {
+          "bootrom": { "vid": 11427, "pid": 64 },
+          "lk": { "vid": 6353, "pid": 53261 },
+          "pigeon": { "vid": 11427, "pid": 20482 }
+        },
+        "sysfs": "/sys/bus/usb/devices",
+        "usbRoot": "/dev/bus/usb",
+        "gpio": { "export": "/sys/class/gpio/export", "direction": "/sys/class/gpio/gpio0/direction", "value": "/sys/class/gpio/gpio0/value" },
+        "agentProp": "dji.sdrs_agent_service",
+        "fastboot": "/system/bin/fastboot",
+        "bootarea": "/vendor/modem_firmware/pigeon/bootarea.img",
+        "nvram": { "rta7": "/cali/sdr/nvram/rta7_nvram_r2.bin", "rf": "/cali/sdr/nvram/rf_nvram.bin", "amt": "/cali/sdr/nvram/amt.bin" },
+        "partitions": {
+          "info": "modem-share_info", "rta7": "modem-rta7_nvram", "rf": "modem-rf_nvram",
+          "amt": "modem-amt", "package": "modem-package", "normal": "modem-normal",
+          "forbidden": ["modem-pub_key", "efuse", "bootloader", "bootloader2", "flyctrl", "flyctrl2", "m7fw", "m7fw2", "cmpu_kdr"]
+        },
+        "timeouts": { "bootromMs": 10000, "lkMs": 10000, "pigeonMs": 25000, "keepaliveMs": 2000, "restoreMs": 25000, "settleMs": 500 },
+        "producer": { "halves": 120, "minHalves": 32, "maxHalves": 300, "chunkChars": 1600, "rates": [15360000, 7680000] },
+        "glasses": { "bin": "/system/bin/dji_glasses", "name": "dji_glasses", "serviceProp": "dji.glasses_service" },
+        "display": {
+          "fullFlag": "g2-fullscreen", "modsPrefix": "mods-",
+          "loader": "display/libodji_loader.so", "hook": "display/mod_display_hook.so",
+          "view": "display/mod_sdr_view.so", "video0": "display/mod_g2_video0.so"
+        },
+        "key": { "bytes": 16, "name": "TBIE-2020-02" }
+      },
       "maxBuffer": 1048576,
       "signalTimeoutMs": 100,
       "inputTimeoutMs": 2000

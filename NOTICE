@@ -28,5 +28,9 @@ TamairNV/analog-n3 (https://github.com/TamairNV/analog-n3, commit 9c30240),
 GPL-3.0-or-later, with original OpenDJI parts under MIT (LAP87); see the license
 files in that directory and THIRD-PARTY-NOTICES.
 
+The Goggles 2 native analog helpers and display mods in mods/analog/g2/opendji
+are from OpenDJI (https://github.com/LAP87/OpenDJI, commit c27c543), MIT; see
+the LICENSE.OpenDJI files there and THIRD-PARTY-NOTICES.
+
 Not affiliated with, authorized, or endorsed by DJI. DJI, Goggles 3, and related
 product names are trademarks of SZ DJI Technology Co., Ltd.

@@ -153,7 +153,8 @@ test("G2 verifies commands at execution, supports BusyBox and keeps an active re
   assert.equal(statSync(file).mode & 0o777, 0o700);
   assert.equal((await g2.status()).installed, true);
   for (const args of [
-    ["radio"], ["screen-test"], ["preview"], ["preview", "--pigeon", "auto"],
+    ["radio"], ["screen-test"], ["pattern"], ["preview"], ["display"], ["display", "--pigeon", "auto"],
+    ["display", "--pigeon", "auto", "--7m68"], ["preview", "--pigeon", "auto"],
     ["preview", "--pigeon", "auto", "--7m68"], ["preview", "--tune", String(pigeon.frequencyMHz[0])],
   ] as const) assert.deepEqual(await dev.sh(await g2.command(args)), { code: 0, out: args.join(" ") + "\n" });
   await g2.remove();
