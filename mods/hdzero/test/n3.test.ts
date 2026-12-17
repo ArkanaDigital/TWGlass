@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,6 +62,47 @@ linuxC.test("N3 HDZero replays a symbol frame and rejects invalid recordings wit
     run(Buffer.alloc(3), 1, ["narrow", "cs16", "15360000"]);
     run(Buffer.alloc(4096), 1, ["wide", "cs16", "15360000"]);
     run(Buffer.alloc(4096), 2, ["narrow", "cs16", "15360000"]);
+    const iqp = ["narrow", "iqp", "15360000"];
+    function packet(seq: number, size: number) {
+      const b = Buffer.alloc(16 + size);
+      b.write("IQP1");
+      b.writeUInt16LE(seq, 4);
+      b[6] = 0x22; // antenna 2, IQ44
+      b[7] = 9;
+      b.writeUInt16LE(size, 8);
+      return b;
+    }
+    const first = packet(65535, 32752), second = packet(0, 73);
+    run(Buffer.concat([first, second]), 2, iqp);
+    const pack = join(tmp, "pack");
+    execFileSync(cc, [...flags, "-O2", "-std=gnu11", "-I", join(tmp, "hdzero/view"),
+      join(tmp, "hdzero/n3/pack.c"), "-o", pack]);
+    const packed = execFileSync(pack, { input: Buffer.alloc((8192 + 7) * 4) });
+    assert.equal(packed.length, 8192 + 7 + 32);
+    assert.equal(packed.readUInt16LE(8192 + 16 + 4), 1);
+    assert.equal(packed.readUInt16LE(8192 + 16 + 8), 7);
+    assert.equal(spawnSync(pack, [], { input: Buffer.alloc(3) }).status, 1);
+    const pipe = [...iqp, "-", "-", "--panel"];
+    // Empty radio data must finish without a picture or a leftover presenter.
+    assert.equal(spawnSync(bin, pipe, { input: packed, timeout: 2000 }).status, 2);
+    assert.equal(spawnSync(bin, pipe, { input: packed.subarray(0, -1), timeout: 2000 }).status, 1);
+    assert.equal(spawnSync(bin, pipe, { input: first.subarray(0, 6), timeout: 2000 }).status, 1);
+    const stalled = spawn(bin, pipe, { timeout: 2000 });
+    stalled.stdin.write(first.subarray(0, 6));
+    assert.equal((await once(stalled, "close"))[0], 1);
+    assert.equal(existsSync(video), false);
+    run(first, 1, ["wide", "iqp", "15360000"]);
+    run(first, 1, ["narrow", "iqp", "17000000"]);
+    run(packet(0, 0), 1, iqp);
+    run(packet(0, 65521), 1, iqp);
+    run(first.subarray(0, 15), 1, iqp);
+    run(first.subarray(0, first.length - 1), 1, iqp);
+    for (const [byte, value] of [[0, 0], [4, 1], [6, 0x32], [6, 0x21], [6, 0xa2], [7, 13], [12, 1]]) {
+      const bad = Buffer.from(second);
+      bad[byte] = value;
+      run(Buffer.concat([first, bad]), 1, iqp);
+    }
+    writeFileSync(input, Buffer.alloc(4096));
     const probe = JSON.parse(execFileSync(bin, ["narrow", "cs16", "15360000", input, "-", "--probe"], { encoding: "utf8" }));
     assert.equal(probe.locked, false);
     assert.equal(probe.frames, 0);

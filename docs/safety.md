@@ -291,6 +291,21 @@ return to the DJI wallpaper. The temporary directory was gone and the
 receiver reported DJI digital mode afterwards. This counts publications,
 not panel refreshes. Live reception and sustained 60 fps remain untested.
 
+We also converted the synthetic sequence to single-antenna IQ44 in IQP1
+packets. The 700 ms input occupied 10,773,008 bytes including headers,
+down from 43,008,000 bytes of CS16. Both decoded to 41 pictures on N3.
+The first picture differed by a mean absolute 0.047 per NV12 byte. IQ44
+is lossy. Noise and weak signals on the radio remain untested.
+
+For a separate 3 s moving IQ44 sequence, a file on N3 took 2,788 ms to
+decode and the same input streamed over USB took 3,697 ms including
+input waits. Each run produced 179 pictures with zero reported drops.
+Both first-frame files were byte-identical. These were single runs with
+the panel off. USB could not sustain real time in that run. The bench
+tool stops on invalid IQP data or missing samples. Automatic recovery,
+direct receiver input and the USB stream with the panel on still need
+[bench tests](../mods/hdzero/README.md#n3-live-receiver-backlog).
+
 For the separate radio check we used the already installed N3 Analog
 receiver and one powered HDZero VTX at L4 (5473 MHz, **D4** on the N3
 Analog chart). Analog L4 is 5453 MHz, outside this tuner's range.

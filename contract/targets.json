@@ -24,7 +24,7 @@
       "scratch": "/data/local/tmp/twglass-root",
       "log": "/data/local/tmp/twglass-boot.log"
     },
-    "hdzeroReplay": { "maxBytes": 67108864 },
+    "hdzeroReplay": { "maxBytes": 67108864, "idleMs": 250 },
     "analog": {
       "decoder": {
         "prefix": "/data/local/tmp/twglass-n3-",

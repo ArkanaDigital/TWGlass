@@ -93,7 +93,7 @@ export async function n3HDZeroSources(local: string, tmp: string) {
   const units = ["blocks", "channel", "datalink", "fft", "frontend", "resample", "tables"];
   const { panel } = targets.zv300.analog.decoder;
   return ["-I", join(local, "../analog/n3/analog-n3/mods/mods/sdr-view"),
-    `-DN3_BENCH_MS=${panel.benchMs}`,
+    `-DN3_BENCH_MS=${panel.benchMs}`, `-DN3_IDLE_MS=${targets.zv300.hdzeroReplay.idleMs}`,
     `-DN3_ANALOG_VIDEO=${JSON.stringify(targets.zv300.analog.n3Analog.frames)}`,
     `-DHDZ_MAX_INPUT=${targets.zv300.hdzeroReplay.maxBytes}`, "-I", view, "-I", join(dir, "hook/s2"), join(dir, "n3/decode.c"),
     ...units.map(unit => join(view, `hdz_${unit}.c`))];

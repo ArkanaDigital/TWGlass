@@ -109,7 +109,7 @@ export function buildG2Analog(root: string, viewer: boolean) {
   return dst;
 }
 
-// A file-only HDZero bench tool. It is never part of an installable bundle.
+// The HDZero bench decoder is never part of an installable bundle.
 export async function buildN3HDZero(root: string) {
   const ndk = findNdk();
   if (!ndk) throw new Error(ndkMissing());

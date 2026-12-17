@@ -1,4 +1,5 @@
-// Replay recordings on an already connected N3. No installer or radio access.
+// Decode recordings or a stream on an already connected N3. No installer or radio access.
+import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
@@ -10,9 +11,23 @@ import { adbDevices, AdbDevice } from "./adb.ts";
 import { buildN3HDZero } from "./build.ts";
 import { DEV, register, ROOT } from "./registry.ts";
 
-const usage = "tg dev n3-hdzero [<narrow|wide> <rate_hz> <input.cs16|input.s2sym> [preview.nv12] [--panel|--probe]]";
+const usage = "tg dev n3-hdzero [<narrow|wide> <rate_hz> <input.cs16|input.s2sym|input.iqp|-> [preview.nv12] [--panel|--probe]]";
+
+// Let adb consume the producer directly. No terminal transformations, buffering
+// a complete recording on the host or storing the input on the goggles.
+function pipeIQ(serial: string, command: string): string {
+  const proc = spawnSync(process.env.ADB ?? "adb", ["-s", serial, "shell", "-T", command], {
+    stdio: ["inherit", "pipe", "pipe"], encoding: "utf8",
+    timeout: targets.zv300.analog.decoder.panel.benchMs + targets.zv300.adb.readyMs,
+  });
+  if (proc.error || proc.status !== 0) {
+    const error = proc.stderr?.split("\n").find(line => line.startsWith("HDZero replay:"));
+    throw new Error(error || "N3 IQP stream failed or timed out.");
+  }
+  return proc.stdout.trim();
+}
 register(`${DEV}n3-hdzero`, {
-  summary: "build the N3 file decoder, or replay a recording with the built decoder over ADB",
+  summary: "build the N3 decoder, replay a recording or stream Narrow IQP from stdin over ADB",
   usage,
   run: async (a, out) => {
     const panel = a.flags.has("panel");
@@ -26,14 +41,21 @@ register(`${DEV}n3-hdzero`, {
       return 0;
     }
     const [band, rate, input, preview] = a.pos;
-    const format = extname(input ?? "").slice(1);
+    const stream = input === "-";
+    const format = stream ? "iqp" : extname(input ?? "").slice(1);
     const wanted = a.flags.get("serial") ?? process.env.ANDROID_SERIAL;
     if (a.pos.length > 4 || !["narrow", "wide"].includes(band) || !/^\d{8}$/.test(rate) ||
-        !["cs16", "s2sym"].includes(format) || wanted === true || wanted === "") throw new Error(usage);
+        !["cs16", "s2sym", "iqp"].includes(format) || wanted === true || wanted === "") throw new Error(usage);
+    if (format === "iqp" && (band !== "narrow" || rate !== "15360000"))
+      throw new Error("N3 IQP replay expects 15.36 MS/s Narrow IQ44.");
     const target = targets.zv300;
-    const file = statSync(input);
-    if (!file.isFile() || !file.size || file.size > target.hdzeroReplay.maxBytes || file.size % (format === "cs16" ? 4 : 480))
-      throw new Error("Expected a recording within the size limit with complete samples or packets.");
+    if (stream && process.stdin.isTTY) throw new Error("Pipe IQP packets to stdin.");
+    if (!stream) {
+      const file = statSync(input);
+      const unit = format === "cs16" ? 4 : format === "s2sym" ? 480 : 1;
+      if (!file.isFile() || !file.size || file.size > target.hdzeroReplay.maxBytes || file.size % unit)
+        throw new Error("Expected a recording within the size limit with complete samples or packets.");
+    }
     const exe = readFileSync(join(ROOT, "out/n3/hdzero-decode"));
     const list = (await adbDevices()).filter(d => d.state === "device" && (!wanted || d.serial === wanted));
     if (list.length !== 1) throw new Error("Connect one Goggles N3 over ADB or select it with --serial.");
@@ -48,14 +70,14 @@ register(`${DEV}n3-hdzero`, {
       const hash = createHash("sha256").update(exe).digest("hex");
       if (!(await shOk(dev, `sha256sum ${shq(dir + "/decode")}`)).startsWith(hash))
         throw new Error("Decoder verification failed.");
-      await dev.push(dir + "/input", readFileSync(input), 0o600);
+      if (!stream) await dev.push(dir + "/input", readFileSync(input), 0o600);
       if (panel) {
         const state = await readAnalogStatus(dev);
         if (!state.running || state.switching || state.status.die !== "Stock-O4-Digital" || state.status.link !== 0 || state.status.armed !== 0)
           throw new Error("Preview needs an idle N3 TWGlass presenter in DJI mode with the aircraft off.");
       }
-      const reply = await shOk(dev,
-        `cd ${shq(dir)} && ./decode ${band} ${format} ${rate} input ${preview ? "frame" : "-"}${panel ? " --panel" : probe ? " --probe" : ""}`);
+      const cmd = `cd ${shq(dir)} && ./decode ${band} ${format} ${rate} ${stream ? "-" : "input"} ${preview ? "frame" : "-"}${panel ? " --panel" : probe ? " --probe" : ""}`;
+      const reply = stream ? pipeIQ(list[0].serial, cmd) : await shOk(dev, cmd);
       const result = JSON.parse(reply);
       if (preview) {
         const frame = await dev.pull(dir + "/frame");
