@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { isAlpha, supportsFirmware } from "#core/mod/manifest.ts";
 import { discoverMods, modsForBuild } from "../src/build.ts";
 import { commands, DEV } from "../src/registry.ts";
-import "../src/n3hdzero.ts";
+import { liveDiagnosis } from "../src/n3hdzero.ts";
 
 const mods = discoverMods(fileURLToPath(new URL("../../..", import.meta.url)));
 const hasHDZero = (selection: typeof mods) => selection.some(m => m.manifest.id === "hdzero");
@@ -43,4 +43,12 @@ test("N3 live reception requires an explicit bench session separate from builds 
   await reject(["live", "bench", "panel"], [], /tg dev n3-hdzero/);
   await reject(["live", "bench"], ["wide", "27000000", "input.iqp"], /tg dev n3-hdzero/);
   await reject(["receiver"], ["narrow", "15360000", "input.cs16"], /tg dev n3-hdzero/);
+});
+
+test("a live N3 stream without a picture says where it stopped", () => {
+  const none = { packets: 0, gaps: 0, resets: 0, locked: false, input_ms: 0, decode_ms: 8000, cp: 0, pilots: 0 };
+  assert.match(liveDiagnosis(none), /^No packets/);
+  assert.equal(liveDiagnosis({ ...none, packets: 15000, input_ms: 7984.6, gaps: 2, resets: 2, cp: 0.081, pilots: 0.1 }),
+    "No lock (prefix 0.08, pilots 0.10): 15000 packets carried 7985 ms of samples in 8000 ms, 2 gaps, 2 resets.");
+  assert.match(liveDiagnosis({ ...none, packets: 10, locked: true }), /^Locked without a complete picture: 10 packets/);
 });

@@ -110,6 +110,11 @@ linuxC.test("N3 HDZero replays a symbol frame and rejects invalid recordings wit
     }
     // Empty radio data must finish without a picture or a leftover presenter.
     stream(packed, 2);
+    // Without a picture the stream still says what arrived.
+    const silent = spawnSync(bin, pipe, { input: packed, encoding: "utf8", timeout: 2000 });
+    const report = JSON.parse(silent.stdout);
+    assert.deepEqual([silent.status, report.mode, report.frames, report.packets, report.gaps, report.locked], [2, "", 0, 2, 0, false]);
+    assert.equal(report.input_ms, 0.534);
     stream(packed.subarray(0, -1), 1);
     stream(first.subarray(0, 6), 1);
     const stalled = spawn(bin, pipe, { timeout: 2000 });
@@ -138,11 +143,16 @@ linuxC.test("N3 HDZero replays a symbol frame and rejects invalid recordings wit
       const data = Buffer.concat([first, after, next]);
       run(data, 1, iqp);
       stream(data, 2);
+      const gapped = JSON.parse(spawnSync(bin, pipe, { input: data, encoding: "utf8", timeout: 2000 }).stdout);
+      assert.deepEqual([gapped.packets, gapped.gaps, gapped.resets], [3, 1, 1]);
     }
     stream(Buffer.concat([first, packet(1, 73).subarray(0, -1)]), 1);
     // A 300 ms test session permits one reset. Sequence wrap costs none.
     stream(Buffer.concat([first, second, packet(2, 73)]), 2);
     assert.match(stream(Buffer.concat([first, packet(1, 73), packet(3, 73)]), 1), /too many IQ44 stream resets/);
+    // Giving up on a broken stream still reports the gaps behind it.
+    const churn = JSON.parse(spawnSync(bin, pipe, { input: Buffer.concat([first, packet(1, 73), packet(3, 73)]), encoding: "utf8", timeout: 2000 }).stdout);
+    assert.ok(churn.frames === 0 && churn.gaps >= 1 && churn.resets >= 1);
     assert.equal(existsSync(video), false);
 
     function refuseLive() {

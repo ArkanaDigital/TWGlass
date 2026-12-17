@@ -26,7 +26,19 @@ async function liveReady(dev: AdbDevice) {
   const channel = tunedChannel(state.status);
   if (!idle(state) || state.status.recording !== 0 || !channel || state.status.uptime_s == null)
     throw new Error("Live HDZero needs an idle DJI receiver, a known channel and no recording in progress.");
+  // The daemon refuses a taken presenter without a word, and a leftover FIFO stops the decoder.
+  const taken = await shOk(dev, `for f in ${shq(target.analog.n3Analog.frames)} ${shq(target.hdzeroReplay.fifo)}; do ` +
+    `if test -e "$f" || test -L "$f"; then echo "$f"; fi; done`);
+  if (taken.trim()) throw new Error(`Live HDZero needs a free presenter and stream: ${taken.trim().split(/\s+/).join(", ")} exists on the goggles.`);
   return channel;
+}
+
+/** What a stream that ended without a picture says about where it stopped (docs/hdzero-n3-backlog.md). */
+export function liveDiagnosis(r: { packets: number; gaps: number; resets: number; locked: boolean; input_ms: number; decode_ms: number; cp: number; pilots: number }) {
+  if (!r.packets) return "No packets arrived from the radio.";
+  const flow = `${r.packets} packets carried ${Math.round(r.input_ms)} ms of samples in ${Math.round(r.decode_ms)} ms, ${r.gaps} gaps, ${r.resets} resets`;
+  return r.locked ? `Locked without a complete picture: ${flow}.`
+    : `No lock (prefix ${r.cp.toFixed(2)}, pilots ${r.pilots.toFixed(2)}): ${flow}.`;
 }
 
 // Require a new heartbeat after seeing the original channel again. The last
@@ -128,8 +140,13 @@ register(`${DEV}n3-hdzero`, {
         cleanup = reply.code >= 0;
         await waitForDji(dev, channel);
         if (!cleanup) throw new Error("Decoder exit was not confirmed. The temporary executable was retained.");
-        if (reply.code !== 0) throw new Error(reply.out.trim() || "N3 HDZero bench run failed.");
-        const result = JSON.parse(reply.out);
+        const lines = reply.out.split("\n").map(line => line.trim()).filter(Boolean);
+        const json = lines.findLast(line => line.startsWith("{"));
+        // The report says how far the stream got, the decoder's own words why it stopped.
+        if (reply.code !== 0 && json)
+          throw new Error([liveDiagnosis(JSON.parse(json)), ...lines.filter(line => !line.startsWith("{"))].join(" "));
+        if (reply.code !== 0 || !json) throw new Error(reply.out.trim() || "N3 HDZero bench run failed.");
+        const result = JSON.parse(json);
         if (!(result.decode_ms >= target.analog.decoder.panel.benchMs - target.hdzeroReplay.idleMs))
           throw new Error("N3 HDZero stream ended before the bench interval elapsed.");
         if (!(result.frames > 0 && result.published > 0)) throw new Error("No HDZero picture reached the N3 presenter.");
