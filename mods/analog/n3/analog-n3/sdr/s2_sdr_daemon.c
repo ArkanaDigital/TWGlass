@@ -56,7 +56,7 @@ typedef unsigned long      size_t;
 static int g_hdz_fifo = -1;
 static int g_hdz_drop;
 static u32 g_hdz_capacity, g_hdz_offset;
-static int g_hdz_onboard;
+static int g_hdz_onboard, g_hdz_tuning;
 static u32 g_hdz_why[4], g_hdz_skipped; /* gap causes the radio reports per epoch; packets a full pipe cost */
 static s64 g_hdz_wrote;                 /* what the pipe write that ended the stream returned */
 static u32 g_hdz_used;                  /* bytes waiting in the pipe at that write */
@@ -1750,6 +1750,7 @@ static void write_analog_status_now(int link, s32 signal_db, u32 frames, u32 upt
     if (__atomic_load_n(&g_hdz_fifo, __ATOMIC_ACQUIRE) >= 0) {
         die = "Sparrow2-HDZero-RX\n";
         if (__atomic_load_n(&g_hdz_onboard, __ATOMIC_RELAXED)) p = buf_str(p, "hdz_onboard=1\n");
+        if (__atomic_load_n(&g_hdz_tuning, __ATOMIC_RELAXED)) p = buf_str(p, "hdz_tuning=1\n");
     }
 #endif
     p = buf_str(p, "die=");       p = buf_str(p, die);
@@ -4897,33 +4898,36 @@ static void hdz_live(sdr_cmd_cursor *cursor, u64 t_start, u32 frames, int contin
     // Both the USB diagnostic and the local decoder use the same radio
     // ownership, transfer and recovery path. Never change the Analog tuning.
     __atomic_store_n(&g_hdz_onboard, onboard, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_hdz_tuning, 1, __ATOMIC_RELAXED);
     __atomic_store_n(&g_hdz_fifo, fifo, __ATOMIC_RELEASE);
     write_analog_status(0, -110, frames, (u32)((now_us() - t_start) / 1000000ULL));
     int fd = -1;
     u64 deadline = now_us() + N3_SETUP_MS * 1000ULL;
-    struct odji_rsp rsp;
+    struct odji_rsp rsp = {0};
     u32 bw = 0u, tuned[2] = {0}, epoch = 0;
     g_stream_err_site = 0u;
     if (ensure_analog_rf(&fd) || hdz_cancelled(journal, cursor, deadline)) { hdz_log("radio setup ended, fd", (u64)(fd >= 0), 0); goto restore; }
     // N3 takes its bandwidth at tune time. Keep the 20 MHz filter and
     // 15.36 MS/s sample clock independent of the saved Analog preset.
-    // After a fresh setup the N3 often keeps its previous frequency. The
-    // Analog path gets every bring-up to tune by setting the bandwidth and
-    // tuning again once its receive stream has run for three seconds.
+    // N3 sometimes still reports the startup frequency on the fifth try.
+    // Retry immediately after the initial miss like Analog, then warm the
+    // receive stream between attempts within the original setup deadline.
     static u8 warm[65536];
-    for (unsigned attempt = 0; attempt < 5u; ++attempt) {
-        if (attempt)
+    for (unsigned attempt = 0; attempt < 12u; ++attempt) {
+        write_analog_status(0, -110, frames, (u32)((now_us() - t_start) / 1000000ULL));
+        if (attempt > 1u)
             for (u64 until = now_us() + 3000000ULL; now_us() < until;)
                 if (s2_cmd(fd, CMD_IQ_FIELD_FM, 32768u, 0u, 0u, 8u | FM_FLAG_RING_LK, &rsp, warm, sizeof warm, 3000) ||
                     hdz_cancelled(journal, cursor, deadline)) { hdz_log("warm stream ended, len status", rsp.len, rsp.status); goto restore; }
         if (s2_cmd(fd, CMD_SET_BW, 5u, 0, 0, 0, &rsp, &bw, sizeof bw, 3000) ||
-            rsp.status || rsp.len != sizeof bw ||
+            rsp.status || rsp.len != sizeof bw || hdz_cancelled(journal, cursor, deadline) ||
             s2_cmd(fd, CMD_TUNE_5G, nf, 0, 0, 0, &rsp, tuned, sizeof tuned, 3000) ||
             rsp.len != sizeof tuned || hdz_cancelled(journal, cursor, deadline)) { hdz_log("tune refused, len status", rsp.len, rsp.status); goto restore; }
         hdz_log("tune attempt, now at", attempt, tuned[0]);
         if (!rsp.status && tuned[0] == nf) break;
     }
-    if (rsp.status || tuned[0] != nf) goto restore;
+    if (rsp.status || tuned[0] != nf) { hdz_log("tune failed, requested and actual", nf, tuned[0]); goto restore; }
+    __atomic_store_n(&g_hdz_tuning, 0, __ATOMIC_RELAXED);
     // Allow one epoch of startup jitter where the kernel supports it.
     s64 size = sc6(SYS_fcntl, fifo, F_SETPIPE_SZ, HDZ_WIRE_TOTAL, 0, 0, 0);
     if (size < 0) size = sc6(SYS_fcntl, fifo, F_GETPIPE_SZ, 0, 0, 0, 0);

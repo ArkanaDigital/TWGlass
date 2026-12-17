@@ -516,11 +516,14 @@
     }}>
       {#snippet summary()}
         {#if lost}The goggles stopped responding. Check the USB cable. TWGlass will retry automatically.
-        {:else if onboard}HDZero runs on the goggles. You can disconnect USB.
+        {:else if analogState?.switching}{runtimeBlock}
+        {:else if onboard && /^hdz_tuning=1$/m.test(analogState?.statusText ?? "")}Tuning HDZero to L4. Wait for the receiver to finish.
+        {:else if onboard && !analogState?.running}Waiting for the HDZero receiver to respond.
+        {:else if onboard}HDZero runs on the goggles. Check the picture before disconnecting USB.
         {:else if video?.mode === "HDZero"}USB diagnostic active. Keep USB connected until DJI mode returns.
         {:else if controller}Connected to the live receiver for snapshots and tuning.
         {:else if !analogManifest}USB preview only. This build has no N3 Analog bundle.
-        {:else if runtimeBlock && (analogState?.installed || analogState?.switching)}{runtimeBlock}
+        {:else if runtimeBlock && analogState?.installed}{runtimeBlock}
         {:else if phase === "running"}On the goggles, press Left for TWGlass{video?.mode === "Analog" ? " or OK for Analog FPV" : ""}.
         {:else if phase === "stopped"}The goggles show their normal menu. Start the mods to use Analog FPV.
         {:else}Choose your N3 mods. Keep the aircraft disarmed.{/if}
@@ -601,6 +604,8 @@
               </ModHeader>
               {#if unverified}
                 <p class="small muted">TWGlass couldn't verify the receiver shared with Analog FPV. Reconnect the goggles to check again.</p>
+              {:else if analogState.switching}
+                <p class="small muted" role="status">HDZero controls are paused while the goggles switch video sources.</p>
               {:else}
                 <p class="small muted">After installation, unplug USB and open <strong>Left → Mods → HDZero FPV</strong> on the goggles. Press OK twice to start. Bench only, pending a live transmitter test.</p>
                 <label class="check">
@@ -628,7 +633,7 @@
                     </button>
                   </div>
                 {/if}
-                {#if analogState.installed && video?.mode !== "DJI" && video?.mode !== "HDZero" && (wantHDZero || hdInstalled)}
+                {#if analogState.installed && !onboard && video?.mode !== "DJI" && video?.mode !== "HDZero" && (wantHDZero || hdInstalled)}
                   <p class="small muted">{analogState.running ? "Return to DJI O4 below before changing or testing HDZero." : "Start the mods to test HDZero."}</p>
                 {/if}
               {/if}
@@ -639,13 +644,13 @@
               {#if saved && analogState.running}
                 <span class="pill ok" role="status"><Icon name="check" size={14} /> Saved</span>
               {:else if onboard || video?.mode === "HDZero"}
-                <span class="pill idle">Paused</span>
+                <span class="pill idle">{analogState.switching ? "Switching" : "Paused"}</span>
               {:else if analogState.installed}
                 <span class="pill" class:ok={analogState.running} class:idle={!analogState.running}>{analogState.switching ? "Switching" : analogState.running ? "Auto-saves" : "Stopped"}</span>
               {/if}
             </ModHeader>
             {#if onboard || video?.mode === "HDZero"}
-              <p class="small muted">Stop HDZero to use Analog FPV.</p>
+              <p class="small muted">{analogState.switching ? "Analog controls are paused during the switch." : "Stop HDZero to use Analog FPV."}</p>
             {:else if analogState.installed && video}
               {@const status = analogState.status}
               <VideoStatus name="N3 Analog" live={video.live} label={video.label} channel={video.channel}
