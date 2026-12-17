@@ -108,8 +108,12 @@ directory after replay. A disconnected USB cable can interrupt cleanup.
 
 `--probe` checks cyclic prefix timing on up to the first 16 ms of I/Q.
 At 15.36 MS/s the Wide probe reports timing only. Even a high score
-does not demonstrate a decoded frame. `--panel` shows a single picture
-for eight seconds through the installed TWGlass N3 Analog presenter.
+does not demonstrate a decoded frame. `--panel` checks the recording and
+then replays it in a loop for eight seconds through the installed TWGlass
+N3 Analog presenter. Each pass starts with a fresh decoder lock. The
+`frames`, `dropped` and `decode_ms` fields describe the first pass.
+`published` counts pictures sent to the presenter across the replay loops.
+It does not count panel refreshes or measure glass-to-glass latency.
 Leave the receiver idle in DJI mode with no aircraft connected. Avoid
 starting Analog or changing sources during the preview.
 

@@ -46,7 +46,10 @@ linuxC.test("N3 HDZero replays a symbol frame and rejects invalid recordings wit
     const [cc, ...flags] = tool;
     const bin = join(tmp, "decode");
     const src = await n3HDZeroSources(fileURLToPath(new URL("..", import.meta.url)), tmp);
-    execFileSync(cc, [...flags, "-O2", "-std=gnu11", ...src, "-pthread", "-lm", "-o", bin]);
+    const video = join(tmp, "shm");
+    const local = src.filter(s => !/^-DN3_(BENCH_MS|ANALOG_VIDEO)=/.test(s));
+    execFileSync(cc, [...flags, "-O2", "-std=gnu11", ...local, "-DN3_BENCH_MS=300",
+      `-DN3_ANALOG_VIDEO=${JSON.stringify(video)}`, "-pthread", "-lm", "-o", bin]);
     const input = join(tmp, "recording");
     const preview = join(tmp, "preview.nv12");
     function run(data: Buffer, status: number, args = ["wide", "s2sym", "27000000"]) {
@@ -92,7 +95,16 @@ linuxC.test("N3 HDZero replays a symbol frame and rejects invalid recordings wit
     assert.equal(existsSync(preview), false);
     const result = JSON.parse(run(data, 0));
     assert.deepEqual([result.mode, result.frames, result.dropped], ["720p60", 1, 0]);
+    assert.equal(result.published, 0);
     assert.equal(readFileSync(preview).length, 960 * 720 * 3 / 2);
+    const panel = ["wide", "s2sym", "27000000", input, "-", "--panel"];
+    const loop = JSON.parse(execFileSync(bin, panel, { encoding: "utf8", timeout: 5000 }));
+    assert.equal(loop.frames, 1);
+    assert.ok(loop.published > 1 && loop.published <= 19, String(loop.published));
+    assert.equal(existsSync(video), false);
+    writeFileSync(video, "busy");
+    assert.equal(spawnSync(bin, panel, { timeout: 5000 }).status, 4);
+    assert.equal(readFileSync(video, "utf8"), "busy");
     writeFileSync(preview, "keep");
     run(data, 1);
     assert.equal(readFileSync(preview, "utf8"), "keep");

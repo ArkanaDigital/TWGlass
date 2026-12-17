@@ -282,7 +282,14 @@ SHM3, the operator saw the decoded still for the bench test. The replay
 publishes a 640 × 536 preview of a 720 × 536 picture in the full-height
 4:3 area. The slot is removed on normal exit. An abrupt power loss or
 forced kill could leave a file. A pre-existing slot blocks the preview.
-The presenter test did not exercise continuous playback or live video.
+
+On 2026-12-17 we repeated the panel test with moving synthetic colour bars
+and a white square. The N3 decoded 41 complete 540p60 pictures from 700 ms
+of CS16 with zero reported drops. The loop sent 235 pictures to SHM3 in
+eight seconds (about 29 per second). The operator saw motion and the
+return to the DJI wallpaper. The temporary directory was gone and the
+receiver reported DJI digital mode afterwards. This counts publications,
+not panel refreshes. Live reception and sustained 60 fps remain untested.
 
 For the separate radio check we used the already installed N3 Analog
 receiver and one powered HDZero VTX at L4 (5473 MHz, **D4** on the N3

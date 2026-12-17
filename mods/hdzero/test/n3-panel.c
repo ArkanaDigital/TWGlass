@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <fcntl.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -11,7 +12,76 @@
 #include "../n3/display.h"
 
 enum { W = 720, H = 536 };
-static uint8_t input[W * H * 3 / 2];
+static uint8_t input[1440 * 1080 * 3 / 2];
+
+static int clip(int n) { return n < 0 ? 0 : n > 255 ? 255 : n; }
+
+// Compare every destination pixel, including the final unpadded source row.
+static void colors(unsigned w, unsigned h) {
+    unsigned seed = 729;
+    size_t size = w*h*3/2;
+    uint8_t *src = malloc(size);
+    assert(src);
+    for (size_t i = 0; i < size; ++i) {
+        seed = seed * 1664525u + 1013904223u;
+        src[i] = seed >> 24;
+    }
+    static unsigned rgb[SHM3_MAX_W * SHM3_MAX_H];
+    unsigned rows = h < SHM3_MAX_H ? h : SHM3_MAX_H;
+    hdz_argb(rgb, src, w, h, rows);
+    for (unsigned y = 0; y < rows; ++y) {
+        unsigned sy = (y*h + h/2) / rows;
+        for (unsigned x = 0; x < SHM3_MAX_W; ++x) {
+            unsigned sx = (x*w + w/2) / SHM3_MAX_W;
+            unsigned i = w*h + sy/2*w + (sx & ~1u);
+            int l = src[sy*w + sx] * 256 + 128, u = src[i]-128, v = src[i+1]-128;
+            unsigned r = clip((l + 359*v) / 256);
+            unsigned g = clip((l - 88*u - 183*v) / 256);
+            unsigned b = clip((l + 454*u) / 256);
+            assert(rgb[y*SHM3_MAX_W+x] == (0xff000000u | r<<16 | g<<8 | b));
+        }
+    }
+    free(src);
+}
+
+static void motion(void) {
+    hdz_n3_display_t p = {0}, other = {0};
+    const unsigned widths[] = {720, 960, 1440, 720};
+    const unsigned heights[] = {536, 720, 1080, 536};
+    unsigned last = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+        unsigned w = widths[i], h = heights[i];
+        memset(input, i + 1, w*h);
+        memset(input+w*h, 128, w*h/2);
+        assert(!hdz_n3_frame(&p, input, w, h));
+        const sdr_shm3_t *m = p.m;
+        unsigned slot = m->active_slot;
+        assert(slot < SHM3_NSLOTS && (!i || slot == sdr_shm3_next_slot(last)));
+        assert(m->magic == SDR_SHM3_MAGIC && m->commit_seq == i+1 && m->pub_seq == i+1);
+        assert(m->slot[slot].gen == i+1 && m->slot[slot].rows_ready == (h < SHM3_MAX_H ? h : SHM3_MAX_H));
+        assert(m->slot[slot].ts_us && m->slot[slot].ts_us == m->frame_ts_us);
+        assert(!m->slot[slot].fmt && m->pixels[slot][0] == 0xff000000u + (i+1)*0x10101u);
+        if (i) assert(m->pixels[last][0] == 0xff000000u + i*0x10101u);
+        last = slot;
+        assert(hdz_n3_frame(&other, input, w, h) == 4);
+        assert(!hdz_n3_close(&other));
+    }
+    assert(!hdz_n3_close(&p));
+    assert(access(N3_ANALOG_VIDEO, F_OK) != 0);
+    // Reacquisition gets a fresh mapping. A new Analog writer taking that same
+    // file takes ownership of the path, even if its inode has not changed.
+    assert(!hdz_n3_frame(&p, input, W, H));
+    p.m->mode = 2;
+    assert(hdz_n3_frame(&p, input, W, H) == 4);
+    assert(hdz_n3_close(&p) == 4);
+    assert(!unlink(N3_ANALOG_VIDEO));
+    // Never dereference a mapping that another writer has truncated.
+    assert(!hdz_n3_frame(&p, input, W, H));
+    assert(!truncate(N3_ANALOG_VIDEO, 0));
+    assert(hdz_n3_frame(&p, input, W, H) == 4);
+    assert(hdz_n3_close(&p) == 4);
+    assert(!unlink(N3_ANALOG_VIDEO));
+}
 
 static void observe(void) {
     int fd = -1;
@@ -42,7 +112,25 @@ static void observe(void) {
     munmap((void *)m, sizeof(*m));
 }
 
-int main(void) {
+static inline int hdz_n3_present(const uint8_t *src, unsigned w, unsigned h) {
+    hdz_n3_display_t p = {0};
+    uint64_t deadline = hdz_mono_us() + N3_BENCH_MS * 1000u;
+    int rc;
+    do {
+        rc = hdz_n3_frame(&p, src, w, h);
+        if (rc) break;
+        usleep(N3_CAPTURE_MS * 1000);
+    } while (!hdz_stop && hdz_mono_us() < deadline);
+    int closed = hdz_n3_close(&p);
+    return rc ? rc : closed;
+}
+
+int main(int argc, char **argv) {
+    colors(720, 536);
+    colors(960, 720);
+    colors(1440, 1080);
+    if (argc == 2 && !strcmp(argv[1], "colors")) return 0;
+    motion();
     assert(hdz_n3_present(input, W - 1, H) == 4);
     assert(access(N3_ANALOG_VIDEO, F_OK) != 0);
     // Full-range neutral grays on the left, red on the right (NV12, U before V).
