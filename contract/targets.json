@@ -24,7 +24,14 @@
       "scratch": "/data/local/tmp/twglass-root",
       "log": "/data/local/tmp/twglass-boot.log"
     },
-    "hdzeroReplay": { "maxBytes": 67108864, "idleMs": 250 },
+    "hdzeroReplay": {
+      "maxBytes": 67108864,
+      "idleMs": 250,
+      "fifo": "/data/local/tmp/odji/hdzero.iqp",
+      "setupMs": 105000,
+      "restoreMs": 60000,
+      "channelMHz": 5473
+    },
     "analog": {
       "decoder": {
         "prefix": "/data/local/tmp/twglass-n3-",

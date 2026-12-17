@@ -41,6 +41,22 @@ typedef unsigned long      size_t;
 #include "../mods/analg3n_version.h"
 #include "../mods/analog_palette.h"
 #include "s2_dsp_offload.h"
+#ifdef N3_HDZERO_IQP
+#include "radio_iqp.h"
+#define SYS_fcntl      25
+#define F_SETPIPE_SZ   1031
+#define F_GETPIPE_SZ   1032
+#define FIONREAD       0x541bu
+#define SYS_newfstatat 79
+#define SYS_fstat      80
+#define SYS_geteuid    175
+#define O_NOFOLLOW     0400000
+#define O_CLOEXEC      02000000
+#define AT_SYMLINK_NOFOLLOW 0x100
+static int g_hdz_fifo = -1;
+static int g_hdz_drop;
+static u32 g_hdz_capacity, g_hdz_offset, g_hdz_skip;
+#endif
 
 /* Provenance: standard ELF note (survives strip; visible in readelf -n / strings) + SCCS ident */
 static const struct {
@@ -1706,7 +1722,7 @@ static volatile u32 g_st_valid = 0u;
 
 static void write_analog_status_now(int link, s32 signal_db, u32 frames, u32 uptime_s)
 {
-    char buf[512], *p = buf;
+    char buf[640], *p = buf;
     s32 tc = read_soc_temp_c();
     int rf_hk = __atomic_load_n(&g_rf_hooked, __ATOMIC_RELAXED);
     p = buf_str(p, "link=");      p = buf_u64(p, (u64)(link ? 1 : 0)); p = buf_str(p, "\n");
@@ -1724,7 +1740,12 @@ static void write_analog_status_now(int link, s32 signal_db, u32 frames, u32 upt
     p = buf_str(p, "frames=");    p = buf_u64(p, frames);              p = buf_str(p, "\n");
     p = buf_str(p, "uptime_s=");  p = buf_u64(p, uptime_s);            p = buf_str(p, "\n");
     p = buf_str(p, "recording="); p = buf_u64(p, (u64)(__atomic_load_n(&g_dvr_recording, __ATOMIC_ACQUIRE) ? 1 : 0)); p = buf_str(p, "\n");
-    p = buf_str(p, "die=");       p = buf_str(p, rf_hk ? "Sparrow2-Analog-RX\n" : "Stock-O4-Digital\n");
+    const char *die = rf_hk ? "Sparrow2-Analog-RX\n" : "Stock-O4-Digital\n";
+#ifdef N3_HDZERO_IQP
+    p = buf_str(p, "hdz_iqp=1\n");
+    if (__atomic_load_n(&g_hdz_fifo, __ATOMIC_ACQUIRE) >= 0) die = "Sparrow2-HDZero-RX\n";
+#endif
+    p = buf_str(p, "die=");       p = buf_str(p, die);
     p = buf_str(p, "air_model=Sparrow2-Internal-SDR\n");
     p = buf_str(p, "air_sw=");    p = buf_str(p, rf_hk ? "s2-volatile-rx\n" : "stock-o4\n");
     p = buf_str(p, "air_hw=Sparrow2-RXDFE\n");
@@ -2857,6 +2878,30 @@ static u64 bb_arrival_us(u64 pos)
 static void bb_ring_push(const u8 *src, u32 n)
 {
     if (n == 0u) return;
+#ifdef N3_HDZERO_IQP
+    // Never insert FM gap fills into IQ. A full pipe can only skip a whole IQP
+    // packet: the sequence gap then tells the decoder to start a new lock.
+    if (g_hdz_fifo >= 0) {
+        while (n && !g_hdz_drop) {
+            if (!g_hdz_offset) {
+                u32 used = 0;
+                // Leave room for the partly consumed page at the pipe head.
+                g_hdz_skip = g_hdz_capacity >= 2u * HDZ_PACKET_BYTES &&
+                    !sys_ioctl(g_hdz_fifo, FIONREAD, &used) && used > g_hdz_capacity - 2u * HDZ_PACKET_BYTES;
+            }
+            u32 take = HDZ_PACKET_BYTES - g_hdz_offset;
+            if (take > n) take = n;
+            if (!g_hdz_skip && sys_write(g_hdz_fifo, src, take) != take) {
+                g_hdz_drop = 1; /* reader gone: drain the rest of this USB epoch */
+                break;
+            }
+            g_hdz_offset = (g_hdz_offset + take) % HDZ_PACKET_BYTES;
+            src += take;
+            n -= take;
+        }
+        return;
+    }
+#endif
     u64 wr = __atomic_load_n(&g_bb_wr, __ATOMIC_RELAXED);
     if (g_dump_buf && g_dump_len < g_dump_cap) {
         if (g_dump_len == 0ULL) g_dump_wr0 = wr;
@@ -3611,6 +3656,12 @@ static int bulk_read_stream_to_ring(int fd, u32 total, u32 timeout_ms, const str
     while (got < total) {
         u32 rem = total - got;
         u32 chunk = rem > sizeof(s_fb_chunk) ? (u32)sizeof(s_fb_chunk) : rem;
+#ifdef N3_HDZERO_IQP
+        // The N3's 8 KiB transfers take this synchronous fallback. As in the
+        // 2 KiB path, queue one request before the final IN read.
+        if (next && next->cmd == CMD_HDZ_IQP && !g_hdz_drop && rem <= sizeof(s_fb_chunk))
+            spec_submit(fd, next);
+#endif
         s64 n = bulk_xfer(fd, EP_IN, s_fb_chunk, chunk, timeout_ms);
         if (n < 0) { STREAM_FAIL(16u, n); g_stream_err_got = got; return -1; }
         if (n == 0) { if (++zlp_n > 16u) { STREAM_FAIL(16u, 0); g_stream_err_got = got; return -1; } continue; }
@@ -3642,6 +3693,12 @@ static int s2_cmd_stream_to_ring(int fd, u32 cmd, u32 a0, u32 a1, u32 a2, u32 a3
         STREAM_FAIL(5u, (s64)rsp->status);
         return -1;
     }
+#ifdef N3_HDZERO_IQP
+    if (cmd == CMD_HDZ_IQP) {
+        if (g_hdz_fifo < 0 || rsp->len != HDZ_WIRE_TOTAL || rsp->status) return -1;
+        return bulk_read_stream_to_ring(fd, rsp->len, tmo, &req);
+    }
+#endif
     __atomic_store_n(&g_bb_pk_iq,    (rsp->status >> 16) & 0xffffu, __ATOMIC_RELAXED);
     __atomic_store_n(&g_bb_tx_diag,  (rsp->status >> 6)  & 0x3ffu,  __ATOMIC_RELAXED);
     __atomic_store_n(&g_bb_overruns, rsp->status & 0x3fu,           __ATOMIC_RELAXED);
@@ -4353,11 +4410,11 @@ static void dvr_flush_clip(int fd, u32 nframes, u32 movi_bytes, u64 start_us, in
 #define DVR_HW_CFG_PATH  ODJI_DIR "/dvr/hw_venc.json"
 #define DVR_HW_LOG_PATH  ODJI_DIR "/dvr/hw_venc.log"
 
-static void dvr_ignore_sigpipe(void)
+static int dvr_ignore_sigpipe(void)
 {
     /* struct kernel_sigaction on aarch64: { void *sa_handler; u64 sa_flags; void *sa_restorer; u64 sa_mask; } */
     u64 sa[4] = { 1ULL /* SIG_IGN */, 0ULL, 0ULL, 0ULL };
-    sc6(SYS_rt_sigaction, (u64)SIGPIPE, (u64)sa, 0, 8u, 0, 0);
+    return (int)sc6(SYS_rt_sigaction, (u64)SIGPIPE, (u64)sa, 0, 8u, 0, 0);
 }
 
 static int dvr_mp4_read_cb(void *ctx, dvr_u8 *buf, dvr_u32 len)
@@ -4756,6 +4813,103 @@ static void dvr_worker_main(void)
     }
 }
 
+#ifdef N3_HDZERO_IQP
+/* Linux arm64 struct stat. Validate the private reader's FIFO both before
+ * opening it and on the actual descriptor. The decoder alone removes it. */
+struct hdz_stat { u64 dev, ino; u32 mode, nlink, uid, gid; u64 rest[12]; };
+_Static_assert(sizeof(struct hdz_stat) == 128, "arm64 stat");
+
+static int hdz_fifo_open(void)
+{
+    struct hdz_stat path, opened;
+    if (sc6(SYS_newfstatat, (u64)AT_FDCWD, (u64)N3_IQP_FIFO, (u64)&path, AT_SYMLINK_NOFOLLOW, 0, 0) ||
+        path.mode != (S_IFIFO | 0600u) || path.nlink != 1u || path.uid != sc6(SYS_geteuid, 0, 0, 0, 0, 0, 0))
+        return -1;
+    int fd = (int)sys_open(N3_IQP_FIFO, O_WRONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0);
+    if (fd < 0) return -1;
+    if (sc6(SYS_fstat, (u64)fd, (u64)&opened, 0, 0, 0, 0) || path.dev != opened.dev ||
+        path.ino != opened.ino || path.mode != opened.mode || path.uid != opened.uid || opened.nlink != 1u) {
+        sys_close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static int hdz_cancelled(int journal, const sdr_cmd_cursor *cursor, u64 deadline)
+{
+    // An incoming control (including Back / return to DJI) ends the bench session.
+    if (now_us() >= deadline || sys_lseek(journal, 0, SEEK_END) != cursor->offset) return 1;
+    struct pollfd pfd = { g_hdz_fifo, POLLOUT, 0 };
+    struct timespec ts = {0, 0};
+    return sc6(SYS_ppoll, (u64)&pfd, 1, (u64)&ts, 0, 8, 0) < 0 || (pfd.revents & (POLLERR | POLLHUP));
+}
+
+static void hdz_live(sdr_cmd_cursor *cursor, u64 t_start, u32 frames)
+{
+    int fifo = hdz_fifo_open();
+    if (fifo < 0) return;
+    int journal = (int)sys_open(PATH_ANALOG_CMD, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0);
+    struct hdz_stat st;
+    const u32 nf = mhz_to_nf(N3_CHANNEL_MHZ);
+    if (journal < 0 || !nf || dvr_ignore_sigpipe() || g_rf_hooked || g_spec_pending || g_shm ||
+        __atomic_load_n(&g_dvr_recording, __ATOMIC_ACQUIRE) || __atomic_load_n(&g_dvr_want, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&g_bb_active, __ATOMIC_ACQUIRE) || !__atomic_load_n(&g_bb_paused, __ATOMIC_ACQUIRE) ||
+        sc6(SYS_newfstatat, (u64)AT_FDCWD, (u64)PATH_SHM_BIN, (u64)&st, AT_SYMLINK_NOFOLLOW, 0, 0) != -2 ||
+        sys_lseek(journal, 0, SEEK_END) != cursor->offset) {
+        if (journal >= 0) sys_close(journal);
+        sys_close(fifo);
+        return;
+    }
+    // No other daemon command can run until the sole USB owner gives the radio
+    // back. Keep the Analog tuning, worker, DVR and SHM3 writer untouched.
+    __atomic_store_n(&g_hdz_fifo, fifo, __ATOMIC_RELEASE);
+    write_analog_status(0, -110, frames, (u32)((now_us() - t_start) / 1000000ULL));
+    int fd = -1;
+    u64 deadline = now_us() + N3_SETUP_MS * 1000ULL;
+    struct odji_rsp rsp;
+    u32 bw = 0u, tuned[2] = {0};
+    if (ensure_analog_rf(&fd) || hdz_cancelled(journal, cursor, deadline)) goto restore;
+    // N3 takes its bandwidth at tune time. Keep the 20 MHz filter and
+    // 15.36 MS/s sample clock independent of the saved Analog preset.
+    for (unsigned attempt = 0; attempt < 3u; ++attempt) {
+        if (s2_cmd(fd, CMD_SET_BW, 5u, 0, 0, 0, &rsp, &bw, sizeof bw, 3000) ||
+            rsp.status || rsp.len != sizeof bw ||
+            s2_cmd(fd, CMD_TUNE_5G, nf, 0, 0, 0, &rsp, tuned, sizeof tuned, 3000) ||
+            rsp.len != sizeof tuned || hdz_cancelled(journal, cursor, deadline)) goto restore;
+        if (!rsp.status && tuned[0] == nf) break;
+    }
+    if (rsp.status || tuned[0] != nf) goto restore;
+    // Allow one epoch of startup jitter where the kernel supports it.
+    s64 size = sc6(SYS_fcntl, fifo, F_SETPIPE_SZ, HDZ_WIRE_TOTAL, 0, 0, 0);
+    if (size < 0) size = sc6(SYS_fcntl, fifo, F_GETPIPE_SZ, 0, 0, 0, 0);
+    g_hdz_capacity = size > 0 ? (u32)size : 0u;
+    g_hdz_offset = 0u;
+    g_usb_2k_framing = g_spec_disabled = g_hdz_drop = 0;
+    deadline = now_us() + N3_BENCH_MS * 1000ULL;
+    for (u32 epoch = 0; !g_hdz_drop && !hdz_cancelled(journal, cursor, deadline); ++epoch) {
+        if (!(epoch & 31u)) write_analog_status(0, -110, frames, (u32)((now_us() - t_start) / 1000000ULL));
+        if (s2_cmd_stream_to_ring(fd, CMD_HDZ_IQP, HDZ_WIRE_TOTAL, 0, 0, 0, &rsp, 500)) break;
+    }
+restore:
+    sys_close(fifo);
+    // Reap any pipelined request. The decoder, not the Analog daemon, owns
+    // the video mapping and will unmap it on EOF or on its own deadline.
+    if (fd >= 0) close_sparrow2_bulk10(fd);
+    g_usb_2k_framing = g_spec_disabled = 0;
+    g_rf_hooked = run_rf_switch("revert") != 0;
+    g_seize_on = g_seize_stub = 0;
+    __atomic_store_n(&g_hdz_fifo, -1, __ATOMIC_RELEASE);
+    /* Ignore controls queued for the old session. If the last append is
+     * incomplete, also discard its tail when it arrives. */
+    sdr_cmd_tail(journal, cursor);
+    char last;
+    if (cursor->offset && (sys_lseek(journal, cursor->offset - 1, SEEK_SET) < 0 ||
+        sys_read(journal, &last, 1) != 1 || last != '\n')) cursor->discard_line = 1;
+    sys_close(journal);
+    write_analog_status(0, -110, frames, (u32)((now_us() - t_start) / 1000000ULL));
+}
+#endif
+
 /* ---- Main entry point ---- */
 int c_main(int argc, char **argv)
 {
@@ -4929,6 +5083,12 @@ int c_main(int argc, char **argv)
                         while (*nl && *nl != '\n' && *nl != '\r') nl++;
                         char saved = *nl;
                         *nl = 0;
+#ifdef N3_HDZERO_IQP
+                        if (streq(line, "hdzero-live")) {
+                            if (cur_mode == 0 && fd < 0 && line == cbuf && saved && !nl[1])
+                                hdz_live(&cmd_cur, t_start, frames);
+                        } else
+#endif
                         if (starts_with(line, "set-mode analog")) {
                             /* Parse "set-mode analog [band X ch N freq FFFF] [nf 0xXXXX]" */
                             int had_freq = 0;

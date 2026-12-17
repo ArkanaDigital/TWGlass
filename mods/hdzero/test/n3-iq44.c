@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include <assert.h>
 #include <limits.h>
+#include <string.h>
 #include "../n3/iq44.h"
+#include "../n3/radio_iqp.h"
 
 static void interleaved(void) {
     const uint8_t raw[] = {
@@ -26,8 +28,41 @@ static unsigned reference(int value, int step) {
     return code < 0 ? code + 16 : code;
 }
 
+static void radio(void) {
+    enum { PAIRS = 65536 };
+    static uint32_t src[2 * PAIRS], words[PAIRS / 4 + 2];
+    static uint8_t expected[PAIRS];
+    src[1] = 0x80007fffu;
+    assert(hdz_radio_shift(src, PAIRS) == 0); // ignore ANT3 peaks
+    for (int i = 0; i < PAIRS; ++i) {
+        uint16_t iv = (uint16_t)(i - 32768), qv = (uint16_t)(32767 - i);
+        src[2*i] = (uint32_t)qv << 16 | iv;
+        src[2*i+1] = ~src[2*i];
+    }
+    assert(hdz_radio_shift(src, PAIRS) == 12);
+    words[0] = words[PAIRS / 4 + 1] = 0xa55a1234u;
+    for (unsigned shift = 0; shift <= 12; ++shift) {
+        hdz_n3_pack_iq44(expected, src, PAIRS, 8, shift);
+        hdz_radio_pack(words + 1, src, PAIRS, shift);
+        assert(!memcmp(words + 1, expected, PAIRS));
+        assert(words[0] == 0xa55a1234u && words[PAIRS / 4 + 1] == 0xa55a1234u);
+    }
+}
+
+static void ring_wrap(void) {
+    static uint32_t tail[8], head[(HDZ_PAIRS - 4)*2], packet[HDZ_PACKET_BYTES / 4];
+    tail[0] = 0x00010002;
+    head[0] = 0x80007fff;
+    hdz_radio_packet(packet, 65535, tail, 4, head);
+    assert(packet[0] == 0x31505149 && packet[1] == 0x0c22ffff);
+    assert(packet[2] == HDZ_PAIRS && packet[3] == 0);
+    assert(packet[4] == 0 && packet[5] == 0x78);
+}
+
 int main(void) {
+    ring_wrap();
     interleaved();
+    radio();
     // Exercise each signed 16-bit value in both nibbles at every supported shift.
     static uint8_t pairs[65536 * 4], out[65536];
     for (int i = 0; i < 65536; ++i) {

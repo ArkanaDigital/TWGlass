@@ -110,7 +110,7 @@ export function buildG2Analog(root: string, viewer: boolean) {
 }
 
 // The HDZero bench decoder is never part of an installable bundle.
-export async function buildN3HDZero(root: string) {
+export async function buildN3HDZero(root: string, receiver = false) {
   const ndk = findNdk();
   if (!ndk) throw new Error(ndkMissing());
   const tc = toolchain(ndk);
@@ -124,6 +124,7 @@ export async function buildN3HDZero(root: string) {
       "-Wl,--build-id=none", ...args, "-lm", "-o", dst]);
     run(tc.strip, ["--strip-all", dst]);
     checkElf(tc.readelf, dst, basename(dst));
+    if (receiver) buildN3Analog(root, ndk, join(dirname(dst), "hdzero-receiver"), true);
     return dst;
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -220,7 +221,7 @@ const sha256Of = (data: Uint8Array) => createHash("sha256").update(data).digest(
 
 /** Build the N3 Analog (analog-n3) runtime for the N3 web installer. Nothing here enters a G3
  * or G2 bundle: it is served under the site's bundle/n3-analog/ to the N3 page only. */
-export function buildN3Analog(root: string, ndk: string, dstDir: string): N3AnalogManifest {
+export function buildN3Analog(root: string, ndk: string, dstDir: string, benchIQ = false): N3AnalogManifest {
   const src = join(root, "mods/analog/n3/analog-n3");
   const tmp = join(root, "out/build/n3-analog");
   const arm = findArmGcc();
@@ -229,6 +230,13 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string): N3Anal
   const objcopy = armDir ? join(armDir, "arm-none-eabi-objcopy") : "arm-none-eabi-objcopy";
   const tc = toolchain(ndk);
   const cfg = targets.zv300.analog.n3Analog;
+  const replay = targets.zv300.hdzeroReplay;
+  // Leave normal N3 Analog builds untouched. The IQ source is for a bench receiver only.
+  const iqp = benchIQ ? [
+    "-DN3_HDZERO_IQP", "-I", join(root, "mods/hdzero/n3"),
+    `-DN3_IQP_FIFO=${JSON.stringify(replay.fifo)}`, `-DN3_CHANNEL_MHZ=${replay.channelMHz}`,
+    `-DN3_SETUP_MS=${replay.setupMs}`, `-DN3_BENCH_MS=${targets.zv300.analog.decoder.panel.benchMs}`,
+  ] : [];
   rmSync(tmp, { recursive: true, force: true });
   rmSync(dstDir, { recursive: true, force: true });
   mkdirSync(tmp, { recursive: true });
@@ -249,7 +257,7 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string): N3Anal
     if (!data.length || data.length > max) throw new Error(`N3 analog: ${name} is ${data.length} bytes (limit ${max})`);
     outputs.set(name, { data, mode: 0o644, role: "state", remote: `${cfg.stateDir}/${name}` });
   };
-  armHook("s2_ap_hook_cp.bin", ["-DENABLE_CP_OFFLOAD", "-DODJI_N3_RX_ONLY"], "s2_ap_hook.c", "s2_ap_hook.ld", 24576);
+  armHook("s2_ap_hook_cp.bin", ["-DENABLE_CP_OFFLOAD", "-DODJI_N3_RX_ONLY", ...iqp], "s2_ap_hook.c", "s2_ap_hook.ld", 24576);
   armHook("s2_cp_hook_n3.bin", ["-fno-stack-protector"], "s2_cp_hook_n3.c", "s2_cp_hook.ld", 6912);
 
   const bso = join(tmp, "b.so");
@@ -269,6 +277,7 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string): N3Anal
     return data;
   };
   const daemon = freestanding("s2_sdr_daemon", [
+    ...iqp,
     "-mcpu=cortex-a53", "-mno-outline-atomics", "-O3", "-Wall", "-Wextra", "-fno-stack-protector", "-ffreestanding",
     "-fno-builtin", "-nostdlib", "-static", "-Wl,--build-id=none", "-Wl,-z,noseparate-code", "-Wl,-z,max-page-size=4096",
     join(src, "sdr/s2_sdr_daemon.c"), join(src, "sdr/cvbs/cvbs.c"), join(src, "sdr/cvbs/cvbs_sync.c"),

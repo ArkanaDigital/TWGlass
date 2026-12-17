@@ -1,17 +1,56 @@
-// Decode recordings or a stream on an already connected N3. No installer or radio access.
+// The installed receiver owns live radio setup and the return to DJI mode.
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
-import { shOk, shq } from "../../core/src/device.ts";
+import { shOk, shq, sleep } from "../../core/src/device.ts";
 import { targets } from "../../core/src/targets.ts";
-import { readAnalogStatus } from "../../../mods/analog/web/n3analog.ts";
+import { readAnalogStatus, tunedChannel } from "../../../mods/analog/web/n3analog.ts";
 import { checkModel } from "../../../mods/analog/web/n3.ts";
 import { adbDevices, AdbDevice } from "./adb.ts";
 import { buildN3HDZero } from "./build.ts";
 import { DEV, register, ROOT } from "./registry.ts";
 
-const usage = "tg dev n3-hdzero [<narrow|wide> <rate_hz> <input.cs16|input.s2sym|input.iqp|-> [preview.nv12] [--panel|--probe]]";
+const usage = "tg dev n3-hdzero [--receiver] | <narrow|wide> <rate_hz> <input.cs16|input.s2sym|input.iqp|-> [preview.nv12] [--panel|--probe] | --live --bench";
+const target = targets.zv300;
+type Receiver = Awaited<ReturnType<typeof readAnalogStatus>>;
+
+function idle({ running, switching, status }: Receiver) {
+  return running && !switching && status.die === "Stock-O4-Digital" && status.link === 0 && status.armed === 0;
+}
+
+async function liveReady(dev: AdbDevice) {
+  const state = await readAnalogStatus(dev);
+  if (!/^hdz_iqp=1$/m.test(state.text))
+    throw new Error("The installed N3 receiver does not advertise HDZero IQP support.");
+  const channel = tunedChannel(state.status);
+  if (!idle(state) || state.status.recording !== 0 || !channel || state.status.uptime_s == null)
+    throw new Error("Live HDZero needs an idle DJI receiver, a known channel and no recording in progress.");
+  return channel;
+}
+
+// Require a new heartbeat after seeing the original channel again. The last
+// status before a radio switch can still be present after the decoder exits.
+async function waitForDji(dev: AdbDevice, channel: string) {
+  const deadline = performance.now() + target.hdzeroReplay.restoreMs;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), target.hdzeroReplay.restoreMs); });
+  let heartbeat: number | undefined;
+  try {
+    while (performance.now() < deadline) {
+      const state = await Promise.race([readAnalogStatus(dev).catch(() => null), timeout]);
+      if (state && idle(state) && state.status.recording === 0 && tunedChannel(state.status) === channel &&
+          state.status.uptime_s != null) {
+        if (heartbeat != null && state.status.uptime_s > heartbeat) return;
+        heartbeat = state.status.uptime_s;
+      } else heartbeat = undefined;
+      await sleep(Math.min(target.adb.retryMs, deadline - performance.now()));
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  throw new Error(`Could not confirm DJI mode and channel ${channel} after the HDZero bench run. Check the goggles.`);
+}
 
 // Let adb consume the producer directly. No terminal transformations, buffering
 // a complete recording on the host or storing the input on the goggles.
@@ -27,30 +66,39 @@ function pipeIQ(serial: string, command: string): string {
   return proc.stdout.trim();
 }
 register(`${DEV}n3-hdzero`, {
-  summary: "build the N3 decoder, replay a recording or stream Narrow IQP from stdin over ADB",
+  summary: "build the N3 decoder, replay a recording, stream Narrow IQP over ADB or test L4 on a disarmed bench",
   usage,
   run: async (a, out) => {
     const panel = a.flags.has("panel");
     const probe = a.flags.has("probe");
+    const live = a.flags.has("live");
+    const receiver = a.flags.has("receiver");
+    if (receiver && (a.flags.get("receiver") !== true || live || a.pos.length)) throw new Error(usage);
+    // The N3 daemon reports a constant zero for armed. Require a bench attestation.
+    if (live && a.flags.get("bench") !== true)
+      throw new Error("Add --bench to confirm the flight controller is disarmed. Live HDZero interrupts DJI video and control.");
+    if (live ? a.flags.get("live") !== true || a.pos.length || panel || probe : a.flags.has("bench"))
+      throw new Error(usage);
     if (probe && (panel || a.flags.get("probe") !== true || a.pos.length !== 3 || !a.pos[2].endsWith(".cs16"))) throw new Error(usage);
     if (panel && (a.flags.get("panel") !== true || !a.pos.length)) throw new Error(usage);
-    if ([...a.flags.keys()].some(f => f !== "json" && f !== "serial" && f !== "panel" && f !== "probe")) throw new Error(usage);
-    if (!a.pos.length) {
-      const path = await buildN3HDZero(ROOT);
-      out(path, { ok: true, path });
+    if ([...a.flags.keys()].some(f => !["json", "serial", "panel", "probe", "live", "bench", "receiver"].includes(f))) throw new Error(usage);
+    if (!live && !a.pos.length) {
+      const path = await buildN3HDZero(ROOT, receiver);
+      const bundle = receiver ? join(ROOT, "out/n3/hdzero-receiver") : undefined;
+      out(bundle ? `${path}\n${bundle}` : path, { ok: true, path, bundle });
       return 0;
     }
     const [band, rate, input, preview] = a.pos;
     const stream = input === "-";
     const format = stream ? "iqp" : extname(input ?? "").slice(1);
     const wanted = a.flags.get("serial") ?? process.env.ANDROID_SERIAL;
-    if (a.pos.length > 4 || !["narrow", "wide"].includes(band) || !/^\d{8}$/.test(rate) ||
-        !["cs16", "s2sym", "iqp"].includes(format) || wanted === true || wanted === "") throw new Error(usage);
+    if (wanted === true || wanted === "") throw new Error(usage);
+    if (!live && (a.pos.length > 4 || !["narrow", "wide"].includes(band) || !/^\d{8}$/.test(rate) ||
+        !["cs16", "s2sym", "iqp"].includes(format))) throw new Error(usage);
     if (format === "iqp" && (band !== "narrow" || rate !== "15360000"))
       throw new Error("N3 IQP replay expects 15.36 MS/s Narrow IQ44.");
-    const target = targets.zv300;
     if (stream && process.stdin.isTTY) throw new Error("Pipe IQP packets to stdin.");
-    if (!stream) {
+    if (!live && !stream) {
       const file = statSync(input);
       const unit = format === "cs16" ? 4 : format === "s2sym" ? 480 : 1;
       if (!file.isFile() || !file.size || file.size > target.hdzeroReplay.maxBytes || file.size % unit)
@@ -63,17 +111,36 @@ register(`${DEV}n3-hdzero`, {
     const { abi, firmware } = await checkModel(dev);
     if (abi !== target.analog.decoder.abi || firmware !== target.firmware)
       throw new Error("The N3 replay decoder needs a verified ARM64 firmware.");
+    if (live) await liveReady(dev);
     const dir = target.analog.decoder.prefix + "hdz-" + randomUUID();
     await shOk(dev, `mkdir -m 700 ${shq(dir)}`);
+    let cleanup = true;
     try {
       await dev.push(dir + "/decode", exe, 0o700);
       const hash = createHash("sha256").update(exe).digest("hex");
       if (!(await shOk(dev, `sha256sum ${shq(dir + "/decode")}`)).startsWith(hash))
         throw new Error("Decoder verification failed.");
+      if (live) {
+        const channel = await liveReady(dev);
+        // Only a remote exit marker proves that the executable is no longer mapped.
+        cleanup = false;
+        const reply = await dev.sh(`cd ${shq(dir)} && ./decode --live 2>&1`).catch(() => ({ code: -1, out: "" }));
+        cleanup = reply.code >= 0;
+        await waitForDji(dev, channel);
+        if (!cleanup) throw new Error("Decoder exit was not confirmed. The temporary executable was retained.");
+        if (reply.code !== 0) throw new Error(reply.out.trim() || "N3 HDZero bench run failed.");
+        const result = JSON.parse(reply.out);
+        if (!(result.decode_ms >= target.analog.decoder.panel.benchMs - target.hdzeroReplay.idleMs))
+          throw new Error("N3 HDZero stream ended before the bench interval elapsed.");
+        if (!(result.frames > 0 && result.published > 0)) throw new Error("No HDZero picture reached the N3 presenter.");
+        const report = { ...result, live: true, channelMHz: target.hdzeroReplay.channelMHz, restoredChannel: channel };
+        out(JSON.stringify(report), { ...report, ok: true });
+        return 0;
+      }
       if (!stream) await dev.push(dir + "/input", readFileSync(input), 0o600);
       if (panel) {
         const state = await readAnalogStatus(dev);
-        if (!state.running || state.switching || state.status.die !== "Stock-O4-Digital" || state.status.link !== 0 || state.status.armed !== 0)
+        if (!idle(state))
           throw new Error("Preview needs an idle N3 TWGlass presenter in DJI mode with the aircraft off.");
       }
       const cmd = `cd ${shq(dir)} && ./decode ${band} ${format} ${rate} ${stream ? "-" : "input"} ${preview ? "frame" : "-"}${panel ? " --panel" : probe ? " --probe" : ""}`;
@@ -87,7 +154,7 @@ register(`${DEV}n3-hdzero`, {
       out(JSON.stringify(result), { ok: true, ...result });
       return 0;
     } finally {
-      await shOk(dev, `cd ${shq(dir)} && rm -f frame input decode && rmdir ${shq(dir)}`);
+      if (cleanup) await shOk(dev, `cd ${shq(dir)} && rm -f frame input decode && rmdir ${shq(dir)}`);
     }
   },
 });
