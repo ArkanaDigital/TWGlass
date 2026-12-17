@@ -117,8 +117,10 @@ N3 IQP takes an uninterrupted 15.36 MS/s Narrow stream from one antenna.
 Each little-endian `iqp_frame_hdr` from the pinned receiver is followed by
 exactly `n` IQ44 bytes, with signed I in the high nibble and Q in the low
 nibble. The shift may change per packet. A pause, lost samples, a sequence
-gap or a different antenna ends the run. The decoder never joins separate
-single-shot recordings. [pack.c](n3/pack.c) produces bench input from a
+gap or a different antenna ends a file replay. During streaming the decoder
+discards the incomplete picture, resets synchronization and starts again at
+the next complete packet. Separate snapshots cannot form a continuous stream.
+[pack.c](n3/pack.c) produces bench input from a
 continuous CS16 recording on a little-endian host. Build it with the pinned
 receiver's `view/` directory on the include path.
 
@@ -126,8 +128,8 @@ Use `-` as the input name to feed IQP over USB. The decoder consumes stdin
 once, without staging samples on the N3. A stream ends at EOF or after
 eight seconds. A stall of 250 ms aborts the run. Stream `decode_ms` includes
 input waits. With `--panel` each complete frame goes straight to the idle
-presenter, without replay or artificial pacing. The installed N3 receiver
-does not yet produce this stream.
+presenter, without replay or artificial pacing. The normal N3 Analog build
+does not advertise a continuous IQ source.
 
 `--probe` checks cyclic prefix timing on up to the first 16 ms of I/Q.
 At 15.36 MS/s the Wide probe reports timing only. Even a high score
@@ -145,22 +147,17 @@ for throughput and the limits of the current Analog radio path.
 
 ### N3 live receiver backlog
 
-- [x] Decode synthetic 540p60 from continuous CS16 and IQ44 on the N3 CPU.
-- [x] Verify motion on the physical panel and release it to DJI on exit.
-- [ ] Feed the decoder from a separate N3 receiver mode before FM demodulation.
-  Verify antenna ordering, DC correction, sample clock and IQ44 shift on the
-  same bench source. Keep Analog and HDZero mutually exclusive.
-- [ ] Recover from a missing packet by discarding the partial frame, releasing
-  the stale picture and reacquiring on a clean block. Test signal loss and
-  return without joining two captures.
-- [ ] Test a live VTX in **540p60 Narrow** on **5473 MHz** (HDZero L4,
-  N3 Analog D4). Require motion that tracks the camera, a clean return to
-  DJI mode and restoration of the previous channel. Measure sustained
-  delivery and glass-to-glass latency separately.
-- [ ] Verify a wider continuous source before testing 540p90 Wide.
-  At 15.36 MS/s only the timing probe can be used for Wide.
-- [ ] Expose the verified N3 receiver in the shared mod menu and web app
-  with the same channel, source, status and exit behaviour as G3.
+See [N3 HDZero handover and bench checklist](../../docs/hdzero-n3-backlog.md).
+The live path is experimental and remains outside the web installer.
+With the NDK and ARM embedded GCC available, build both sides offline with
+`./tg dev n3-hdzero --receiver`. This produces the decoder and a separate
+N3 bench receiver in `out/n3/hdzero-receiver/`. It does not contact the goggles.
+
+On a verified bench receiver, `./tg dev n3-hdzero --live --bench --json`
+requests eight seconds of Narrow on L4 (5473 MHz). This interrupts DJI
+video and control. The operator must confirm the aircraft is disarmed.
+The command refuses a normal receiver and requires an idle DJI session,
+no recording and a known previous channel. Verify DJI operation afterwards.
 
 ## Sources and checks
 

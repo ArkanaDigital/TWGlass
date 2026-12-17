@@ -35,7 +35,7 @@ These tests run without installing OpenN3Display. Leave the aircraft off for the
 
 The separate [HDZero replay tool](mods/hdzero/README.md#n3-bench-replay)
 decodes recorded samples on N3 and can show the first frame through TWGlass.
-Live HDZero video on N3 is still under development.
+Live HDZero video on N3 is still under development. See the [N3 HDZero backlog](docs/hdzero-n3-backlog.md).
 
 ### N3 Analog receiver
 

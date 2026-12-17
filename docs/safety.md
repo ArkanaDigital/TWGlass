@@ -309,23 +309,42 @@ decode and the same input streamed over USB took 3,697 ms including
 input waits. Each run produced 179 pictures with zero reported drops.
 Both first-frame files were byte-identical. These were single runs with
 the panel off. USB could not sustain real time in that run. The bench
-tool stops on invalid IQP data or missing samples. Automatic recovery,
-direct receiver input and the USB stream with the panel on still need
+tool stops on malformed or truncated IQP data. A sequence gap now
+resets the live decoder. Recovery on physical hardware, direct receiver
+input and the USB stream with the panel on still need
 [bench tests](../mods/hdzero/README.md#n3-live-receiver-backlog).
 
 For the separate radio check we used the already installed N3 Analog
 receiver and one powered HDZero VTX at L4 (5473 MHz, **D4** on the N3
 Analog chart). Analog L4 is 5453 MHz, outside this tuner's range.
 The receiver reported D4, and we collected one 983,040-byte single-antenna
-I/Q snapshot. At 15.36 MS/s this spans 16 ms. Normalized prefix correlation
+I/Q snapshot. At 15.36 MS/s that would span 16 ms if densely packed.
+Normalized prefix correlation
 was 0.792 for Wide and 0.082 for Narrow. A synthetic Narrow control gave
 0.049 and 0.971 respectively. This is evidence of Wide symbol timing only.
 No live picture was decoded. The Analog viewer showed static. We removed
 the capture and confirmed DJI digital mode and the saved R1 channel.
 
-The current [N3 receiver](../mods/analog/n3/analog-n3/sdr/s2_sdr_daemon.c)
-streams FM discriminator values. The [receive build](../host/cli/src/build.ts)
-omits the continuous raw I/Q stream. Separate snapshots have gaps. The
+On 2026-12-17 we repeated the D4 test with the camera set to 540p60
+Narrow. The stock TWGlass probe found no lock on the complete snapshot.
+Its layout changed partway through. From byte 409,600 to the end every
+second complex pair was zero. Taking only the first pair of each eight
+bytes in this region yielded 71,680 samples (4.67 ms). On N3 the prefix
+scores were 0.982 Narrow and 0.092 Wide. We did not join separate regions.
+
+The normal acquisition window needs 201 symbols (12.49 ms). In a
+temporary N3 decoder we shortened the prefix search from 200 to 64
+symbols, keeping the 64-symbol pilot search and the original thresholds.
+On replay of that region the decoder locked (prefix 0.998, pilot
+coherence 0.720, hole ratio 0.096). An equally long synthetic Narrow
+control locked and random noise did not. The VTX sample yielded zero
+complete block rows and zero pictures. This establishes synchronization
+on recorded RF only. The installed receiver was unchanged. We removed
+the snapshot from N3 and verified DJI digital mode and R1 after the test.
+
+The standard [N3 receiver](../mods/analog/n3/analog-n3/sdr/s2_sdr_daemon.c)
+streams FM discriminator values. The default [build](../host/cli/src/build.ts)
+omits the bench IQ source. Separate snapshots have gaps. The
 20 MHz Analog setting still uses a 15.36 MS/s ring on this path. Narrow
 occupies about 14.74 MHz and Wide about 23.41 MHz according to the
 [pinned receiver](https://github.com/0x796935/tinkerglass-mod-hdzero/tree/2fe579a2b441f63706706b657ecc95fc0a518a08).
@@ -334,6 +353,23 @@ more input bandwidth or demodulation before the stream reaches the CPU.
 [HDZero's mode guide](https://docs.hd-zero.com/goggles-operation) lists
 540p60 on Nano 90 as Narrow. Neither live mode, thermal endurance, flight
 operation nor glass-to-glass latency has been validated on the N3.
+
+### N3 HDZero continuous receiver
+
+The [bench build](hdzero-n3-backlog.md) takes single-antenna IQ before FM
+processing. The existing radio daemon owns the switch and requests a
+return to DJI when the stream stops. A live test interrupts O4 video and
+control. The daemon's armed field is a constant zero. The operator must
+verify the aircraft is disarmed before using `--bench`. A fresh idle
+status on the original channel checks software state only. Verify DJI
+video and control independently before relying on them.
+
+On 2026-12-17 the Linux host sent 384 synthetic packets through a FIFO
+with one sequence gap. The decoder reset once and submitted 11 pictures
+in 540p60 mode from 204.4 ms of samples. This covers packet packing,
+decoder recovery and the test presenter. The N3 radio, USB throughput,
+physical panel and DJI recovery have not been tested together with this
+build. No bench receiver was installed during this test.
 
 ### N3 Analog receiver
 
