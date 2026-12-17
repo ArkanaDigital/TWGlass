@@ -141,7 +141,14 @@ prefix and pilot values. Count the packets and pictures to check this path.
 The N3 radio has no HDZero DSP source yet.
 The decoder consumes stdin once, without staging samples on the N3.
 An input stall of 250 ms aborts the run. Stream `decode_ms` includes
-input waits. With `--panel` each complete frame goes straight to the idle
+input waits. `cpu_ms` is the decoder's CPU time. `thread_ms` gives for
+each thread the milliseconds it ran and the milliseconds it waited for a
+CPU. A wait near the run time means the decoder was kept off the cores,
+not that it needs more of them. In a live session the four sample threads
+run SCHED_FIFO 2 within the Analog decoder's CPU budget and the picture
+thread stays at nice -15: short of CPU, the N3 shows fewer pictures
+instead of losing samples. `over_budget` counts the seconds in which a
+sample thread used up that budget and finished at nice -15. With `--panel` each complete frame goes straight to the idle
 presenter, without replay or artificial pacing. The normal N3 Analog build
 does not advertise a continuous IQ source.
 

@@ -361,6 +361,10 @@ linuxC.test("N3 HDZero publishes synthetic 540p60 through the live FIFO across a
     assert.equal(r.picture_fresh, true);
     assert.equal(r.engine, "CPU");
     assert.equal(r.band, "Narrow");
+    // Per thread: time on a CPU and time waiting for one, across the reset.
+    assert.deepEqual(Object.keys(r.thread_ms), ["reader", "tracker", "rotator", "equalizer", "presenter"]);
+    assert.ok(Object.values<number[]>(r.thread_ms).every(t => t.length === 2 && t.every(Number.isInteger)));
+    assert.ok(r.cpu_ms > 0 && Number.isInteger(r.over_budget));
     assert.equal(existsSync(fifo), false);
     assert.equal(existsSync(video), false);
 

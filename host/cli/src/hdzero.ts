@@ -71,7 +71,14 @@ export async function n3HDZeroSources(local: string, tmp: string) {
   const view = join(dir, "view");
   // A 64-symbol prefix already locked the short N3 Narrow capture. Limit
   // catch-up after acquisition to 4 ms while keeping the full pilot search.
-  patch(join(view, "hdz_frontend.c"), "#define ACQ_SYMS     200", "#define ACQ_SYMS     64");
+  const fe = join(view, "hdz_frontend.c");
+  patch(fe, "#define ACQ_SYMS     200", "#define ACQ_SYMS     64");
+  // G3's fixed priorities do not fit N3's kernel. The N3 decoder counts, raises
+  // and budgets the frontend's two threads itself (n3/decode.c).
+  patch(fe, "static void fe_pin_core(int core) {",
+    "void hdz_n3_thread(int core);\nvoid hdz_n3_tick(void);\nstatic void fe_pin_core(int core) {\n    hdz_n3_thread(core);");
+  patch(fe, "const eq_msg_t m = fe->rot_q[t % EQ_Q];", "hdz_n3_tick();\n            const eq_msg_t m = fe->rot_q[t % EQ_Q];");
+  patch(fe, "eq_run(fe, &fe->q[t % EQ_Q]);", "hdz_n3_tick();\n            eq_run(fe, &fe->q[t % EQ_Q]);");
   // Reuse the four-output NEON kernel for CS16 as well as packed radio IQ.
   // Its phase table wraps once per batch, so short periods use the scalar path.
   const rs = join(view, "hdz_resample.c");
