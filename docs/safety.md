@@ -546,7 +546,9 @@ The picture stayed poor with the stream continuous: 149 pictures reached
 the presenter, 495 were incomplete and the frontend rejected 1,643
 candidates. The decoder was not locked at the end and its last EVM was
 -9.4 dB. It reported a carrier offset of -497.5 kHz. The packets' scale
-(`shift`) ranged from 0 to 7. What the operator saw is not recorded.
+(`shift`) ranged from 0 to 7. The operator saw noisy pictures alternating
+with DJI's wallpaper and screensaver: the decoder gives the panel back
+after 250 ms without a fresh picture.
 
 The offset matches the radio's channel grid, which sits 0.5 MHz above whole
 megahertz. G3 shifts the stream in the radio. The N3 stream is not shifted,

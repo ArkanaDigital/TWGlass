@@ -138,6 +138,14 @@ binaries are outside Git. The pinned receiver source archive is in `third_party/
   keeps DJI's value. The Analog receiver raises it after every tune and
   steps it down near overload. Decide from the level counts above. A fixed
   higher gain can overload on a transmitter at bench distance.
+- [ ] **Keep the panel through short losses.** On 18 December the operator
+  saw DJI's wallpaper and screensaver flash between the noisy pictures. The
+  N3 decoder gives the panel back after 250 ms without a fresh picture
+  (`idleMs` in [targets.json](../contract/targets.json)) and at every gap,
+  and it has no screen of its own. G3 holds the last picture for 1.5 s and
+  then draws a status screen. Fewer rejected pictures will remove most
+  flashes. Decide separately whether N3 holds the last picture longer or
+  draws a status screen: a frozen picture must not pass for live video.
 - [ ] **Explain the remaining pipe skips.** 161 packets in three gaps. Log
   the pipe size the daemon got. Check whether the reader waits for the
   tracker while it searches without lock.
