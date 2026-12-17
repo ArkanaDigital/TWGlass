@@ -2973,13 +2973,17 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
                         const uint32_t *s = chunk_src + (off << 1);
                         const uint32_t da = dcf_update(s, 2u, len, &dcf_a, &fm_dc_q10[0], &fm_dc_q10[1],
                                                        &fm_ma_ab[0], &cut);
+                        const uint32_t pulse = cut & 1u;   /* a recalibration pulse: antenna B restarts with A */
+                        cut &= ~7u;
                         if (cut) {
                             len = (cut + 8u) & ~15u;
                             if (len < 16u) len = 16u;
                             if (len > take - off) len = take - off;
                         }
-                        const uint32_t db = dual_mrc ? dcf_update(s + 1u, 2u, len, &dcf_b, &fm_dc_q10[2],
-                                                                  &fm_dc_q10[3], &fm_ma_ab[1], NULL) : 0u;
+                        const uint32_t db = !dual_mrc ? 0u
+                                          : pulse ? dcf_hold(&dcf_b, &fm_dc_q10[2], &fm_dc_q10[3])
+                                          : dcf_update(s + 1u, 2u, len, &dcf_b, &fm_dc_q10[2], &fm_dc_q10[3],
+                                                       &fm_ma_ab[1], NULL);
                         if (!dsp_demod_chunk(s, (uint32_t *)((uint8_t *)out_ptr32 + off), len,
                                              dual_mrc, 0, fm_dc_q10, fm_ma_ab, 0, 1, da, db, &dsp_ma)) {
                             dma_frozen = 1;
@@ -3018,9 +3022,12 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
                     const uint32_t *s = chunk_src + off * ws;
                     const uint32_t da = dcf_update(s, ws, len, &dcf_a, &fm_dc_q10[0], &fm_dc_q10[1],
                                                    &fm_ma_ab[0], &cut);
-                    if (cut) len = cut;
-                    const uint32_t db = dual_mrc ? dcf_update(s + b_off, ws, len, &dcf_b, &fm_dc_q10[2],
-                                                              &fm_dc_q10[3], &fm_ma_ab[1], NULL) : 0u;
+                    const uint32_t pulse = cut & 1u;   /* a recalibration pulse: antenna B restarts with A */
+                    if (cut & ~7u) len = cut & ~7u;
+                    const uint32_t db = !dual_mrc ? 0u
+                                      : pulse ? dcf_hold(&dcf_b, &fm_dc_q10[2], &fm_dc_q10[3])
+                                      : dcf_update(s + b_off, ws, len, &dcf_b, &fm_dc_q10[2], &fm_dc_q10[3],
+                                                   &fm_ma_ab[1], NULL);
                     stg[ns][0] = len;
                     stg[ns][1] = da;
                     stg[ns][2] = db;
