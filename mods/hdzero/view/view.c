@@ -50,6 +50,7 @@
 #include "load.h"
 #include "radio.h"
 #include "s2_radio.h"
+#include "../s2_levels.h"
 #include "screen.h"
 #include "settings.h"
 #include "../guard.h"
@@ -1559,7 +1560,7 @@ static int run_live_s2(int freq_mhz, int band_sel, int use_nco, int gain_db, int
         write_home_status("amber", "Searching", detail, "Search", 0);
         uint64_t last_ui = 0u, last_hud = now_us(), last_log = last_hud;
         uint64_t prev_chunks = 0u;
-        float last_bpwr = 0.0f;
+        hdz_levels levels = { .gain = gain_db };
         int div_restart = 0;
 
         while (!g_stop) {
@@ -1593,37 +1594,36 @@ static int run_live_s2(int freq_mhz, int band_sel, int use_nco, int gain_db, int
 
             for (size_t i = 0; i < cnt; i++) {
                 if (pkts[i].magic != S2_HDZ_SYM_PKT_MAGIC) continue;
-                last_bpwr = pkts[i].band_pwr;
                 hdz_frontend_push_s2_pkt(fe, pkts[i].sym_idx, pkts[i].ph, pkts[i].flags,
                                          pkts[i].inner_q15, pkts[i].evm_q15, pkts[i].band_pwr,
                                          pkts[i].dl_iq, pkts[i].nib, on_live_frame, &pic);
             }
+            hdz_read_levels(&levels, pkts, cnt, two_ant);
             s2_radio_done();
 
             const uint64_t now = now_us();
+            const uint64_t last_f = __atomic_load_n(&lctx.last_frame_us, __ATOMIC_ACQUIRE);
+            const uint64_t shown_f = __atomic_load_n(&lctx.shown_frames, __ATOMIC_RELAXED);
+            const uint64_t grace_us = shown_f ? 1500000u : 500000u;
             if (now - last_hud >= 150000u) {
                 last_hud = now;
                 hdz_status_t ast;
                 hdz_frontend_status(fe, &ast);
-                uint32_t pk_est = (last_bpwr > 1.0f) ? (uint32_t)sqrtf(last_bpwr) : 0u;
-                if (pk_est > 2048u) pk_est = 2048u;
-                hud_update_state(pk_est, gain_db, 2, ast.locked, ast.evm_db, ch_idx);
+                __atomic_store_n(&g_hud_ant_pwr[2], levels.a2 * levels.a2, __ATOMIC_RELAXED);
+                __atomic_store_n(&g_hud_ant_pwr[3], levels.a3 * levels.a3, __ATOMIC_RELAXED);
+                hud_update_state(levels.peak, levels.gain, 2, picture_live(ast.locked, now, last_f, grace_us),
+                                 ast.evm_db, ch_idx);
             }
 
-            const uint64_t last_f = __atomic_load_n(&lctx.last_frame_us, __ATOMIC_ACQUIRE);
-            const uint64_t shown_f = __atomic_load_n(&lctx.shown_frames, __ATOMIC_RELAXED);
-            const uint64_t grace_us = shown_f ? 1500000u : 500000u;
             if (now - last_ui >= 250000u && (last_f == 0u || (now > last_f && now - last_f >= grace_us))) {
                 last_ui = now;
                 hdz_status_t st;
                 hdz_frontend_status(fe, &st);
-                uint32_t pk_est = (last_bpwr > 1.0f) ? (uint32_t)sqrtf(last_bpwr) : 0u;
-                if (pk_est > 2048u) pk_est = 2048u;
-                live_info_t in = { .gain_db = gain_db, .peak = pk_est, .sync = st.locked,
+                live_info_t in = { .gain_db = levels.gain, .peak = levels.peak, .sync = st.locked,
                                    .locked = st.locked, .video = 0, .evm_db = st.evm_db, .cp = st.acq_cp };
                 const char *hint = st.locked ? "WAITING FOR A WHOLE FRAME"
                                  : (now - lctx.tuned_us > 4000000u) ? "NO SIGNAL: CHECK VTX CHANNEL AND POWER"
-                                 : "SPARROW2 PHASE C SEARCHING";
+                                 : "SEARCHING FOR HDZERO";
                 draw_status_screen(&lctx, shown_f ? "PICTURE LOST" : st.locked ? "LOCKED" : "SEARCHING",
                                    shown_f ? HUD_RED : st.locked ? HUD_GREEN : HUD_AMBER, hint, &in);
             }

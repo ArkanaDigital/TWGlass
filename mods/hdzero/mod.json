@@ -5,7 +5,7 @@
   "name": "HDZero FPV",
   "version": "0.3.0",
   "summary": "HDZero 5.8 GHz digital FPV receiver using the goggles' own Sparrow2 radio.",
-  "description": "Experimental receive-only HDZero viewer for DJI Goggles 3, firmware 01.00.1600 build 38460. Uses the internal radio in place of O4. CPU reception and screen recording tested on one G3. DSP startup failed on that unit. Push up over video for the quick bar. For bench testing only.",
+  "description": "Experimental receive-only HDZero viewer for DJI Goggles 3, firmware 01.00.1600 build 38460. Uses the internal radio in place of O4. CPU and DSP tested on L4 at 540p90. DSP lost more frames. Use CPU for the cleaner picture. Push up over video for the quick bar. For bench testing only.",
   "authors": [{ "name": "0x796935" }],
   "license": "AGPL-3.0-or-later",
   "links": {
@@ -48,7 +48,7 @@
       "default": "CPU",
       "options": ["CPU", "Sparrow2 DSP"],
       "live": true,
-      "help": "Applies when you reopen the channel picker. DSP is experimental and failed to start on our test G3. Select a bandwidth or search first."
+      "help": "Applies when you reopen the channel picker. DSP reduces processing time but may show speckles or lose frames. Select a bandwidth or search first."
     },
     "band": {
       "type": "enum",

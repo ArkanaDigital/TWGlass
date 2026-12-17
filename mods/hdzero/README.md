@@ -2,7 +2,7 @@
 
 **Alpha, bench only.** This optional receiver targets DJI Goggles 3 (`zv902`) on
 firmware `01.00.1600`, build `38460`. [RAM bench tests](../../docs/safety.md#hdzero-fpv-on-goggles-3)
-confirmed CPU reception at 540p90 on L4. The first supported Lowband channel
+confirmed CPU and DSP reception at 540p90 on L4. The first supported Lowband channel
 is L4 (5473 MHz). L1 through L3 are below the receiver range. Keep aircraft
 disarmed. Scanning and viewing interrupt the DJI video and control links.
 
@@ -34,8 +34,9 @@ all alpha mods and currently exceeds TWGlass's 3 MiB code budget.
    CPU with Auto probes the selected channel. Sparrow2 DSP needs **Wide** or
    **Narrow**, or a detection from **Search** in the current channel picker.
    A saved scan is for reference only. Reopen the channel picker after changing
-   either setting. Start with CPU. On our G3 the DSP failed to start twice
-   before it could tune a channel.
+   either setting. Use CPU for the cleaner picture. On our G3, **Sparrow2 DSP → Wide**
+   reduced picture processing time on L4 at 540p90 but showed more speckles and
+   dropped frames. See the [bench comparison](../../docs/safety.md#hdzero-030-picture-timing-and-dsp-startup).
 2. Open **Apps → HDZero FPV** or **Select Aircraft → HDZERO**. Choose **Search**
    or push **Right** for the channel grid. Select a channel and press **OK**.
    A search uses the CPU receiver with either setting.
@@ -89,8 +90,11 @@ TWGlass pins [2fe579a](https://github.com/0x796935/tinkerglass-mod-hdzero/tree/2
 The [build helper](../../host/cli/src/hdzero.ts) downloads that archive on the first
 HDZero build, verifies SHA-256 on every use, and caches it in `~/.cache/twglass/`.
 It stages the decoder, receive code and DSP assets in the temporary build tree,
-then overlays this directory. The viewer, launcher, UI integration and safety
-checks are maintained here. The unfinished upstream L1C Lite mode is excluded.
+applies the CP startup and symbol tracking fixes, then overlays this directory.
+The AP uses the M7 single-precision FPU and sends gain and antenna levels in
+reserved packet fields. This keeps the 480-byte symbol format unchanged.
+The viewer, launcher, UI integration and safety checks are maintained here.
+The unfinished upstream L1C Lite mode is excluded.
 See [NOTICE](NOTICE) and [third-party licenses](../../THIRD-PARTY-NOTICES).
 
 The Linux tests cover the menu row, receiver settings, build and firmware selection,

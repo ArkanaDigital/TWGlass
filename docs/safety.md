@@ -78,14 +78,37 @@ The timers cover the complete-frame callback through display submission.
 They exclude camera exposure, radio processing and panel scanout. The
 glass-to-glass delay of the new build remains unmeasured.
 
-We selected Sparrow2 DSP twice with L4 and Wide. USB came up both times but
-the CP and stock L1C did not establish communication. Startup stopped before
-the DSP could process video. No DSP frame rate or latency was measured.
-The viewer reported an O4 restart after each attempt. During a separate
-no-signal CPU run a stream restart failed and the radio logged a gain restore
-warning before the O4 reset. The last CPU run exited normally. Verify O4
-video and control separately before use. Sustained thermal behavior and O4
-flight operation were not tested.
+On the initial DSP build the CP heartbeat was present, but L1C had not opened
+the transmit side of the return channel. The loader had already started CP.
+Skipping a second reset by the AP when the CP mailbox was ready restored the
+handshake and the CEVA-XC booted. With software floating point the AP took
+about 5.2 ms per 32 symbols against a 1.25 ms budget. With the M7 FPU enabled,
+updated pilot rotation and corrected reacquisition, the diagnostic build
+averaged about 1.10 ms with zero AP overruns in a 67 s run.
+
+We repeated the timing comparison on one G3 with the same VTX position, L4
+540p90 Wide, diversity and 4:3 video. Each row covers twenty consecutive
+two-second windows after the first report. The receiver uses four antennas
+on CPU and two on DSP. Times are weighted by submitted pictures.
+
+| Engine | Wait | Decode and OSD | Scale and acquire | Submit | Total | Submitted per second |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU | 3.607 ms | 9.221 ms | 2.340 ms | 0.178 ms | 15.346 ms | 81.0 |
+| Sparrow2 DSP | 0.227 ms | 3.636 ms | 0.830 ms | 0.050 ms | 4.742 ms | 81.0 |
+
+The CPU receiver rejected zero frames and the viewer replaced 359 pending
+pictures. DSP rejected 298 and replaced none. Neither run reported queue
+drops or display skips. DSP showed more visible speckles. CPU remains the
+default. The 10.60 ms saving covers complete picture to display submission
+only. A new glass-to-glass measurement is still needed.
+
+The final RAM build also carries gain and antenna peaks to the HUD. DSP
+startup, loss of signal and exit were checked on the goggles. The updated
+signal readings have only synthetic coverage. At the end the receiver was
+off and configured for CPU / Auto. During an earlier no-signal CPU run a
+stream restart failed and the radio logged a gain restore warning before
+the O4 reset. Verify O4 video and control separately before use. Sustained
+thermal behavior and O4 flight operation were not tested.
 
 ### HDZero screen recording
 

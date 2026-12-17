@@ -505,7 +505,12 @@ export async function build(
     for (const [name, img] of Object.entries(m.build?.images ?? {})) {
       const rel = `${rootRel}/assets/${name}`, obj = join(objs, `${name}.o`), elf = join(objs, `${name}.elf`);
       mkdirSync(dirname(join(stage, rel)), { recursive: true });
-      run(tc.cc, ["--target=armv7em-none-eabi", "-mcpu=cortex-m7", "-mthumb", "-mfloat-abi=soft", "-O2", "-ffreestanding", "-fno-builtin",
+      // Only the standalone HDZero AP enables FPv5 in its own startup code.
+      // Calling the soft-float shims for each operation misses the 32-symbol deadline.
+      const flags = m.id === "hdzero" && name === "ap_hdz.bin"
+        ? ["-mfloat-abi=hard", "-mfpu=fpv5-sp-d16", "-O3", "-ffp-contract=fast"]
+        : ["-mfloat-abi=soft", "-O2"];
+      run(tc.cc, ["--target=armv7em-none-eabi", "-mcpu=cortex-m7", "-mthumb", ...flags, "-ffreestanding", "-fno-builtin",
         "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-c", "-o", obj, join(dir, img.src)]);
       run(tc.lld, ["-T", join(dir, img.ld), "-o", elf, obj]);       // undefined symbols are errors
       run(tc.objcopy, ["-O", "binary", elf, join(stage, rel)]);
