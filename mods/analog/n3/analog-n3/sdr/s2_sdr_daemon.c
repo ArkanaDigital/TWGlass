@@ -55,7 +55,10 @@ typedef unsigned long      size_t;
 #define AT_SYMLINK_NOFOLLOW 0x100
 static int g_hdz_fifo = -1;
 static int g_hdz_drop;
-static u32 g_hdz_capacity, g_hdz_offset, g_hdz_skip;
+static u32 g_hdz_capacity, g_hdz_offset;
+static u32 g_hdz_why[4], g_hdz_skipped; /* gap causes the radio reports per epoch; packets a full pipe cost */
+static s64 g_hdz_wrote;                 /* what the pipe write that ended the stream returned */
+static u32 g_hdz_used;                  /* bytes waiting in the pipe at that write */
 #endif
 
 /* Provenance: standard ELF note (survives strip; visible in readelf -n / strings) + SCCS ident */
@@ -2882,22 +2885,28 @@ static void bb_ring_push(const u8 *src, u32 n)
     // Never insert FM gap fills into IQ. A full pipe can only skip a whole IQP
     // packet: the sequence gap then tells the decoder to start a new lock.
     if (g_hdz_fifo >= 0) {
+        // One write per packet, two whole pipe pages. USB reads cut packets at
+        // 2 KiB, and writing the pieces left half-empty pages: the pipe then
+        // refused a write its fill level allowed (N3 bench 2026-12-17).
+        static u8 pkt[HDZ_PACKET_BYTES] __attribute__((aligned(64)));
         while (n && !g_hdz_drop) {
-            if (!g_hdz_offset) {
-                u32 used = 0;
-                // Leave room for the partly consumed page at the pipe head.
-                g_hdz_skip = g_hdz_capacity >= 2u * HDZ_PACKET_BYTES &&
-                    !sys_ioctl(g_hdz_fifo, FIONREAD, &used) && used > g_hdz_capacity - 2u * HDZ_PACKET_BYTES;
-            }
             u32 take = HDZ_PACKET_BYTES - g_hdz_offset;
             if (take > n) take = n;
-            if (!g_hdz_skip && sys_write(g_hdz_fifo, src, take) != take) {
-                g_hdz_drop = 1; /* reader gone: drain the rest of this USB epoch */
-                break;
+            const u8 *whole = src;
+            if (take != HDZ_PACKET_BYTES) {
+                for (u32 i = 0u; i < take; i++) pkt[g_hdz_offset + i] = src[i];
+                whole = pkt;
             }
             g_hdz_offset = (g_hdz_offset + take) % HDZ_PACKET_BYTES;
             src += take;
             n -= take;
+            if (g_hdz_offset) break; /* the packet continues in the next USB read */
+            // Leave room for the partly consumed page at the pipe head.
+            const int skip = g_hdz_capacity >= 2u * HDZ_PACKET_BYTES &&
+                !sys_ioctl(g_hdz_fifo, FIONREAD, &g_hdz_used) && g_hdz_used > g_hdz_capacity - 2u * HDZ_PACKET_BYTES;
+            g_hdz_skipped += (u32)skip;
+            if (!skip && (g_hdz_wrote = sys_write(g_hdz_fifo, whole, HDZ_PACKET_BYTES)) != HDZ_PACKET_BYTES)
+                g_hdz_drop = 1; /* reader gone: drain the rest of this USB epoch */
         }
         return;
     }
@@ -3695,7 +3704,8 @@ static int s2_cmd_stream_to_ring(int fd, u32 cmd, u32 a0, u32 a1, u32 a2, u32 a3
     }
 #ifdef N3_HDZERO_IQP
     if (cmd == CMD_HDZ_IQP) {
-        if (g_hdz_fifo < 0 || rsp->len != HDZ_WIRE_TOTAL || rsp->status) return -1;
+        if (g_hdz_fifo < 0 || rsp->len != HDZ_WIRE_TOTAL) return -1;
+        for (u32 i = 0u; i < 4u; i++) g_hdz_why[i] += (rsp->status >> (8u * i)) & 0xffu;
         return bulk_read_stream_to_ring(fd, rsp->len, tmo, &req);
     }
 #endif
@@ -4844,10 +4854,21 @@ static int hdz_cancelled(int journal, const sdr_cmd_cursor *cursor, u64 deadline
     return sc6(SYS_ppoll, (u64)&pfd, 1, (u64)&ts, 0, 8, 0) < 0 || (pfd.revents & (POLLERR | POLLHUP));
 }
 
+/* One line per session stage in sdr-daemon.log: a refused or silent session
+ * otherwise looks the same from the decoder's side. */
+static void hdz_log(const char *stage, u64 a, s64 b)
+{
+    char line[128], *p = buf_str(line, "hdzero: ");
+    p = buf_str(p, stage); p = buf_str(p, " ");
+    p = buf_u64(p, a);     p = buf_str(p, " ");
+    p = buf_s64(p, b);     p = buf_str(p, "\n");
+    out_str(line);
+}
+
 static void hdz_live(sdr_cmd_cursor *cursor, u64 t_start, u32 frames)
 {
     int fifo = hdz_fifo_open();
-    if (fifo < 0) return;
+    if (fifo < 0) { hdz_log("no reader fifo", 0, fifo); return; }
     int journal = (int)sys_open(PATH_ANALOG_CMD, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0);
     struct hdz_stat st;
     const u32 nf = mhz_to_nf(N3_CHANNEL_MHZ);
@@ -4856,6 +4877,7 @@ static void hdz_live(sdr_cmd_cursor *cursor, u64 t_start, u32 frames)
         __atomic_load_n(&g_bb_active, __ATOMIC_ACQUIRE) || !__atomic_load_n(&g_bb_paused, __ATOMIC_ACQUIRE) ||
         sc6(SYS_newfstatat, (u64)AT_FDCWD, (u64)PATH_SHM_BIN, (u64)&st, AT_SYMLINK_NOFOLLOW, 0, 0) != -2 ||
         sys_lseek(journal, 0, SEEK_END) != cursor->offset) {
+        hdz_log("receiver not idle, journal fd", (u64)(journal >= 0), g_shm ? 1 : 0);
         if (journal >= 0) sys_close(journal);
         sys_close(fifo);
         return;
@@ -4867,15 +4889,25 @@ static void hdz_live(sdr_cmd_cursor *cursor, u64 t_start, u32 frames)
     int fd = -1;
     u64 deadline = now_us() + N3_SETUP_MS * 1000ULL;
     struct odji_rsp rsp;
-    u32 bw = 0u, tuned[2] = {0};
-    if (ensure_analog_rf(&fd) || hdz_cancelled(journal, cursor, deadline)) goto restore;
+    u32 bw = 0u, tuned[2] = {0}, epoch = 0;
+    g_stream_err_site = 0u;
+    if (ensure_analog_rf(&fd) || hdz_cancelled(journal, cursor, deadline)) { hdz_log("radio setup ended, fd", (u64)(fd >= 0), 0); goto restore; }
     // N3 takes its bandwidth at tune time. Keep the 20 MHz filter and
     // 15.36 MS/s sample clock independent of the saved Analog preset.
-    for (unsigned attempt = 0; attempt < 3u; ++attempt) {
+    // After a fresh setup the N3 often keeps its previous frequency. The
+    // Analog path gets every bring-up to tune by setting the bandwidth and
+    // tuning again once its receive stream has run for three seconds.
+    static u8 warm[65536];
+    for (unsigned attempt = 0; attempt < 5u; ++attempt) {
+        if (attempt)
+            for (u64 until = now_us() + 3000000ULL; now_us() < until;)
+                if (s2_cmd(fd, CMD_IQ_FIELD_FM, 32768u, 0u, 0u, 8u | FM_FLAG_RING_LK, &rsp, warm, sizeof warm, 3000) ||
+                    hdz_cancelled(journal, cursor, deadline)) { hdz_log("warm stream ended, len status", rsp.len, rsp.status); goto restore; }
         if (s2_cmd(fd, CMD_SET_BW, 5u, 0, 0, 0, &rsp, &bw, sizeof bw, 3000) ||
             rsp.status || rsp.len != sizeof bw ||
             s2_cmd(fd, CMD_TUNE_5G, nf, 0, 0, 0, &rsp, tuned, sizeof tuned, 3000) ||
-            rsp.len != sizeof tuned || hdz_cancelled(journal, cursor, deadline)) goto restore;
+            rsp.len != sizeof tuned || hdz_cancelled(journal, cursor, deadline)) { hdz_log("tune refused, len status", rsp.len, rsp.status); goto restore; }
+        hdz_log("tune attempt, now at", attempt, tuned[0]);
         if (!rsp.status && tuned[0] == nf) break;
     }
     if (rsp.status || tuned[0] != nf) goto restore;
@@ -4885,11 +4917,20 @@ static void hdz_live(sdr_cmd_cursor *cursor, u64 t_start, u32 frames)
     g_hdz_capacity = size > 0 ? (u32)size : 0u;
     g_hdz_offset = 0u;
     g_usb_2k_framing = g_spec_disabled = g_hdz_drop = 0;
-    deadline = now_us() + N3_BENCH_MS * 1000ULL;
-    for (u32 epoch = 0; !g_hdz_drop && !hdz_cancelled(journal, cursor, deadline); ++epoch) {
+    g_hdz_skipped = 0u;
+    mset(g_hdz_why, 0, sizeof g_hdz_why);
+    const u64 began = now_us();
+    deadline = began + N3_BENCH_MS * 1000ULL;
+    for (; !g_hdz_drop && !hdz_cancelled(journal, cursor, deadline); ++epoch) {
         if (!(epoch & 31u)) write_analog_status(0, -110, frames, (u32)((now_us() - t_start) / 1000000ULL));
-        if (s2_cmd_stream_to_ring(fd, CMD_HDZ_IQP, HDZ_WIRE_TOTAL, 0, 0, 0, &rsp, 500)) break;
+        if (s2_cmd_stream_to_ring(fd, CMD_HDZ_IQP, HDZ_WIRE_TOTAL, 0, 0, 0, &rsp, 3000)) break;
     }
+    hdz_log("stream epochs, ms", epoch, (s64)((now_us() - began) / 1000ULL));
+    if (g_hdz_drop) hdz_log("pipe write ended the stream, bytes waiting, result", g_hdz_used, g_hdz_wrote);
+    if (g_stream_err_site) hdz_log("stream stopped at site, code", g_stream_err_site, g_stream_err_rc);
+    hdz_log("gaps: control rewritten, ring lap", g_hdz_why[0], g_hdz_why[1]);
+    hdz_log("gaps: receiver paused, ring overrun", g_hdz_why[2], g_hdz_why[3]);
+    hdz_log("packets skipped for a full pipe", g_hdz_skipped, 0);
 restore:
     sys_close(fifo);
     // Reap any pipelined request. The decoder, not the Analog daemon, owns
