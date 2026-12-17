@@ -160,6 +160,24 @@ typedef struct {
     double e[MEAS_MAX]; float tp[MEAS_MAX], bl[MEAS_MAX], nz[MEAS_MAX]; signed char st[MEAS_MAX];   /* -1 in a hole, 0, 1 found */
 } meas_job_t;
 
+/* A single bad porch can put every good level outside the middle half of the
+ * min/max range. Trim by rank in the completed measurement buffer instead. */
+static float strip_level(float *a, int n)
+{
+    for (int gap = n / 2; gap; gap /= 2) {
+        for (int i = gap; i < n; i++) {
+            const float v = a[i];
+            int j = i;
+            while (j >= gap && a[j - gap] > v) { a[j] = a[j - gap]; j -= gap; }
+            a[j] = v;
+        }
+    }
+    const int trim = n / 4;
+    float sum = 0;
+    for (int i = trim; i < n - trim; i++) sum += a[i];
+    return sum / (float)(n - 2 * trim);
+}
+
 static void meas_slice(int i0, int i1, int sl, void *ctx)
 {
     meas_job_t *j = (meas_job_t *)ctx;
@@ -190,11 +208,17 @@ static float line_nz(const cvbs_t *d, int64_t lam)
 static int noise_burst(const cvbs_t *d, int64_t lam)
 {
     if (d->cfg.no_nzhide || d->nz_n < 100 || d->weak > 0) return 0;
-    float n = line_nz(d, lam), n2 = line_nz(d, lam + 1);
-    if (n2 > n) n = n2;
+    const float tip = line_nz(d, lam), next = line_nz(d, lam + 1);
+    const float n = tip > next ? tip : next;
     const float thr_a = NZ_ABS * d->sync_h, thr_r = NZ_REL * d->nz_avg, thr = thr_a > thr_r ? thr_a : thr_r;
-    /* a fade spans many lines; a lone spike on one tip (impulse at a strong signal) is the click filter's job */
-    const int r = n > thr && (line_nz(d, lam - 1) > 0.5f * thr || line_nz(d, lam + 2) > 0.5f * thr);
+    if (n <= thr) return 0;
+    /* An isolated fade needs both a noisy sync tip of its own and excess
+     * FM clicks in the picture. Edges and a uniformly weak link can each
+     * produce clicks. Keep the previous field's rate as a moving floor. */
+    const cvbs_aline_t *a = &d->al[lam & (NAL - 1)];
+    const int isolated = tip > thr && a->nclk > 0.02f * a->nin &&
+                         a->nclk > NZ_REL * d->st.click_rate * a->nin;
+    const int r = isolated || line_nz(d, lam - 1) > 0.5f * thr || line_nz(d, lam + 2) > 0.5f * thr;
 #ifdef NZ_DEBUG
     if (r) fprintf(stderr, "nz lam %lld row %lld n %.3f n0 %.3f n1 %.3f avg %.3f sh %.2f\n", (long long)lam, (long long)(lam - d->lam0),
                    n, line_nz(d, lam), line_nz(d, lam + 1), d->nz_avg, d->sync_h);
@@ -366,7 +390,6 @@ void cvbs_step(cvbs_t *d, const cvbs_view_t *v, cvbs_out_t *o)
     /* H edges of the strip's lines -> grid; levels */
     int64_t lo = row_lam(d, r0) - (k == 0 ? 10 : 1), hi = row_lam(d, r1 - 1) + cd;
     if (lo < d->lam_meas) lo = d->lam_meas;
-    float tips[64], blanks[64];
     int tried = 0, found = 0;
     PROF_T(tm);
     if (hi - lo + 1 > MEAS_MAX) lo = hi + 1 - MEAS_MAX;
@@ -386,7 +409,8 @@ void cvbs_step(cvbs_t *d, const cvbs_view_t *v, cvbs_out_t *o)
         tried++;
         if (!mj.st[i]) continue;
         cvbs_grid_add(d, lam, mj.e[i]);
-        if (found < 64) { tips[found] = mj.tp[i]; blanks[found] = mj.bl[i]; }
+        mj.tp[found] = mj.tp[i];
+        mj.bl[found] = mj.bl[i];
         found++;
     }
     if (hi + 1 > d->lam_meas) d->lam_meas = hi + 1;
@@ -395,16 +419,7 @@ void cvbs_step(cvbs_t *d, const cvbs_view_t *v, cvbs_out_t *o)
     if (found >= 3) cvbs_grid_fit(d);
     PROF_ADD(2, tf);
     if (found >= 8) {
-        int n = found < 64 ? found : 64;
-        float mt = 0, mb = 0;                        /* means of the middle half (robust, cheap) */
-        for (int pass = 0; pass < 2; pass++) {
-            float *a = pass ? blanks : tips, lo2 = 1e9f, hi2 = -1e9f, s = 0;
-            for (int i = 0; i < n; i++) { if (a[i] < lo2) lo2 = a[i]; if (a[i] > hi2) hi2 = a[i]; }
-            int c = 0;
-            float q0 = lo2 + 0.25f * (hi2 - lo2), q1 = lo2 + 0.75f * (hi2 - lo2);
-            for (int i = 0; i < n; i++) if (a[i] >= q0 && a[i] <= q1) { s += a[i]; c++; }
-            if (pass) mb = c ? s / c : d->blank; else mt = c ? s / c : d->tip;
-        }
+        const float mt = strip_level(mj.tp, found), mb = strip_level(mj.bl, found);
         d->tip = 0.8f * d->tip + 0.2f * mt;
         d->blank = 0.8f * d->blank + 0.2f * mb;
         d->sync_h = d->blank - d->tip;

@@ -11,7 +11,8 @@ static inline int luma8(uint32_t p) { return (int)((((p >> 16) & 255) + 2 * ((p 
 
 static inline uint32_t avg2(uint32_t a, uint32_t b)
 {
-    return 0xff000000u | ((((a & 0xfefefeu) >> 1) + ((b & 0xfefefeu) >> 1)) & 0xffffffu);
+    /* Halving each input first darkens interpolated rows on flat odd channels. */
+    return 0xff000000u | ((a & b) + (((a ^ b) & 0xfefefeu) >> 1));
 }
 
 static inline uint32_t mix(uint32_t a, uint32_t b, int w8)     /* a + (b - a) * w8 / 256 */

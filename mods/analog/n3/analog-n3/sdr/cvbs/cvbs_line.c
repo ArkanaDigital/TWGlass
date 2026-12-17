@@ -152,7 +152,6 @@ static int click_med_width(const cvbs_t *d)
         }                                                                                    \
     } while (0)
 
-#if defined(__aarch64__)
 /* Phase-impulse click repair at fs > 12 MSPS (ported from tinkerglass FM-CLICKS.md):
  * Near FM threshold, a single corrupted I/Q phase sample creates an opposite-sign doublet (a, b)
  * in the discriminator output. Single-sample despike breaks one half and leaves a large residual
@@ -207,6 +206,7 @@ static void aa_fir(const float *h, const float *in, float *out, int n)
     }
 }
 
+#if defined(__aarch64__)
 /* cvbs_line_load's input stage in half precision (cfg.fp16): clamp, FM click removal (or a median of mk samples)
  * and the 8-tap interpolation, 8 output pixels per pass (one 8-lane multiply each, then a pairwise-add tree).
  * Returns the click count (always the lone-click test, so the click rate does not depend on the filter). */

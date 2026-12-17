@@ -47,7 +47,7 @@ The screenshots below are cropped host renders at native resolution with simulat
 | Click filter | Auto, single samples, median 3 or median 5. N3 processes demodulated samples. G3's phase impulse option needs earlier phase data. |
 | Channel filter | G3 filters the combined antenna signal before phase conversion. The N3 picture decoder receives samples after that stage. |
 | Steady black level and sync flywheel | The N3 decoder tracks levels and timing internally. It has no independent G3-compatible switches. |
-| Hold lost lines | Uses the N3 decoder's concealment of lines affected by noise bursts. The duration and interpolation differ from G3. |
+| Hold lost lines | Repairs groups of noisy lines and single lines with both noisy sync and unusually frequent FM clicks. Select Custom to compare on and off with the other filters unchanged. |
 | Temporal filter | Uses N3 luma history. Switching the filter invalidates both field histories. |
 | Low latency (beta) | G3's worker and queue controls depend on its sampling pipeline. No equivalent N3 latency switch or measured camera-to-eye parity. |
 | Search on open | Manual search only. N3 can report link even without video, so the console cannot reliably tell when an automatic scan would interrupt a picture. |

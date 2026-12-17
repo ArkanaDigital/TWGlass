@@ -430,6 +430,23 @@ and a simulated presenter. The updated decoder still needs an N3 test.
 
 ### N3 Analog receiver
 
+**Isolated fades, 2026-12-17, host only.** With Hold lost lines enabled, a
+single noisy sync tip can trigger the existing line repair when FM clicks
+exceed both 2% of that line and four times the smoothed field rate. The
+decoder reuses measurements available in the current strip. It still draws
+the line after two consecutive holds. The black level now uses the middle
+half of measured values by rank, including the last eight rows of a full PAL
+strip. Interpolation keeps identical odd colour values unchanged.
+
+The [FM-S8 test](../mods/analog/test/n3-cvbs-levels.c) injects a noisy sync
+tip and 160 noisy samples into one flat row at 15.36 MS/s. With repair off,
+109 NTSC and 113 PAL pixels differed by over 16 blue levels from the clean
+reference row. With repair on, both counts were zero. The one-row white
+stroke remained visible. The test also passed under AArch64 emulation with
+both float and half precision. This does not identify the source of any
+particular RF glitch. Compare Hold lost lines on and off at the same weak
+signal on N3 and check moving OSD edges and frame rate before judging it.
+
 On Goggles N3, **Mods → Analog FPV → Install** installs the vendored
 [TamairNV/analog-n3](https://github.com/TamairNV/analog-n3) stack (`mods/analog/n3/analog-n3`,
 commit `9c30240`, GPL-3.0-or-later, with the original OpenDJI parts under MIT). `./tg web`
