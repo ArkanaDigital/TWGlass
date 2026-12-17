@@ -69,6 +69,9 @@ export async function prepareHDZero(local: string, tmp: string): Promise<string>
 export async function n3HDZeroSources(local: string, tmp: string) {
   const dir = await prepareHDZero(local, tmp);
   const view = join(dir, "view");
+  // A 64-symbol prefix already locked the short N3 Narrow capture. Limit
+  // catch-up after acquisition to 4 ms while keeping the full pilot search.
+  patch(join(view, "hdz_frontend.c"), "#define ACQ_SYMS     200", "#define ACQ_SYMS     64");
   // Reuse the four-output NEON kernel for CS16 as well as packed radio IQ.
   // Its phase table wraps once per batch, so short periods use the scalar path.
   const rs = join(view, "hdz_resample.c");

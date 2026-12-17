@@ -93,14 +93,15 @@ static void picture(void *ctx, const uint8_t *cells, size_t n, const hdz_mode_t 
     r->busy = hdz_n3_frame(&r->display, dst, m->w, m->h);
 }
 
-// Two blocks bound memory and keep the resampler working while the frontend
-// tracks the previous block. Reuse a slot only after the tracker consumes it.
+// Each N3 packet spans 0.53 ms. Keep draining the radio while the tracker
+// searches for pilots. Consume each block immediately, without waiting to fill.
+enum { IQ_SLOTS = 16 };
 typedef struct {
     hdz_frontend_t *fe;
     result_t *result;
     pthread_mutex_t mu;
     pthread_cond_t cv;
-    struct { hdz_cf_t *data; size_t count; } slots[2];
+    struct { hdz_cf_t *data; size_t count; } slots[IQ_SLOTS];
     unsigned rd, wr;
     int done;
 } iq_pipe_t;
@@ -111,7 +112,7 @@ static void *track_iq(void *ctx) {
     for (;;) {
         while (p->rd == p->wr && !p->done) pthread_cond_wait(&p->cv, &p->mu);
         if (p->rd == p->wr) break;
-        unsigned i = p->rd % 2;
+        unsigned i = p->rd % IQ_SLOTS;
         pthread_mutex_unlock(&p->mu);
         hdz_frontend_push_resampled(p->fe, p->slots[i].data, p->slots[i].count, picture, p->result);
         pthread_mutex_lock(&p->mu);
@@ -159,7 +160,7 @@ static int replay_iq(FILE *in, size_t remaining, format_t fmt, unsigned rate, hd
     if (hdz_resampler_init(&rs, rate, 0, band) < 0) return -1;
     iq_pipe_t p = { .fe = fe, .result = r, .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
     const size_t cap = hdz_resampler_capacity(&rs, PAIRS);
-    hdz_cf_t *buf = malloc(2 * cap * sizeof *buf);
+    hdz_cf_t *buf = malloc(IQ_SLOTS * cap * sizeof *buf);
     pthread_t thread;
     int rc = -1;
     if (!buf || pthread_create(&thread, NULL, track_iq, &p)) goto done;
@@ -203,8 +204,8 @@ static int replay_iq(FILE *in, size_t remaining, format_t fmt, unsigned rate, hd
         }
         pairs += fmt == IQP ? n : n / 4;
         pthread_mutex_lock(&p.mu);
-        while (p.wr - p.rd == 2) pthread_cond_wait(&p.cv, &p.mu);
-        unsigned i = p.wr % 2;
+        while (p.wr - p.rd == IQ_SLOTS) pthread_cond_wait(&p.cv, &p.mu);
+        unsigned i = p.wr % IQ_SLOTS;
         pthread_mutex_unlock(&p.mu);
         p.slots[i].data = buf + i * cap;
         p.slots[i].count = fmt == IQP
