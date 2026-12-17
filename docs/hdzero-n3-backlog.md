@@ -8,6 +8,16 @@ on an N3, then return to DJI on the original channel. Use **540p60 Narrow**
 and **5473 MHz**. HDZero calls it **L4**, the N3 Analog chart calls it **D4**.
 The test is limited to firmware 01.00.0900, build 29024.
 
+**17 December bench update.** The local app recognized the previous Analog
+build and the operator installed the combined receiver. Tuning was intermittent.
+The onboard decoder ran for 23.56 s with no radio overruns but skipped 396
+packets at the pipe and produced no picture. A temporary 64-symbol decoder
+with 16 resampler slots submitted one 720 × 536 frame before the 33rd gap.
+The operator saw no motion. The next build retries L4 up to 12 times and
+trims queued IQ after a gap. Check the `discarded` count alongside pipe
+skips, published pictures and the return to DJI. Keep USB connected for
+temporary decoder tests.
+
 ## What works
 
 | Where | Evidence | Still open |

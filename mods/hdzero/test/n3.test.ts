@@ -124,6 +124,23 @@ linuxC.test("N3 HDZero replays a symbol frame and rejects invalid recordings wit
     const report = JSON.parse(silent.stdout);
     assert.deepEqual([silent.status, report.mode, report.frames, report.packets, report.gaps, report.locked], [2, "", 0, 2, 0, false]);
     assert.equal(report.input_ms, 0.534);
+    // Preload a full epoch on stdin so FIONREAD is deterministic. Only a
+    // discontinuity may retire queued IQ, and skipped headers still validate.
+    function backlog(skip: number, corrupt = false) {
+      const data = Buffer.concat(Array.from({ length: 32 }, (_, i) => packet(i ? i + skip : i, 8176)));
+      if (corrupt) data[8192 * 8] = 0;
+      writeFileSync(input, data);
+      const fd = openSync(input, "r");
+      try {
+        const res = spawnSync(bin, pipe, { stdio: [fd, "pipe", "pipe"], encoding: "utf8", timeout: 3000 });
+        assert.equal(res.status, corrupt ? 1 : 2, res.stderr);
+        return JSON.parse(res.stdout);
+      } finally { closeSync(fd); }
+    }
+    const clean = backlog(0), burst = backlog(1);
+    assert.deepEqual([clean.packets, clean.resets, clean.discarded], [32, 0, 0]);
+    assert.deepEqual([burst.packets, burst.resets, burst.discarded], [32, 1, 30]);
+    assert.equal(backlog(1, true).packets, 8);
     stream(packed.subarray(0, -1), 1);
     stream(first.subarray(0, 6), 1);
     const stalled = spawn(bin, pipe, { timeout: 2000 });
