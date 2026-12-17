@@ -3,7 +3,7 @@
 Updated 2026-12-17. Start with [AGENTS.md](../AGENTS.md) and the
 [hardware evidence](safety.md#n3-hdzero-file-decoder).
 
-**Next milestone** — show motion from the operator's own HDZero Freestyle V2
+**Next milestone** — sustain smooth motion from the operator's own HDZero Freestyle V2
 on an N3, then return to DJI on the original channel. Use **540p60 Narrow**
 and **5473 MHz**. HDZero calls it **L4**, the N3 Analog chart calls it **D4**.
 The test is limited to firmware 01.00.0900, build 29024.
@@ -13,19 +13,27 @@ build and the operator installed the combined receiver. Tuning was intermittent.
 The onboard decoder ran for 23.56 s with no radio overruns but skipped 396
 packets at the pipe and produced no picture. A temporary 64-symbol decoder
 with 16 resampler slots submitted one 720 × 536 frame before the 33rd gap.
-The operator saw no motion. The next build retries L4 up to 12 times and
-trims queued IQ after a gap. Check the `discarded` count alongside pipe
-skips, published pictures and the return to DJI. Keep USB connected for
-temporary decoder tests.
+The operator saw no motion. With the installed `f56699d` receiver, L4
+tuned on the first try and 36 pictures reached the presenter in 23.05 s.
+The operator saw noisy, intermittent video alternating with the wallpaper.
+The receiver stopped at the reset limit. See the [bench record](safety.md#n3-hdzero-continuous-receiver).
+
+**Next build, `81d834e`, host tests only.** The [G3 viewer](../mods/hdzero/view/view.c)
+hands pictures to a separate worker. The [N3 decoder](../mods/hdzero/n3/decode.c)
+now uses the same two-slot queue for live IQP. A pending picture can be
+replaced while the worker decodes another. Compare `partial`, `replaced`,
+`dropped`, `discarded`, gaps, pipe skips and published pictures against
+the previous run. If the pipe keeps up but picture candidates are still
+rejected, check pilot lock and noise before changing acquisition thresholds.
 
 ## What works
 
 | Where | Evidence | Still open |
 |---|---|---|
 | G3, build 38460 | Operator confirmed video on L4 with CPU and RF Band set to Narrow. Earlier 540p90 Wide worked on CPU and DSP. | Check the new Auto fallback and the appearance of the Select Aircraft tile. |
-| N3 display | The operator saw a moving synthetic pattern and the DJI wallpaper on exit. The eight-second replay submitted 235 pictures. | Live camera input and sustained delivery. |
+| N3 display | The operator saw a moving synthetic pattern and the DJI wallpaper on exit. The eight-second replay submitted 235 pictures. | Sustained camera motion. |
 | N3 recorded radio | A contiguous 4.67 ms region of one L4 capture yielded Narrow prefix and pilot lock with a shorter acquisition window. No complete frame. | Never concatenate snapshots. |
-| N3 live stream | Four consecutive eight-second sessions carried 8.00 s of samples in 8.00 s with no gap, reset or skipped packet, then returned to DJI on the original channel. No transmitter was on. See the [bench record](safety.md#n3-hdzero-continuous-receiver). | Continuous operation, stop controls and pictures from the VTX. |
+| N3 live stream | Four runs without a VTX each carried 8.00 s of samples without gaps and returned to the original DJI channel. With the VTX on L4, video was intermittent. | Stable pictures, stop controls and USB-free operation. |
 | Linux host | The IQ44 feeder sent 384 packets with a deliberate sequence gap. The decoder reset once and submitted 11 synthetic 540p60 pictures. A longer FIFO simulation submitted 5,004 pictures and a fresh frame after 125 seconds. See the [host test notes](safety.md#n3-hdzero-continuous-receiver). | The physical radio, USB path and panel together with a VTX. |
 
 The G3 currently runs the tile build with CPU/Narrow. Commit `1ea61f0`
@@ -79,9 +87,9 @@ binaries are outside Git. The pinned receiver source archive is in `third_party/
   N3 on the tested firmware with no O4 aircraft link and no recording. The
   armed field always reads zero. Have the operator verify disarm and bench
   cooling.
-- [ ] **Run one short test.** The previous session restored the standard
-  receiver. Verify the bench receiver is active and rebuild the N3
-  decoder with `./tg dev n3-hdzero` if it predates `picture_fresh`.
+- [ ] **Test the picture worker on N3.** The last installed combined
+  receiver was `f56699d`. Verify it is active. Build the local USB test
+  decoder with `./tg dev n3-hdzero` and keep USB connected.
   With the VTX on L4 Narrow, run
   `./tg dev n3-hdzero --live --bench --json`. The
   receiver interrupts DJI video and control. Allow up to 105 s for

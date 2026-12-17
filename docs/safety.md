@@ -454,11 +454,33 @@ when at least a quarter epoch is waiting. Replay without the panel on
 this build took 288 ms for the same 250 ms sequence. The test runs show
 variable CPU headroom. The receiver retries tuning immediately
 after a miss, then at three-second intervals up to 12 attempts within
-the existing setup deadline. Hardware verification of the new tuning
-sequence, motion with USB disconnected and DJI video and control on exit
-is pending. The [USB diagnostics](../mods/hdzero/README.md#n3-live-receiver-bench-test)
+the existing setup deadline. The [USB diagnostics](../mods/hdzero/README.md#n3-live-receiver-bench-test)
 still stage a temporary decoder, need USB through the restore check and
 verify the original channel.
+
+**L4 camera, local build `f56699d`, 2026-12-17.** With USB attached the
+operator started the installed CPU receiver. Tuning succeeded on the first
+request, so the extended retry sequence remains untested on hardware. Over
+23.05 s including search, the radio reported 1,353 epochs with no radio
+gaps or overruns. The pipe skipped 1,949 packets. The decoder read 41,340
+packets, discarded 1,872 stale ones, saw 78 gaps and reset 83 times.
+It submitted 36 pictures to SHM3. The frontend rejected 454 picture
+candidates. These counters do not establish a display rate or latency.
+The operator saw brief, choppy video and noise alternating with the DJI
+wallpaper. On reset the decoder releases the presenter. The run ended
+at the rolling reset limit and the web app reported DJI O4 again.
+Sustained motion, USB removal and DJI video and control remain unverified.
+
+**Picture worker, `81d834e`, Linux only.** A 250 ms synthetic Narrow
+sequence (469 IQP packets) was paced at 15.36 MS/s with a 20 ms delay
+inserted before each ARGB conversion in temporary host builds. Across
+five runs per build the median sender time fell from 560 to 250 ms.
+The old reader submitted all 14 pictures. The worker submitted a median
+of 11 and replaced three waiting pictures. Both readers had zero gaps
+with this blocking sender. A separate test kept feeding silent packets
+after video stopped and verified that SHM3 closed before EOF without
+resetting the tracker. The N3 radio uses a nonblocking sender and needs
+its own test with the worker.
 
 A Linux test substituted a synthetic IQ44 sender for the radio and ran the
 standalone decoder through its private pipe. A new 540p60 frame reached
