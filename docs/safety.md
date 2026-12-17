@@ -482,6 +482,64 @@ after video stopped and verified that SHM3 closed before EOF without
 resetting the tracker. The N3 radio uses a nonblocking sender and needs
 its own test with the worker.
 
+**L4 camera, installed `81d834e`, 2026-12-18.** The operator started the
+installed onboard receiver. Tuning reached L4 on the tenth
+request, so the three-second retry sequence has now run on hardware. The
+radio reported 2,028 epochs in 34.55 s with no gaps or overruns. The pipe
+skipped 2,017 packets. The decoder read 62,848 packets, discarded 1,340
+stale ones, saw 62 gaps and reset 61 times. It submitted 86 pictures,
+received 327 incomplete ones and the frontend rejected 639 candidates.
+The last lock had an EVM of -10.2 dB. The operator saw noise and no usable
+picture. The run ended at the rolling reset limit and the receiver
+requested DJI mode.
+
+**Decoder scheduling, same N3 without a radio, 2026-12-18.** A bench
+sender on the N3 repeated the 250 ms synthetic Narrow sequence (469 IQP
+packets, 540p60) at 15.36 MS/s into the receiver executable's own decoder.
+It used the daemon's packet size, skip rule and SCHED_FIFO 3 on a
+nonblocking pipe. DJI's UI was idle on its home screen and the decoder
+drew on the panel through SHM3. Nothing was installed and the radio stayed
+on DJI.
+
+- **Installed `81d834e`.** Three runs ended at the reset limit after 3.9
+  to 5.9 s with 33 gaps each.
+- **Old scheduling, this tree, same compiler.** With every thread at
+  nice -15 and a two-epoch pipe, two runs ended at the reset limit after
+  6.6 and 6.8 s. Each sample thread waited for a CPU about as long as it
+  ran. In the first run the reader waited 1.7 s against 2.3 s on a CPU
+  and the tracker 1.9 s against 2.3 s.
+- **New scheduling.** The four sample threads run SCHED_FIFO 2 with the
+  Analog decoder's budget (nice -15 for the rest of a second after 700 ms
+  of CPU) on G3's cores: reader and rotator on 3, tracker on 1, equalizer
+  on 2. The picture thread stays at nice -15. Eleven 8 s runs and one 60 s
+  run (112,704 packets in 59.99 s) had no gap, reset or skipped packet.
+  Lock held at an EVM of -17.35 dB. In the 60 s run 2,831 pictures reached
+  the presenter and 293 were replaced while waiting. Per second of signal
+  the reader used 0.42 s of CPU, the tracker 0.44 s, the rotator 0.16 s,
+  the equalizer 0.39 s and the picture thread 0.25 s; the process used
+  1.71 s. No thread came near its budget.
+- **Budget.** A bench copy with the budget lowered to 300 ms made the
+  reader, tracker and equalizer use it up every second. In 8 s they dropped
+  to nice -15 and returned 23 times (`over_budget`). The kernel ended no
+  thread, there was no gap, and the pipe filled to 60 of 63 packets while
+  the threads were at nice -15.
+- **Core placement.** With the sample threads left to the scheduler, 339
+  to 347 pictures reached the presenter in 8 s (three runs). On the fixed
+  cores it was 356 to 389.
+- **Pipe.** A one-epoch pipe held at most 21 of its 31 packets with evenly
+  spaced packets. It cannot take a whole epoch written at once: every epoch
+  then lost packets. The daemon now asks for two epochs. That pipe held at
+  most 25 of 63 packets with even spacing and 50 with whole epochs.
+- **Afterwards** the presenter file was gone and the status still read
+  idle DJI O4. The bench folder was removed.
+
+Not tested with this build: the radio and a transmitter, the daemon's own
+pipe request (the bench sender made the same request as root), a thread
+that needs more than the real 700 ms budget, sessions beyond 60 s,
+temperatures, and DJI video and control after a session. The decoder now
+reports `cpu_ms`, `over_budget` and `thread_ms` (time on a CPU and time
+waiting for one, per thread) for the next live run.
+
 A Linux test substituted a synthetic IQ44 sender for the radio and ran the
 standalone decoder through its private pipe. A new 540p60 frame reached
 SHM3 after 10.5 seconds. Closing the sender released the presenter and
