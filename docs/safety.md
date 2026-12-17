@@ -435,9 +435,22 @@ The receiver closes the pipe, waits for the child and requests DJI mode.
 It stops on two seconds without transfer progress. The decoder stops
 after 250 ms without input and clears stale pictures even if IQ continues.
 
-**Hardware verification pending.** Check motion with USB disconnected and
-verify DJI video and control on exit. The prior hardware runs below cover
-short USB tests only. The [USB diagnostics](../mods/hdzero/README.md#n3-live-receiver-bench-test)
+**N3 bench, 2026-12-17, firmware 01.00.0900.** The operator installed
+Analog + HDZero from the local web app. The first two onboard starts
+did not tune to L4 in five attempts. The third tuned on try four and
+carried 26,720 packets in 14.23 s before a manual stop. With the camera
+test on the next run, the fifth try reached L4. The radio delivered
+1,383 epochs in 23.56 s with no radio gaps. The full decoder pipe skipped
+396 packets and the reader stopped on its 33rd gap after 32 resets.
+No picture was published. We confirmed fresh DJI status on R1 afterwards.
+
+The updated N3 reader uses a 64-symbol prefix search and 16 resampler
+slots. On N3 it decoded 14 synthetic 540p60 pictures from 250 ms of CS16
+in 160–185 ms without the display. The receiver retries tuning immediately
+after a miss, then at three-second intervals up to 12 attempts within
+the existing setup deadline. Hardware verification of the new tuning
+sequence, motion with USB disconnected and DJI video and control on exit
+is pending. The [USB diagnostics](../mods/hdzero/README.md#n3-live-receiver-bench-test)
 still stage a temporary decoder, need USB through the restore check and
 verify the original channel.
 
