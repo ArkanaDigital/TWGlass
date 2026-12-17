@@ -54,6 +54,8 @@
 #include "settings.h"
 #include "../guard.h"
 #include "scale.h"
+#include "picture.h"
+#include "decode.h"
 #include "../channel_conf.h"
 #include "../quickbar.h"
 
@@ -216,6 +218,7 @@ typedef struct {
     uint64_t shown_frames;
     uint64_t last_frame_us;
     uint64_t tuned_us;
+    const char *start_error;
 } live_ctx_t;
 
 /* What the status screen shows besides its headline; NULL before the stream runs */
@@ -362,22 +365,41 @@ static void draw_osd(screen_buf_t *b, const hdz_mode_t *mode, const hdz_osd_t *o
     }
 }
 
-/* Picture decoding on its own thread: 3-slot FIFO ring driven per complete frame so the equalizer
- * only takes one lock per frame (~60/s) instead of 90 row locks, and decodes directly from the slot
- * without overwriting an in-progress frame. */
-#define PIC_SLOTS 3
+typedef struct {
+    uint64_t wait, decode, scale, push;
+    unsigned count;
+} picture_times_t;
 typedef struct {
     uint8_t          *cells[PIC_SLOTS];  /* HDZ_MAX_STREAM each */
     const hdz_mode_t *mode[PIC_SLOTS];
     hdz_osd_t         osd[PIC_SLOTS];
     size_t            n_cells[PIC_SLOTS];
-    unsigned          wr, rd;
+    uint64_t          ready[PIC_SLOTS];
+    picture_times_t   times;
+    picture_queue_t   queue;
     int               stop;
     uint64_t          replaced;
     pthread_mutex_t   mu;
     pthread_cond_t    cv;
     live_ctx_t       *lctx;
 } pic_worker_t;
+
+/* Window averages start when a complete frame arrives. They exclude the
+ * camera, radio and the panel scan after submission. */
+static uint64_t picture_report(pic_worker_t *w, char *buf, size_t size) {
+    pthread_mutex_lock(&w->mu);
+    const picture_times_t t = w->times;
+    const uint64_t replaced = w->replaced;
+    w->times = (picture_times_t){0};
+    pthread_mutex_unlock(&w->mu);
+    screen_stats_t display;
+    screen_stats(&display);
+    const unsigned n = t.count ? t.count : 1;
+    snprintf(buf, size, "pic_n=%u wait_us=%u idct_us=%u scale_us=%u push_us=%u hal_skip=%u",
+             t.count, (unsigned)(t.wait / n), (unsigned)(t.decode / n),
+             (unsigned)(t.scale / n), (unsigned)(t.push / n), display.dropped);
+    return replaced;
+}
 
 static void first_in_line(int prio);
 
@@ -405,26 +427,27 @@ static void *pic_worker_fn(void *arg) {
     const size_t ysize = (size_t)stride * HDZ_MAX_H;
     uint8_t *pixels = malloc(ysize + ysize / 2);
     if (!pixels) { fprintf(stderr, "hdzero: cannot allocate video buffer\n"); g_key_error = g_stop = 1; return NULL; }
-    screen_buf_t src = { .y = pixels, .uv = pixels + ysize, .stride = stride };
+    screen_buf_t src = { .y = pixels, .uv = pixels + ysize };
+    decoder dec = {0};
+    decoder_start(&dec);
     for (;;) {
         pthread_mutex_lock(&w->mu);
-        while (w->wr == w->rd && !w->stop) pthread_cond_wait(&w->cv, &w->mu);
-        if (w->stop && w->wr == w->rd) {
+        while (!w->queue.pending && !w->stop) pthread_cond_wait(&w->cv, &w->mu);
+        if (w->stop) {
             pthread_mutex_unlock(&w->mu);
             break;
         }
-        const unsigned s = w->rd % PIC_SLOTS;
+        const unsigned s = picture_take(&w->queue);
         const hdz_mode_t *mode = w->mode[s];
         const size_t nc = w->n_cells[s];
-        const hdz_osd_t osd_snap = w->osd[s];
+        const uint64_t ready = w->ready[s];
         pthread_mutex_unlock(&w->mu);
 
-        if (mode) hdz_decode_frame_nv12(mode, w->cells[s], nc, src.y, src.uv, src.stride);
-        pthread_mutex_lock(&w->mu);
-        w->rd++;
-        pthread_mutex_unlock(&w->mu);
-        if (!mode) continue;
-        if (__atomic_load_n(&g_show_osd, __ATOMIC_RELAXED)) draw_osd(&src, mode, &osd_snap);
+        const uint64_t start = now_us();
+        src.stride = (mode->w + 63) & ~63;
+        decode_picture(&dec, mode, w->cells[s], nc, src.y, src.uv, src.stride);
+        if (__atomic_load_n(&g_show_osd, __ATOMIC_RELAXED)) draw_osd(&src, mode, &w->osd[s]);
+        const uint64_t decoded = now_us();
         int dw, dh;
         hdz_dimensions(mode->w, mode->h, __atomic_load_n(&g_shape, __ATOMIC_RELAXED), &dw, &dh);
         live_ctx_t *ctx = w->lctx;
@@ -434,14 +457,27 @@ static void *pic_worker_fn(void *arg) {
         pthread_mutex_unlock(&ctx->screen_mu);
         if (!dst) continue;
         hdz_scale_nv12(src.y, src.uv, src.stride, mode->w, mode->h, dst->y, dst->uv, dst->stride, dw, dh);
+        const uint64_t scaled = now_us();
         pthread_mutex_lock(&ctx->screen_mu);
-        if (screen_push(dst) == 0) {
+        const int sent = screen_push(dst) == 0;
+        const uint64_t end = now_us();
+        if (sent) {
             __atomic_store_n(&g_beside, dw <= TG_SCREEN_H * 4 / 3, __ATOMIC_RELAXED);
             __atomic_fetch_add(&ctx->shown_frames, 1u, __ATOMIC_RELAXED);
-            __atomic_store_n(&ctx->last_frame_us, now_us(), __ATOMIC_RELEASE);
+            __atomic_store_n(&ctx->last_frame_us, end, __ATOMIC_RELEASE);
         }
         pthread_mutex_unlock(&ctx->screen_mu);
+        if (sent) {
+            pthread_mutex_lock(&w->mu);
+            w->times.wait += start - ready;
+            w->times.decode += decoded - start;
+            w->times.scale += scaled - decoded;
+            w->times.push += end - scaled;
+            w->times.count++;
+            pthread_mutex_unlock(&w->mu);
+        }
     }
+    decoder_stop(&dec);
     free(pixels);
     return NULL;
 }
@@ -450,22 +486,16 @@ static void *pic_worker_fn(void *arg) {
 static void on_live_frame(void *vctx, const uint8_t *cells, size_t n_cells, const hdz_mode_t *mode) {
     pic_worker_t *w = (pic_worker_t *)vctx;
     if (!mode) return;
+    const uint64_t ready = now_us();
     pthread_mutex_lock(&w->mu);
-    if (w->wr - w->rd >= PIC_SLOTS) {
-        /* w->rd may be actively decoded outside w->mu; overwrite the newest queued slot (wr - 1). */
-        __atomic_store_n(&w->replaced, w->replaced + 1u, __ATOMIC_RELAXED);
-        w->wr--;
-    }
-    const unsigned s = w->wr % PIC_SLOTS;
-    if (w->cells[s]) {
-        const size_t lim = n_cells < HDZ_MAX_STREAM ? n_cells : HDZ_MAX_STREAM;
-        memcpy(w->cells[s], cells, lim);
-        w->n_cells[s] = lim;
-        w->mode[s] = mode;
-        w->osd[s] = *hdz_frontend_osd(w->lctx->fe);
-        w->wr++;
-        pthread_cond_signal(&w->cv);
-    }
+    const unsigned s = picture_offer(&w->queue, &w->replaced);
+    const size_t lim = n_cells < HDZ_MAX_STREAM ? n_cells : HDZ_MAX_STREAM;
+    memcpy(w->cells[s], cells, lim);
+    w->n_cells[s] = lim;
+    w->ready[s] = ready;
+    w->mode[s] = mode;
+    w->osd[s] = *hdz_frontend_osd(w->lctx->fe);
+    pthread_cond_signal(&w->cv);
     pthread_mutex_unlock(&w->mu);
 }
 
@@ -958,7 +988,7 @@ static int finish_live(live_ctx_t *ctx, int lock_fd, int restore, int failed) {
     keys_stop();
     later_stop();
     if (g_key_error) failed = 1;
-    if (failed) write_home_status("red", "HDZero failed", detail, "Error", 0);
+    if (failed) write_home_status("red", ctx->start_error ? ctx->start_error : "HDZero failed", detail, "Error", 0);
     else write_home_status("grey", "Off", detail, "Off", 0);
     close(lock_fd);
     return failed;
@@ -1350,9 +1380,10 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 uint32_t df = usb_frames - prev_usb; prev_usb = usb_frames;
                 const uint64_t log_shown = __atomic_load_n(&lctx.shown_frames, __ATOMIC_RELAXED);
                 /* cyc: the hook's packer, core cycles a sample; its budget at 620 MHz and 20.48 MS/s is about 30 */
-                char logline[512];
+                char logline[512], timing[128];
+                const uint64_t replaced = picture_report(&pic, timing, sizeof timing);
                 snprintf(logline, sizeof logline,
-                         "hdzero: %dMHz ant=%d usb/2s=%u ovr=%u rlost=%llu qdrop=%u cyc=%.1f ucyc=%.1f cpcyc=%.1f g=%ddB pk=%u locked=%d conj=%d cp=%.2f hr=%.2f pil=%.2f d=%d mode=%s frames=%llu shown=%llu rep=%llu evm=%.1fdB pauses=%u paused=%llu drop=%llu apwr=%u,%u,%u,%u\n",
+                         "hdzero: %dMHz ant=%d usb/2s=%u ovr=%u rlost=%llu qdrop=%u cyc=%.1f ucyc=%.1f cpcyc=%.1f g=%ddB pk=%u locked=%d conj=%d cp=%.2f hr=%.2f pil=%.2f d=%d mode=%s frames=%llu shown=%llu rep=%llu evm=%.1fdB pauses=%u paused=%llu drop=%llu apwr=%u,%u,%u,%u %s\n",
                          freq_mhz, ant, df, rst.overruns, (unsigned long long)rst.ring_lost, wk.drops,
                          rst.packed ? (double)rst.pack_cycles / (double)rst.packed : 0.0,
                          rst.packed ? (double)rst.usb_cycles / (double)rst.packed : 0.0,
@@ -1360,12 +1391,12 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                          cur_gain, last_peak, st.locked, st.conj, st.acq_cp, st.acq_hole, st.acq_pil, st.acq_d,
                          st.mode ? st.mode->name : "?",
                          (unsigned long long)st.frames, (unsigned long long)log_shown,
-                         (unsigned long long)__atomic_load_n(&pic.replaced, __ATOMIC_RELAXED), st.evm_db,
+                         (unsigned long long)replaced, st.evm_db,
                          rst.pauses, (unsigned long long)rst.paused, (unsigned long long)st.dropped,
-                         rst.ant_pwr[0], rst.ant_pwr[1], rst.ant_pwr[2], rst.ant_pwr[3]);
+                         rst.ant_pwr[0], rst.ant_pwr[1], rst.ant_pwr[2], rst.ant_pwr[3], timing);
                 if (g_later.running) later_to(LATER_LOG, "", logline, 0);
                 else fputs(logline, stderr);
-                if (st.locked) {
+                if (picture_live(st.locked, now_ui, last_f, grace_us)) {
                     char val[64];
                     snprintf(val, sizeof val, "%s %.0fdB", st.mode ? st.mode->name : "HDZ", -st.evm_db);
                     write_home_status("green", val, detail, "Live", link_bars(st.evm_db));
@@ -1463,7 +1494,8 @@ static int run_live_s2(int freq_mhz, int band_sel, int use_nco, int gain_db, int
     draw_status_screen(&lctx, "STARTING", HUD_WHITE, "BOOTING CEVA-XC DSP", NULL);
     if (s2_radio_open(boot_path, rpc_path) < 0) {
         fprintf(stderr, "hdzero: s2_radio_open failed\n");
-        draw_status_screen(&lctx, "DSP BOOT FAILED", HUD_RED, "SEE HDZERO LOG", NULL);
+        lctx.start_error = "DSP failed";
+        draw_status_screen(&lctx, "DSP BOOT FAILED", HUD_RED, "SELECT CPU IN HDZERO SETTINGS", NULL);
         if (!g_stop) usleep(2000000);
         goto out_screen;
     }
@@ -1605,17 +1637,18 @@ static int run_live_s2(int freq_mhz, int band_sel, int use_nco, int gain_db, int
                 uint64_t dc = rst.chunks - prev_chunks;
                 prev_chunks = rst.chunks;
                 const uint64_t log_shown = __atomic_load_n(&lctx.shown_frames, __ATOMIC_RELAXED);
-                char logline[384];
+                char logline[512], timing[128];
+                const uint64_t replaced = picture_report(&pic, timing, sizeof timing);
                 snprintf(logline, sizeof logline,
-                         "hdzero (s2): %dMHz %d-ant chunks/2s=%llu rdrop=%u locked=%d mode=%s frames=%llu shown=%llu rep=%llu drop=%llu evm=%.1fdB\n",
+                         "hdzero (s2): %dMHz %d-ant chunks/2s=%llu rdrop=%u locked=%d mode=%s frames=%llu shown=%llu rep=%llu drop=%llu evm=%.1fdB %s\n",
                          freq_mhz, two_ant ? 2 : 1, (unsigned long long)dc, rst.ring_drops,
                          st.locked, st.mode ? st.mode->name : "?",
                          (unsigned long long)st.frames, (unsigned long long)log_shown,
-                         (unsigned long long)__atomic_load_n(&pic.replaced, __ATOMIC_RELAXED),
-                         (unsigned long long)st.dropped, st.evm_db);
+                         (unsigned long long)replaced,
+                         (unsigned long long)st.dropped, st.evm_db, timing);
                 if (g_later.running) later_to(LATER_LOG, "", logline, 0);
                 else fputs(logline, stderr);
-                if (st.locked) {
+                if (picture_live(st.locked, now, last_f, grace_us)) {
                     char val[64];
                     snprintf(val, sizeof val, "%s %.0fdB", st.mode ? st.mode->name : "HDZ", -st.evm_db);
                     write_home_status("green", val, detail, "Live", link_bars(st.evm_db));

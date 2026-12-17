@@ -1,10 +1,11 @@
 // Check every luma and chroma sample, with tight rows and the G3 display strides.
 import { execFileSync, spawnSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpDir } from "../../../host/leftovers.ts";
 import { ccSanitized, hostC } from "../../../host/testing.ts";
+import { hdZeroArchive, prepareHDZero } from "../../../host/cli/src/hdzero.ts";
 
 const { after, test } = hostC;
 const dir = fileURLToPath(new URL(".", import.meta.url));
@@ -26,4 +27,20 @@ test("HDZero NEON matches the scalar reference on every channel resolution", {
   const bin = join(tmp, "scale_test_a64");
   execFileSync("aarch64-linux-gnu-gcc", ["-static", ...flags, src, "-o", bin]);
   execFileSync("qemu-aarch64", [bin], { timeout: 120000 });
+});
+
+test("HDZero decodes the latest complete picture without overwriting the active slot", () => {
+  const bin = join(tmp, "picture_test");
+  ccSanitized(bin, join(dir, "picture_test.c"), ["-Wall", "-Wextra", "-std=c11"]);
+  execFileSync(bin);
+});
+
+test("HDZero parallel decoding matches the serial decoder for every mode and short rows", {
+  skip: existsSync(hdZeroArchive) ? false : "requires the receiver archive cached by an HDZero build",
+}, async () => {
+  const mod = await prepareHDZero(join(dir, ".."), tmp);
+  const view = join(mod, "view"), bin = join(tmp, "decode_test");
+  ccSanitized(bin, join(dir, "decode_test.c"), ["-O2", "-std=gnu11", "-I", view,
+    join(view, "hdz_blocks.c"), join(view, "hdz_tables.c")], ["-lm", "-pthread"]);
+  execFileSync(bin, { timeout: 30000 });
 });

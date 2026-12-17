@@ -9,9 +9,10 @@ import { unzipSync } from "fflate";
 const rev = "2fe579a2b441f63706706b657ecc95fc0a518a08";
 const checksum = "627f26f10ee48af4ed9422ed03b511b948685b4601137f39e7216145f0c4bf35";
 const url = `https://codeload.github.com/0x796935/tinkerglass-mod-hdzero/zip/${rev}`;
+export const hdZeroArchive = join(homedir(), ".cache", "twglass", `hdzero-${rev}.zip`);
 
 export async function prepareHDZero(local: string, tmp: string): Promise<string> {
-  const cache = join(homedir(), ".cache", "twglass", `hdzero-${rev}.zip`);
+  const cache = hdZeroArchive;
   const cached = existsSync(cache);
   let bytes: Uint8Array;
   if (cached) bytes = readFileSync(cache);

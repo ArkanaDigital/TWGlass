@@ -57,10 +57,35 @@ on the same live feed. The goggles reported these video planes on the
 In 4:3 all 40 samples over about 78 seconds reported lock. The decoder
 reported 90 frames/s and the viewer submitted about 72 frames/s. Newer
 frames replaced intermediate frames before submission. The HUD showed a
-left OLED warm warning at 46–47 °C during the bench session. We did not measure
-panel refresh rate or end-to-end latency. Live DSP reception, sustained
-thermal behavior and independent verification of O4 video and control
-after exit still need hardware tests.
+left OLED warm warning at 46–47 °C during the bench session.
+
+### HDZero 0.3.0 picture timing and DSP startup
+
+We compared two RAM builds on the same G3 with L4, 540p90 Wide, CPU diversity,
+OSD and 4:3 video at 1440 × 1080. Each row covers 20 consecutive two-second
+windows after the first live report. Times are means weighted by submitted
+frames. The original queue was instrumented with the same timers.
+
+| CPU viewer | Wait | Decode and OSD | Scale and acquire | Submit | Total | Submitted per second |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Three-slot FIFO | 22.81 ms | 11.79 ms | 2.73 ms | 0.11 ms | 37.44 ms | 68.3 |
+| Latest pending picture, two decoder threads | 3.91 ms | 9.60 ms | 2.43 ms | 0.17 ms | 16.11 ms | 79.0 |
+
+Both windows received 3,601 complete frames. The viewer replaced 868 pending
+frames in the first window and 440 in the second. Receiver and display skip
+counters stayed flat during both samples. There were drops at startup.
+The timers cover the complete-frame callback through display submission.
+They exclude camera exposure, radio processing and panel scanout. The
+glass-to-glass delay of the new build remains unmeasured.
+
+We selected Sparrow2 DSP twice with L4 and Wide. USB came up both times but
+the CP and stock L1C did not establish communication. Startup stopped before
+the DSP could process video. No DSP frame rate or latency was measured.
+The viewer reported an O4 restart after each attempt. During a separate
+no-signal CPU run a stream restart failed and the radio logged a gain restore
+warning before the O4 reset. The last CPU run exited normally. Verify O4
+video and control separately before use. Sustained thermal behavior and O4
+flight operation were not tested.
 
 ## Multi-device web preview
 
