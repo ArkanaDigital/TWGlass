@@ -444,8 +444,14 @@ static inline void sv_wc_copy_u32(uint32_t *__restrict__ dst,
  * When hud != NULL, composites native 1080p HUD pixels in L1 cache BEFORE the single WC copy
  * to DMA-BUF -> 100% flicker-free & tear-free on 100 Hz OLED and USB mirror!
  * is_4_3 bitmask: bit0 = 4:3 pillarbox skip, bit1 = left 4:3 HUD [238..352), bit2 = right 4:3 HUD [238..352). */
+/* The open menu's layer (analog-menu's canvas, stride SV_FRAME_W) with its rows [y0,y1) and
+ * per-row spans; px NULL while it is closed. The worker writes it, every row painter reads it. */
+static struct { const uint32_t *px; const uint16_t *x0, *x1; int y0, y1; } g_ml;
+static const uint32_t *(*g_menu_layer)(int *, int *, const uint16_t **, const uint16_t **) = NULL;
+static void (*g_menu_blend)(uint32_t *, const uint32_t *, int) = NULL;
+
 /* SHM3 scaled rows: output rows [3*y0 .. 3*y1) from the one-pass NEON presenter scaler,
- * overlay band (rows 0..47), native 1080p HUD, then one WC copy per row. */
+ * overlay band (rows 0..47), native 1080p HUD, the menu's rows, then one WC copy per row. */
 static void sv_blit_scaled_rows_hud(uint32_t **surfs, int nsurf, const sv_scaler_t *scl,
                                     int y0, int y1, int is_4_3, int full_clear_bars,
                                     const g3h_cache_t *hud)
@@ -459,13 +465,23 @@ static void sv_blit_scaled_rows_hud(uint32_t **surfs, int nsurf, const sv_scaler
     int right_hud = (is_4_3 & 4) != 0;
     const sdr_scale_t *sc = &scl->sc;
     const int vx0 = sc->out_x0, vx1 = sc->out_x0 + sc->out_w;
+    const uint32_t *mpx = g_ml.px;
 
     for (int y = y0; y < y1; y++) {
         int in_hud_y = (y >= 112 && y < 248);
-        int ox0 = (skip_bars && y >= 16 && !(left_hud  && in_hud_y)) ? 240 : 0;
-        int ox1 = (skip_bars && y >= 16 && !(right_hud && in_hud_y)) ? 1680 : (int)SV_FRAME_W;
+        int bx0 = (skip_bars && y >= 16 && !(left_hud  && in_hud_y)) ? 240 : 0;
+        int bx1 = (skip_bars && y >= 16 && !(right_hud && in_hud_y)) ? 1680 : (int)SV_FRAME_W;
         for (int r = 0; r < 3; r++) {
             int oy = y * 3 + r;
+            int ox0 = bx0, ox1 = bx1, mx0 = 0, mx1 = 0;
+            if (mpx && oy >= g_ml.y0 && oy < g_ml.y1) {
+                mx0 = g_ml.x0[oy];
+                mx1 = g_ml.x1[oy];
+                if (mx1 > mx0) {   /* the menu also covers the pillar bars */
+                    if (mx0 < ox0) ox0 = mx0;
+                    if (mx1 > ox1) ox1 = mx1;
+                }
+            }
             const uint32_t *v = sdr_scale_out_row(sc, cache, oy, tmp);
             for (int x = ox0; x < vx0 && x < ox1; x++) row_buf[x] = 0xff000000u;
             int cx0 = ox0 > vx0 ? ox0 : vx0;
@@ -480,6 +496,7 @@ static void sv_blit_scaled_rows_hud(uint32_t **surfs, int nsurf, const sv_scaler
                 }
             }
             if (hud && g3h_row_hits(hud, oy, oy + 1)) g3h_blend_row_1080p(hud, row_buf, oy, ox0, ox1);
+            if (mx1 > mx0) g_menu_blend(row_buf + mx0, mpx + (size_t)oy * (size_t)SV_FRAME_W + mx0, mx1 - mx0);
             for (int i = 0; i < nsurf; i++) {
                 sv_wc_copy_u32(surfs[i] + (size_t)oy * (size_t)SV_FRAME_W + ox0, row_buf + ox0,
                                (size_t)(ox1 - ox0));
@@ -879,10 +896,11 @@ static void            *g_par_ctx = NULL;
 static volatile int g_sv_rt_want = 0;
 
 /* Dynamic SCHED_FIFO for the blit threads (calling thread only), same priority as demod.
- * Active ONLY during the fast menu-closed live video path (~3.4 ms/field). When the menu
- * is open (or video is idle), all 3 presenter threads step down to SCHED_OTHER so they
- * never saturate all 4 Cortex-A55 cores at RT priority and starve dji_sys's 1 Hz fan PWM
- * controller (TID 1678) or s2_sdr_daemon's strip demodulator. */
+ * Active only on the live video path, menu rows included (N3, 2026-12-17: 5.6 ms a field,
+ * 7.5 ms with the menu blended in). On the composited path (a UI card, video idle) all 3
+ * presenter threads step down to SCHED_OTHER so they never saturate all 4 Cortex-A55 cores
+ * at RT priority and starve dji_sys's 1 Hz fan PWM controller (TID 1678) or s2_sdr_daemon's
+ * strip demodulator. */
 static void sv_apply_rt_mode(int want_rt, int *cur_rt)
 {
     if (cur_rt && *cur_rt == want_rt) return;
@@ -1485,12 +1503,17 @@ static void sv_resolve_menu_api(void)
         g_menu_ver = (unsigned long (*)(void))dlsym(h, "odji_analog_menu_version");
         g_menu_composite = (int (*)(uint32_t *, int))dlsym(h, "odji_analog_menu_composite");
         g_menu_composite_rect = (int (*)(uint32_t *, int, int *, int *, int *, int *))dlsym(h, "odji_analog_menu_composite_rect");
+        g_menu_layer = (const uint32_t *(*)(int *, int *, const uint16_t **, const uint16_t **))dlsym(h, "odji_analog_menu_layer");
+        g_menu_blend = (void (*)(uint32_t *, const uint32_t *, int))dlsym(h, "odji_analog_menu_blend");
     }
     if (!g_menu_ver || !g_menu_composite) {
         g_menu_ver = (unsigned long (*)(void))sv_loaded_sym("mod_analog_menu.so", "odji_analog_menu_version");
         g_menu_composite = (int (*)(uint32_t *, int))sv_loaded_sym("mod_analog_menu.so", "odji_analog_menu_composite");
         g_menu_composite_rect = (int (*)(uint32_t *, int, int *, int *, int *, int *))
             sv_loaded_sym("mod_analog_menu.so", "odji_analog_menu_composite_rect");
+        g_menu_layer = (const uint32_t *(*)(int *, int *, const uint16_t **, const uint16_t **))
+            sv_loaded_sym("mod_analog_menu.so", "odji_analog_menu_layer");
+        g_menu_blend = (void (*)(uint32_t *, const uint32_t *, int))sv_loaded_sym("mod_analog_menu.so", "odji_analog_menu_blend");
     }
     if (!g_menu_ver)
         g_menu_ver = (unsigned long (*)(void))dlsym(RTLD_DEFAULT, "odji_analog_menu_version");
@@ -1945,6 +1968,20 @@ static void sv_poll_buttons(int *fds, int nfds,
                     sv_log("5D OK press in live analog view -> opened analog-on");
                 }
             }
+            /* As on Goggles 3: LEFT (code 106, the joystick's axes are mirrored) opens the console from
+             * live analog video, where DJI's UI gets no keys, and from DJI's home screen, the one
+             * place its UI ignores LEFT. Home for 500 ms: the LEFT that closes DJI's menu is read here
+             * up to 50 ms after the UI went home on it (N3, 2026-12-17). */
+            if (ev.code == 106u && ev.value == 1 && !popup_active && !menu_open &&
+                ((menu_closed_ms == 0L) || ((now - menu_closed_ms) >= 350L)) && !sv_file_exists(SV_ANALOG_ON)) {
+                static long (*ui_home_ms)(void);
+                if (!video_active && !ui_home_ms) ui_home_ms = (long (*)(void))dlsym(RTLD_DEFAULT, "odji_ui_home_ms");
+                if (video_active || (ui_home_ms && ui_home_ms() >= 500L)) {
+                    int fd = open(SV_ANALOG_ON, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+                    if (fd >= 0) close(fd);
+                    sv_log("5D LEFT -> opened analog-on (video_active=%d)", video_active);
+                }
+            }
             /* Verified on Goggles 3 hardware: physical 5D stick UP emits Linux code 108 */
             if (ev.code == 108u) {
                 if (ev.value == 1) {
@@ -1965,7 +2002,9 @@ static void sv_poll_buttons(int *fds, int nfds,
                     *back_in_menu = (menu_open || sv_file_exists(SV_ANALOG_ON)) ? 1 : 0;
                 } else if (ev.value == 0) {
                     long held = (*back_down_ms > 0) ? (now - *back_down_ms) : 0;
-                    int cooled_down = (menu_closed_ms == 0L) || ((now - menu_closed_ms) >= 450L);
+                    /* analog-menu closes on the press, often before this thread reads it: count the
+                     * guard from the press, or a BACK held past 450 ms closes the menu and leaves analog. */
+                    int cooled_down = (menu_closed_ms == 0L) || ((*back_down_ms - menu_closed_ms) >= 450L);
                     /* Short-press BACK ONLY exits Analog mode when pressed while watching
                      * unobstructed live Analog video (menu closed before AND after press). */
                     if (!*back_trig && !*back_in_menu && cooled_down &&
@@ -2220,6 +2259,11 @@ static void *sv_worker_main(void *arg)
             if (seq_changed || cur_menu_ver != last_menu_ver) {
                 if (perf_frames == 0UL) perf_win_start_us = sv_now_us();
                 int menu_just_toggled = ((cur_menu_ver != 0UL) != (last_menu_ver != 0UL));
+                /* SHM3 rows take the menu like the HUD (one pass, real-time priority): the composited
+                 * framebuffer path below ran at about 21 fps on an N3. Any menu change repaints. */
+                int fuse = g_cur_scl && g_menu_layer && g_menu_blend;
+                int repaint = fuse && (cur_menu_ver != last_menu_ver || prev_my1 != 0);
+                g_ml.px = (fuse && cur_menu_ver != 0UL) ? g_menu_layer(&g_ml.y0, &g_ml.y1, &g_ml.x0, &g_ml.x1) : NULL;
                 uint32_t seq_gap = (last_seq != 0u && cur_seq > last_seq) ? (cur_seq - last_seq) : 1u;
                 last_seq = cur_seq;
                 last_menu_ver = cur_menu_ver;
@@ -2227,7 +2271,7 @@ static void *sv_worker_main(void *arg)
                 long t0 = sv_now_us();
                 long t1 = t0, t2 = t0, t3 = t0;
                 int used_single = 0;
-                if (cur_menu_ver == 0UL && prev_my1 == 0 && seq_changed && !menu_just_toggled) {
+                if (fuse || (cur_menu_ver == 0UL && prev_my1 == 0 && seq_changed && !menu_just_toggled)) {
                     __atomic_store_n(&g_sv_rt_want, 1, __ATOMIC_RELEASE);
                     sv_apply_rt_mode(1, &worker_rt);
                     __atomic_store_n(&g_fb_has_menu, 0, __ATOMIC_RELEASE);
@@ -2252,6 +2296,12 @@ static void *sv_worker_main(void *arg)
                         dctx.dirty_y0 = 0;
                         dctx.dirty_y1 = (int)SV_CANVAS_H;
                     }
+                    if (repaint) {
+                        dctx.dirty_y0 = dctx.extra_y0 = dctx.extra_y1 = 0;
+                        dctx.dirty_y1 = (int)SV_CANVAS_H;
+                        pillar_cleared = 0;   /* the rail reaches into the right bar */
+                        prev_my0 = prev_my1 = 0;
+                    }
                     uint32_t layout_flags = (shm_flags & (1u | 16u | 32u | 64u | (3u << 10) | (1u << 15) | (3u << 16))) |
                                             (g_shm3 ? ((g_shm3->scaler_mode & 3u) << 24) : 0u);
                     if (layout_flags != prev_layout_flags) {
@@ -2267,7 +2317,7 @@ static void *sv_worker_main(void *arg)
                     dctx.stage_surf = NULL;
                     dctx.stage_fgen = 0u;
                     dctx.staged_used = 0;
-                    if (sv_stage_matches_commit()) {
+                    if (!repaint && !g_ml.px && sv_stage_matches_commit()) {
                         dctx.stage_y0 = g_stc.done;
                         dctx.stage_surf = g_stc.surf;
                         dctx.stage_fgen = g_stc.fgen;

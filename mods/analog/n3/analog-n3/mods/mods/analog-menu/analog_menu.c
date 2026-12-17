@@ -3575,19 +3575,10 @@ ODJI_MOD_API_EXPORT unsigned long odji_analog_menu_version(void)
     return g_on ? g_menu_rev : 0UL;
 }
 
-/* Pre-renders cascade into cached RGBA g_canvas ONLY when g_menu_rev changes,
- * then composites only the active bounding rect onto caller's cached RAM
- * framebuffer using branchless ARM64 NEON. */
-ODJI_MOD_API_EXPORT int odji_analog_menu_composite_rect(uint32_t *fb, int stride,
-                                                        int *out_x, int *out_y,
-                                                        int *out_w, int *out_h)
+/* Brings the cached RGBA g_canvas up to g_menu_rev (a cursor move redraws its two rows only).
+ * Call with g_state_mtx held. */
+static void am_layer_refresh(void)
 {
-    if (!fb || stride < AM_FRAME_W || !g_on || !g_canvas) return 0;
-    pthread_mutex_lock(&g_state_mtx);
-    if (!g_on) {
-        pthread_mutex_unlock(&g_state_mtx);
-        return 0;
-    }
     unsigned long rev = g_menu_rev;
     if (g_layer_rev && g_layer_rev != rev && g_move_rev == rev) {
         am_draw_rows(g_canvas, AM_FRAME_W, &g_theme, &g_set, &g_st, &g_ui, g_previous_row);
@@ -3614,6 +3605,91 @@ ODJI_MOD_API_EXPORT int odji_analog_menu_composite_rect(uint32_t *fb, int stride
         }
         g_layer_rev = rev;
     }
+}
+
+/* n straight-alpha layer pixels over dst; empty and opaque runs skip the blend. */
+ODJI_MOD_API_EXPORT void odji_analog_menu_blend(uint32_t *dst, const uint32_t *src, int n)
+{
+    int px = 0;
+#ifdef __ARM_NEON
+    uint8x16_t v255_16b = vdupq_n_u8(255u);
+    uint16x8_t v255_16  = vdupq_n_u16(255u);
+    for (; px + 16 <= n; px += 16) {
+        uint8x16x4_t s = vld4q_u8((const uint8_t *)(src + px));
+        uint8x16_t a = s.val[3];
+#if defined(__aarch64__)
+        if (vmaxvq_u8(a) == 0u) continue;
+        if (vminvq_u8(a) == 255u) {
+            memcpy(dst + px, src + px, 64u);
+            continue;
+        }
+#endif
+        uint8x16x4_t d = vld4q_u8((const uint8_t *)(dst + px));
+        uint8x16_t ia = vsubq_u8(v255_16b, a);
+        uint8x16x4_t o;
+        for (int ch = 0; ch < 3; ch++) {
+            uint16x8_t lo = vmlal_u8(vmlal_u8(v255_16, vget_low_u8(s.val[ch]), vget_low_u8(a)),
+                                     vget_low_u8(d.val[ch]), vget_low_u8(ia));
+#if defined(__aarch64__)
+            uint16x8_t hi = vmlal_high_u8(vmlal_high_u8(v255_16, s.val[ch], a), d.val[ch], ia);
+#else
+            uint16x8_t hi = vmlal_u8(vmlal_u8(v255_16, vget_high_u8(s.val[ch]), vget_high_u8(a)),
+                                     vget_high_u8(d.val[ch]), vget_high_u8(ia));
+#endif
+            o.val[ch] = vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8));
+        }
+        o.val[3] = v255_16b;
+        vst4q_u8((uint8_t *)(dst + px), o);
+    }
+#endif
+    for (; px < n; px++) {
+        uint32_t sv = src[px];
+        uint32_t a = sv >> 24;
+        if (a == 0u) continue;
+        if (a == 255u) { dst[px] = sv; continue; }
+        uint32_t a256 = a + (a >> 7);
+        uint32_t ia = 256u - a256;
+        uint32_t d = dst[px];
+        uint32_t rb = (((sv & 0x00ff00ffu) * a256 + (d & 0x00ff00ffu) * ia) >> 8) & 0x00ff00ffu;
+        uint32_t g  = (((sv & 0x0000ff00u) * a256 + (d & 0x0000ff00u) * ia) >> 8) & 0x0000ff00u;
+        dst[px] = 0xff000000u | rb | g;
+    }
+}
+
+/* For a presenter that builds its own rows (sdr-view): the refreshed layer (stride AM_FRAME_W),
+ * its rows [y0,y1) and each row's span, or NULL while the menu is closed. Rows are then blended
+ * with odji_analog_menu_blend without the lock; a redraw during that shows for one frame. */
+ODJI_MOD_API_EXPORT const uint32_t *odji_analog_menu_layer(int *y0, int *y1,
+                                                           const uint16_t **x0, const uint16_t **x1)
+{
+    if (!g_on || !g_canvas) return NULL;
+    pthread_mutex_lock(&g_state_mtx);
+    if (!g_on) {
+        pthread_mutex_unlock(&g_state_mtx);
+        return NULL;
+    }
+    am_layer_refresh();
+    am_rect_t r = g_layer_rect;
+    pthread_mutex_unlock(&g_state_mtx);
+    *y0 = r.y < 0 ? 0 : r.y;
+    *y1 = r.y + r.h > AM_FRAME_H ? AM_FRAME_H : r.y + r.h;
+    *x0 = g_row_x0;
+    *x1 = g_row_x1;
+    return g_canvas;
+}
+
+/* Composites the cached layer's bounding rect onto the caller's RAM framebuffer. */
+ODJI_MOD_API_EXPORT int odji_analog_menu_composite_rect(uint32_t *fb, int stride,
+                                                        int *out_x, int *out_y,
+                                                        int *out_w, int *out_h)
+{
+    if (!fb || stride < AM_FRAME_W || !g_on || !g_canvas) return 0;
+    pthread_mutex_lock(&g_state_mtx);
+    if (!g_on) {
+        pthread_mutex_unlock(&g_state_mtx);
+        return 0;
+    }
+    am_layer_refresh();
     am_rect_t r = g_layer_rect;
     int x0 = r.x < 0 ? 0 : r.x;
     int y0 = r.y < 0 ? 0 : r.y;
@@ -3626,53 +3702,8 @@ ODJI_MOD_API_EXPORT int odji_analog_menu_composite_rect(uint32_t *fb, int stride
     for (int py = y0; py < y1; py++) {
         int rx0 = (int)g_row_x0[py];
         int rx1 = (int)g_row_x1[py];
-        if (rx0 >= rx1) continue;
-        const uint32_t *src = g_canvas + (long)py * AM_FRAME_W;
-        uint32_t *dst = fb + (long)py * stride;
-        int px = rx0;
-#ifdef __ARM_NEON
-        uint8x16_t v255_16b = vdupq_n_u8(255u);
-        uint16x8_t v255_16  = vdupq_n_u16(255u);
-        for (; px + 16 <= rx1; px += 16) {
-            uint8x16x4_t s = vld4q_u8((const uint8_t *)(src + px));
-            uint8x16_t a = s.val[3];
-#if defined(__aarch64__)
-            if (vmaxvq_u8(a) == 0u) continue;
-            if (vminvq_u8(a) == 255u) {
-                memcpy(dst + px, src + px, 64u);
-                continue;
-            }
-#endif
-            uint8x16x4_t d = vld4q_u8((const uint8_t *)(dst + px));
-            uint8x16_t ia = vsubq_u8(v255_16b, a);
-            uint8x16x4_t o;
-            for (int ch = 0; ch < 3; ch++) {
-                uint16x8_t lo = vmlal_u8(vmlal_u8(v255_16, vget_low_u8(s.val[ch]), vget_low_u8(a)),
-                                         vget_low_u8(d.val[ch]), vget_low_u8(ia));
-#if defined(__aarch64__)
-                uint16x8_t hi = vmlal_high_u8(vmlal_high_u8(v255_16, s.val[ch], a), d.val[ch], ia);
-#else
-                uint16x8_t hi = vmlal_u8(vmlal_u8(v255_16, vget_high_u8(s.val[ch]), vget_high_u8(a)),
-                                         vget_high_u8(d.val[ch]), vget_high_u8(ia));
-#endif
-                o.val[ch] = vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8));
-            }
-            o.val[3] = v255_16b;
-            vst4q_u8((uint8_t *)(dst + px), o);
-        }
-#endif
-        for (; px < rx1; px++) {
-            uint32_t sv = src[px];
-            uint32_t a = sv >> 24;
-            if (a == 0u) continue;
-            if (a == 255u) { dst[px] = sv; continue; }
-            uint32_t a256 = a + (a >> 7);
-            uint32_t ia = 256u - a256;
-            uint32_t d = dst[px];
-            uint32_t rb = (((sv & 0x00ff00ffu) * a256 + (d & 0x00ff00ffu) * ia) >> 8) & 0x00ff00ffu;
-            uint32_t g  = (((sv & 0x0000ff00u) * a256 + (d & 0x0000ff00u) * ia) >> 8) & 0x0000ff00u;
-            dst[px] = 0xff000000u | rb | g;
-        }
+        if (rx0 < rx1)
+            odji_analog_menu_blend(fb + (long)py * stride + rx0, g_canvas + (long)py * AM_FRAME_W + rx0, rx1 - rx0);
     }
     pthread_mutex_unlock(&g_state_mtx);
     return 1;
@@ -3782,7 +3813,7 @@ static void *am_worker(void *arg)
     (void)arg;
     am_log("AnalG3N cascade worker start");
     int was_on = 0, fd0 = -1, fd2 = -1, fd3 = -1;
-    long opened_ms = 0;
+    long opened_ms = 0, left_fresh_ms = -1;
     while (g_run) {
         long ms = am_now_ms();
         if (ms - g_last_scan > 2000) {
@@ -3905,6 +3936,9 @@ static void *am_worker(void *arg)
                     if (ev.type != 1) continue;
                     if (ev.code == 108 && (ms - opened_ms) < 400L) continue;
                     if (ev.code == 28  && (ms - opened_ms) < 280L) continue;
+                    /* LEFT opens the console: the repeats of that push are not a step inward */
+                    if (ev.code == 106 && ev.value == 1) left_fresh_ms = opened_ms;
+                    if (ev.code == 106 && left_fresh_ms != opened_ms) continue;
                     if (ev.value == 2 && !(ev.code == 103 || ev.code == 108 ||
                                            ev.code == 105 || ev.code == 106))
                         continue;

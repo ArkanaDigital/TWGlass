@@ -127,6 +127,9 @@ static ew_process_fn   g_key_real;
 static ew_process5_fn  g_touch_real;
 static ew_get_key_fn   g_get_key;
 static ew_get_touch_fn g_get_touch;
+static volatile long g_home_since_ms;     /* DJI's UI has been on its home screen since then; 0: it is not */
+static volatile int g_home_sym = -1;      /* the UI's symbols for it: -1 not looked up, 0 missing, 1 found */
+static volatile unsigned long g_home_calls;
 
 static void ig_log(const char *fmt, ...)
 {
@@ -189,10 +192,79 @@ static ew_process_fn ig_resolve(ew_process_fn *slot, const char *name,
     return f;
 }
 
+/* CoreGroup's Focus field, as Goggles 3's core.display reads it (device/core/display/display.c) */
+#define IG_GROUP_FOCUS 0x98
+#define IG_FOCUS_LOGS  24
+
+static void *volatile g_root;   /* the UI's root group */
+
+/* The UI asks this a few times a second (N3 01.00.0900: about 7), every time with its root. */
+__attribute__((visibility("default")))
+int CoreRoot__DoesNeedUpdate(void *root)
+{
+    static int (*real)(void *);
+    if (!real) real = (int (*)(void *))dlsym(RTLD_NEXT, "CoreRoot__DoesNeedUpdate");
+    __atomic_store_n(&g_root, root, __ATOMIC_RELAXED);
+    return real ? real(root) : 0;
+}
+
+/* DJI's home screen, found as on Goggles 3: the UI's root has its key focus on its DuOSDView
+ * child only there (its menu, panels and dialogs take the focus), and only there DJI's own
+ * cursor-key handler ignores LEFT (N3 01.00.0900: same symbols and offset, 24 views, 2026-12-17).
+ * UI thread, every round of its loop. The focus value is never dereferenced: it is compared with
+ * the root's children, so a different layout on another firmware reads as "not home". */
+static void ig_sample_home(void)
+{
+    static int (*count)(void *);
+    static void *(*at)(void *, int);
+    static void *vmt_osdview, *last_focus;
+    static unsigned logged;
+    void *root = __atomic_load_n(&g_root, __ATOMIC_RELAXED);
+    if (!root || !g_home_sym) return;
+    __atomic_add_fetch(&g_home_calls, 1, __ATOMIC_RELAXED);
+    if (g_home_sym < 0) {
+        count = (int (*)(void *))dlsym(RTLD_DEFAULT, "CoreGroup_CountViews");
+        at = (void *(*)(void *, int))dlsym(RTLD_DEFAULT, "CoreGroup_GetViewAtIndex");
+        vmt_osdview = dlsym(RTLD_DEFAULT, "__vmt_DuOSDView");
+        g_home_sym = count && at && vmt_osdview;
+        if (!g_home_sym) {
+            ig_log("home: UI symbols missing; LEFT opens the console in analog view only");
+            return;
+        }
+    }
+    void *focus = *(void **)((char *)root + IG_GROUP_FOCUS), *vmt = NULL;
+    int n = count(root);
+    for (int i = 0; i < n && i < 64 && !vmt; i++) {
+        void *v = at(root, i);
+        if (v && v == focus) vmt = *(void **)v;
+    }
+    long since = __atomic_load_n(&g_home_since_ms, __ATOMIC_RELAXED);
+    if ((vmt == vmt_osdview) != (since != 0))
+        __atomic_store_n(&g_home_since_ms, since ? 0 : ig_now_ms(), __ATOMIC_RELAXED);
+    if (focus != last_focus && logged < IG_FOCUS_LOGS) {   /* the first ones only: the log is never trimmed */
+        Dl_info di;
+        last_focus = focus;
+        logged++;
+        ig_log("home: focus -> %s (%d views)", vmt && dladdr(vmt, &di) && di.dli_sname ? di.dli_sname :
+               focus ? "not a view of the root" : "none", n);
+    }
+}
+
+/* For sdr-view's LEFT key: how long DJI's UI has been on its home screen, in ms; -1: it is not.
+ * The time matters: LEFT at the top of DJI's menu closes it, and sdr-view reads that same press
+ * from the kernel a little later, when the UI is already home. */
+__attribute__((visibility("default")))
+long odji_ui_home_ms(void)
+{
+    long since = __atomic_load_n(&g_home_since_ms, __ATOMIC_RELAXED);
+    return since ? ig_now_ms() - since : -1L;
+}
+
 __attribute__((visibility("default")))
 void EwBspKeyEventProcess(void *a, void *b, void *c, void *d)
 {
     __atomic_add_fetch(&g_key_calls, 1, __ATOMIC_RELAXED);
+    ig_sample_home();
     if (ig_check_suppress()) {
         __atomic_add_fetch(&g_suppressed, 1, __ATOMIC_RELAXED);
         /* Drain InputAgent's key queue so presses made while AnalG3N menu is
@@ -258,9 +330,9 @@ static void ig_write_state(void)
     FILE *f = fopen(IG_STATE, "w");
     if (!f) return;
     fprintf(f, "key_calls=%lu touch_calls=%lu suppressed=%lu drained=%lu forwarded=%lu "
-               "key_real=%d touch_real=%d flag=%d\n",
+               "key_real=%d touch_real=%d flag=%d home=%d home_sym=%d home_calls=%lu\n",
             g_key_calls, g_touch_calls, g_suppressed, g_drained, g_forwarded,
-            g_key_missing ? 0 : 1, g_touch_missing ? 0 : 1, ig_flag_on());
+            g_key_missing ? 0 : 1, g_touch_missing ? 0 : 1, ig_flag_on(), g_home_since_ms != 0, g_home_sym, g_home_calls);
     fclose(f);
 }
 
