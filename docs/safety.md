@@ -191,18 +191,20 @@ the manifest under `bundle/n3-analog/`.
 
 The receiver writes the following on the N3, only for firmware `01.00.0900` (build `29024`):
 
-- RAM mode: flat runtime files in `/vendor` (`s2_sdr_daemon`, `s2_usb3_ctl`, `die_probe`,
+- Install: flat runtime files in `/vendor` (`s2_sdr_daemon`, `s2_usb3_ctl`, `die_probe`,
   `libodji_loader.so`, `mod_*.so`), state and hooks under `/data/local/tmp/odji/`, shared
   memory under `/data/local/tmp/o/`, and a staging directory under `/data/dji/` removed after the
   install. The Sparrow2 radio firmware/hook and channel table live in the radio's RAM only, so a
   power-cycle restores the stock radio and boot; the `/vendor` runtime files stay until **Remove**.
-- Boot auto-start adds `/vendor/b.so`, `/vendor/odji_boot.sh` and replaces
+- Start at power-on adds `/vendor/b.so`, `/vendor/odji_boot.sh` and replaces
   `/vendor/lib64/gps.default.so` with a 14-byte `DT_NEEDED` patch (`/vendor/b.so`), accepted only
   when the stock file matches MD5 `3d16501de7a4ed0d7232eb4611dccd03` (patched
   `18512db0aee96d3ad6d94292423e35f3`). The stock file is downloaded to the browser and kept at
   `/data/dji/n3analog-backup/gps.default.so.stock`. **Remove** restores the stock file (or
   reconstructs it by the inverse patch when the backup is missing) and removes the boot files.
-  The boot kill switch `/data/local/tmp/odji/DISABLED` makes `b.so` do nothing at boot.
+  Turning it off sets the boot kill switch `/data/local/tmp/odji/DISABLED`: `b.so` does nothing
+  at boot. An install with the patch in place renews the boot files with the rest and leaves the
+  kill switch as it is.
 - `/system` is never written; no partition or radio flash is used. The write path for `/vendor`
   is the same two-domain path analog-n3 uses: root ADB remounts `/vendor` read-write, the stock
   `dji_blackbox` log-export handler in `dji_services` copies each verified stage file to a flat
@@ -267,6 +269,57 @@ on the preceding N3 build. The [new menu, filters and rendering changes](../mods
 were tested off-device. Host tests cover both docks, key sequences, stale readings, scan results,
 filter selection and pixel equality during incremental navigation. Physical input, image quality,
 recording, thermal behavior, cold boot and camera-to-eye latency still need an N3 bench test.
+
+**Radio, gestures and CLI on a physical N3 · 2026-12-17.** One N3 (`01.00.0900`) with an analog
+VTX on R1 at about 3 m, RAM install of the working tree:
+
+- **Tune lock.** After about every second radio bring-up none of the first tunes took (the picture
+  stayed snow at −95 dBm). The receiver now re-clocks and tunes again 3 s into the stream: 4 of 4
+  starts locked in 34 to 47 s at −57 to −62 dBm. A new bring-up remains as the bounded last resort.
+- **Receive gain.** The radio replaced the receiver's gain while the AGC sat at its top index
+  (25 to 30 dB lost). The receiver sends its gain again when the level reads below the receiver's
+  own noise (a third of the AGC's lower threshold), no longer every 2 s at the top index. On an
+  empty channel the level collapsed 19 times in 330 s with the 2 s rule and twice in 170 s with
+  the new one. The cost at flying distance is not measured.
+- **DC steps of the radio.** The radio re-programs its DC compensation every 0.5 ms: a pulse of
+  16 to 24 samples, then a new offset. The tracker took each one as about 0.1 ms of wrong DC,
+  seen as one-line streaks repeating every 1 ms. It now cuts the chunk around the pulse and
+  restarts both antennas behind it. Host simulation over 10 ring captures: FM error between the
+  antennas 6.65 codes rms before, 2.31 after, 2.19 with a look-ahead DC (carrier 145 to 370
+  counts, −62 to −71 dBm). On the N3 with the VTX at −50 dBm the new build held 60 fields/s,
+  10.7 ms decode and the same hook lag; two 0.9 s recordings showed 0.7 and 4.5 one-line streaks
+  a field and a 1 ms pattern of 3 to 4 % over the floor (recordings of the build before: 8 to
+  25 % at a similar gain, 79 to 161 % at −62 to −71 dBm). At that level the pulse is no larger
+  than the carrier and is not found, and the simulation shows no gain (2.35 before, 2.31 after):
+  a few short streaks remain. The weak-signal case is validated in simulation only.
+- **Timing.** 60 fields/s, 10.6 ms decode, 6 ms from decoded field to panel with the menu closed.
+- **Left opens the console** from DJI's home screen and over analog video; left inside DJI's menu
+  closed that menu and opened nothing; right then opened DJI's menu on the first push. Keys were
+  injected over USB, not pushed by hand. The home-screen check reads DJI's UI as Goggles 3 does.
+- **`./tg`** `adb`, `status`, `install`, `config`, `logs`, `doctor`, `dev shell`, `dev snap`,
+  `dev key` and `boot on` ran against the N3. `boot on` left `gps.default.so` at the patched MD5,
+  the stock copy on the goggles and in `out/n3-analog-backup/`, and `/vendor` read-only.
+  `start`, `stop`, `uninstall` and `boot off` did not run.
+- **Cold boot of the boot hook passed.** After a power-off and power-on the hook started in
+  `dji_services` within half a minute, started the decoder idle and the modded UI 5 s later, and
+  stayed in DJI O4. The owner opened the console with a push left. `/vendor` was read-only.
+- **Install and the power-on switch, CLI and web app.** With the patch in place `./tg install`
+  renewed the boot files with the rest and left boot start on. The web app's own transport
+  (ya-webadb over WebUSB and the shared root session) ran from Node against the N3: connect,
+  switch off and on (`DISABLED` created and removed), an install of 33 files in 16 s and the
+  receiver running again 12 s later, `/vendor` read-only. The page was not operated in a
+  browser, a first-time patch was not repeated over this transport, and no cold boot followed
+  this build's install.
+- **Goggles stopped answering once.** About a minute after the VTX was switched off, with the
+  goggles left in analog mode, the gain hunted, was sent again five times, and the radio dropped
+  off its internal USB link (`-108`). Five seconds later the goggles hung and needed a power
+  cycle. Radio registers had been read and written for debugging earlier in that run. Two runs
+  on the empty channel without such commands (330 s on the installed build, 170 s on the new one)
+  did not hang. The cause of the drop is unknown; the kernel log does not survive the power cycle.
+- **Not covered.** The goggles also restarted once earlier in the session, with the picture
+  breaking up for about 50 s before (sync losses, decode time up from 10.6 to 17 ms); the cause
+  is unknown. Longer idle on an empty channel, thermal behaviour, range and camera-to-eye latency
+  are untested.
 
 The boot hook patch is boot-critical: keep the downloaded backup and be prepared to restore the
 stock file or power-cycle. Analog-n3 itself reports live verification on `01.00.0900`; follow its

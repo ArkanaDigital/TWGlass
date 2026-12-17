@@ -10,8 +10,11 @@ The screenshots below are cropped host renders at native resolution with simulat
 
 ## Five-way controls
 
-- Press **OK** or hold **Up** for about one second to open the menu. The right rail has Home,
-  Mods, Logs and System. Press **OK** to enter. **Back** returns one level at a time.
+- As on Goggles 3, push the stick **left** to open the TWGlass menu and **right** for DJI's own
+  menu. Left works on DJI's home screen and over live analog video. Inside DJI's menu it keeps
+  its DJI meaning. In analog view **OK** also opens the menu, and holding **Up** for about one
+  second opens it anywhere. The right rail has Home, Mods, Logs and System. Press **OK** to
+  enter. **Back** returns one level at a time.
   System can move the rail to the left. The inward and outward directions mirror with it.
 - In DJI mode, **Home → Start Analog** opens the receiver. In analog mode the menu opens
   on **Band and channel**. Press **OK** for the quick bar.
@@ -47,7 +50,7 @@ The screenshots below are cropped host renders at native resolution with simulat
 | Search on open | Manual search only. N3 can report link even without video, so the console cannot reliably tell when an automatic scan would interrupt a picture. |
 | Temperature | Home and the rail show chip temperature, amber at 70 °C and red at 80 °C. Missing or expired data shows a dash. No separate panel temperatures, continuous video overlay alert or sound. |
 | Other mods | N3 has its own DVR, sounds, display, installed wallpapers, warnings, logs and telemetry. G3 recorder timing correction, PC Display, network and phone casting, album integration and web wallpaper upload are outside the N3 runtime. |
-| Shortcuts | The quick bar opens from Band and channel. Holding Up opens the console through the existing N3 input path. |
+| Shortcuts | Left opens the console from DJI's home screen and from analog video, as on G3. DJI's own menu (right) is not available over analog video: leave analog with Back first. The quick bar opens from Band and channel. |
 
 ## Host checks · 2026-12-17
 

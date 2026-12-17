@@ -48,13 +48,14 @@ Move left or right to select a control, use up or down to change it, then press 
 
 [N3 screenshots, G3 feature comparison and host timings](mods/analog/n3/README.md)
 
-- **Install receiver (RAM)** writes the flat runtime files to `/vendor` and state to
-  `/data/local/tmp/odji`, starts the modded UI and daemon now, and leaves the boot files alone; a
-  power-cycle returns to the stock boot and radio.
-- **Install + boot auto-start** also installs `/vendor/b.so` and `/vendor/odji_boot.sh` and patches
-  `/vendor/lib64/gps.default.so` (14 bytes, MD5-gated on the stock `01.00.0900` file). The stock
-  file is downloaded to your computer and kept on the goggles. **Remove** restores it; the **boot
-  kill switch** skips the boot hook without uninstalling. `/system` is never written.
+- **Install** (`./tg install`) writes the flat runtime files to `/vendor` and state to
+  `/data/local/tmp/odji` and starts the modded UI and daemon now. Start at power-on stays as it
+  was; while it is off, a power-cycle returns to the stock boot and radio.
+- **Start at power-on** (`./tg boot on`) also installs `/vendor/b.so` and `/vendor/odji_boot.sh`
+  and patches `/vendor/lib64/gps.default.so` (14 bytes, MD5-gated on the stock `01.00.0900` file).
+  The stock file is downloaded to your computer and kept on the goggles. Turning the switch off
+  (`./tg boot off`) sets the boot kill switch: the boot hook does nothing and everything stays
+  installed. **Remove** restores the stock file. `/system` is never written.
 - The decoder and browser preview also read the receiver's SHM3 feed at `/data/local/tmp/o/shm`.
   [N3 Analog safety and limits](docs/safety.md#n3-analog-receiver).
 
