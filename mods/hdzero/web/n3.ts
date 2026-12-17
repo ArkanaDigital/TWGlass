@@ -121,6 +121,8 @@ export async function stageN3Decoder(dev: AnalogDevice, exe: Uint8Array, live: b
     const hash = await sha256Hex(exe);
     if (!(await shOk(dev, `sha256sum ${shq(dir + "/decode")}`)).startsWith(hash))
       throw new Error("Decoder verification failed.");
+    // On N3, ADB sync can create the requested 0700 file as 0644.
+    await shOk(dev, `chmod 700 ${shq(dir + "/decode")}`);
     return { dir, cleanup };
   } catch (e) {
     await cleanup();
