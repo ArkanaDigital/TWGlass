@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -28,7 +29,7 @@ typedef struct {
     decoder worker;
     uint8_t *preview;
     hdz_mode_t first;
-    unsigned frames, published, resets;
+    unsigned frames, published, resets, packets, gaps;
     size_t pairs;
     hdz_n3_display_t display;
     uint64_t deadline, next, last_picture;
@@ -128,6 +129,7 @@ static int replay_iq(FILE *in, size_t remaining, format_t fmt, unsigned rate, hd
     int16_t iq[PAIRS * 2];
     struct iqp_frame_hdr h = *resume;
     size_t pairs = 0;
+    unsigned packets = 0, gaps = 0;
     hdz_resampler_t rs;
     if (hdz_resampler_init(&rs, rate, 0, band) < 0) return -1;
     iq_pipe_t p = { .fe = fe, .result = r, .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
@@ -153,6 +155,8 @@ static int replay_iq(FILE *in, size_t remaining, format_t fmt, unsigned rate, hd
             remaining -= sizeof h;
             int gap = h.lost || (h.fmt & IQP_FMT_PAUSE) ||
                       (pairs && (h.seq != next || IQP_FMT_ANT(h.fmt) != antenna));
+            ++packets;
+            gaps += gap;
             if (gap && !r->stream) {
                 fprintf(stderr, "HDZero replay: discontinuous IQ44 recording\n");
                 break;
@@ -189,7 +193,11 @@ static int replay_iq(FILE *in, size_t remaining, format_t fmt, unsigned rate, hd
     pthread_cond_signal(&p.cv);
     pthread_mutex_unlock(&p.mu);
     pthread_join(thread, NULL);
-    if (r->stream || !r->deadline) r->pairs += pairs;
+    if (r->stream || !r->deadline) {
+        r->pairs += pairs;
+        r->packets += packets;
+        r->gaps += gaps;
+    }
     if (!remaining || finished(r)) rc = 0;
 done:
     pthread_mutex_destroy(&p.mu);
@@ -404,6 +412,10 @@ int main(int argc, char **argv) {
     if (live && !(in = open_live(&fifo)))
         return fail(hdz_stop ? "N3 live setup cancelled" : "cannot start N3 live IQP stream");
     hdz_status_t status = {0};
+    // DJI's services keep the N3's four cores busy. At nice 0 the decoder fell
+    // behind the sample clock in some sessions and never caught up (bench
+    // 2026-12-17); the threads started below inherit the level Analog uses.
+    if (live) setpriority(PRIO_PROCESS, 0, -15);
     decoder_start(&r.worker);
     double start = now_ms();
     if (stream) r.deadline = hdz_mono_us() + N3_BENCH_MS * 1000u;
@@ -441,16 +453,20 @@ int main(int argc, char **argv) {
         fprintf(stderr, "HDZero replay: N3 presenter busy or unavailable\n");
         rc = r.busy;
     }
-    if (!rc && !probe) {
+    // A stream without a picture still reports what arrived, to tell a silent
+    // source from one that never locked.
+    if ((!rc || (stream && !r.frames && !hdz_stop)) && !probe) {
         double input_ms = (fmt == SYMBOLS ? (bytes / unit) * HDZ_T : r.pairs) * 1000.0 / rate;
         char evm[32] = "null";
         if (isfinite(status.evm_db)) snprintf(evm, sizeof evm, "%.2f", status.evm_db);
         printf("{\"width\":%d,\"height\":%d,\"mode\":\"%s\",\"frames\":%u,\"dropped\":%" PRIu64
-               ",\"published\":%u,\"resets\":%u,\"locked\":%s,\"evm_db\":%s,\"input_ms\":%.3f,\"decode_ms\":%.3f"
+               ",\"published\":%u,\"resets\":%u,\"packets\":%u,\"gaps\":%u,\"locked\":%s,\"evm_db\":%s"
+               ",\"cp\":%.4f,\"pilots\":%.4f,\"input_ms\":%.3f,\"decode_ms\":%.3f"
                ",\"track_us\":%" PRIu64 ",\"rot_us\":%" PRIu64 ",\"eq_us\":%" PRIu64 ",\"wait_us\":%" PRIu64 "}\n",
-               r.first.w, r.first.h, r.first.name, r.frames, status.dropped, r.published, r.resets,
-               status.locked ? "true" : "false", evm, input_ms, elapsed,
-               status.track_us, status.rot_us, status.eq_us, status.wait_us);
+               r.first.w, r.first.h, r.frames ? r.first.name : "", r.frames, status.dropped, r.published, r.resets,
+               r.packets, r.gaps, status.locked ? "true" : "false", evm,
+               isfinite(status.acq_cp) ? status.acq_cp : 0, isfinite(status.acq_pil) ? status.acq_pil : 0,
+               input_ms, elapsed, status.track_us, status.rot_us, status.eq_us, status.wait_us);
     }
     free(r.preview);
     return rc;
