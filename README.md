@@ -21,7 +21,7 @@ or push the joystick left from the home screen. [Preview the menu and reception 
 | Device setup | What runs | Requirements |
 |---|---|---|
 | Goggles 3 | TWGlass installer and on-device mods | Firmware `01.00.1600` |
-| [Goggles N3](docs/images/screenshots/n3.png) · experimental | Firmware check, USB debugging, internal analog receiver, [TWGlass console](mods/analog/n3/README.md), boot auto-start, standalone decoder and USB preview | Build `29024` (`01.00.0900`). Live analog video reported on one N3. The updated menu and filters have had host tests only. |
+| [Goggles N3](docs/images/screenshots/n3.png) · beta | Firmware check, USB debugging, internal analog receiver, [TWGlass console](mods/analog/n3/README.md), boot auto-start, standalone decoder and USB preview | Build `29024` (`01.00.0900`). Live analog video reported on one N3. The updated menu and filters have had host tests only. |
 | [Goggles 2](docs/images/screenshots/g2.png) · experimental | Root ADB, PC Display over stock DJI Virtual Flight | USB debugging from the site or `tg adb` writes the marker the boot reads (V01.05 only; DJI's updater then does not see the goggles). PC Display: desktop Chrome or Edge, H.264 encoding, USB data cable |
 
 On a stock N3 open **Firmware and USB debugging**. **Enable USB debugging** switches it
@@ -33,6 +33,8 @@ the decoder in temporary storage and checks synthetic NTSC and PAL signals. Test
 `.cs16` or `.phase8` recording, or a 10.24 or 15.36 MS/s [analog-n3](https://github.com/TamairNV/analog-n3) `.bbd` capture.
 These tests run without installing OpenN3Display. Leave the aircraft off for these checks.
 
+**Include HDZero with Analog FPV** adds the [N3 USB bench test](mods/hdzero/README.md#n3-live-receiver-bench-test).
+It runs for eight seconds at L4, 540p60 Narrow, on the CPU. Keep the aircraft disarmed.
 The separate [HDZero replay tool](mods/hdzero/README.md#n3-bench-replay)
 decodes recorded samples on N3 and can show the first frame through TWGlass.
 Live HDZero video on N3 is still under development. See the [N3 HDZero backlog](docs/hdzero-n3-backlog.md).
@@ -178,7 +180,7 @@ includes the interactive preview. See the [mod library](docs/images/screenshots/
 | [Sounds](mods/sounds) | Customize the button clicks (soft clicks, chimes, bubbles, wood, tick, or off) and the buzzer volume, for the clicks only or for every sound including warnings *(beta)*. |
 | [Aircraft List](mods/aircraft_list) | Hide aircraft you don't fly from the goggles' Select Aircraft list; pairing and switching stay as they are. |
 | [Analog FPV](mods/analog) | Analog 5.8 GHz video, received by the goggles' own radio: no receiver module, no PC *(beta)*. |
-| [HDZero FPV](mods/hdzero) | Optional receiver for Goggles 3 build 38460. L4 tested at 540p60 Narrow on CPU and 540p90 Wide on CPU and Sparrow2 DSP. CPU had fewer picture errors. Alpha, bench only. |
+| [HDZero FPV](mods/hdzero) | Optional receiver for Goggles 3 build 38460. L4 tested at 540p60 Narrow on CPU and 540p90 Wide on CPU and Sparrow2 DSP. CPU had fewer picture errors. Beta, bench only. |
 | [Screen Cast](mods/screencast) | Share the goggles' video with a PC over USB or a network (beta). |
 | [Network](mods/network) | Set up a Wi-Fi connection for supported mods (beta). |
 | [template](mods/template) | Minimal starter template for authoring new mods. |

@@ -89,7 +89,7 @@
             <span class="context">Device setup · {firmware.latest}</span>
             <h2>{app.needClick ? "Choose your goggles again" : connecting ? "Connecting…" : "Connect your goggles"}</h2>
           {:else if model === "zv300"}
-            <span class="context">Experimental · {targets.zv300.firmware}</span>
+            <span class="context">Beta · {targets.zv300.firmware}</span>
             <h2>{locked ? "Connecting…" : "Connect your goggles"}</h2>
           {:else}
             <span class="context">Experimental · USB 720p</span>

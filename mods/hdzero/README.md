@@ -1,6 +1,6 @@
 # HDZero FPV for TWGlass
 
-**Alpha, bench only.** This optional receiver targets DJI Goggles 3 (`zv902`) on
+**Beta, bench only.** This optional receiver targets DJI Goggles 3 (`zv902`) on
 firmware `01.00.1600`, build `38460`. [RAM bench tests](../../docs/safety.md#hdzero-fpv-on-goggles-3)
 confirmed CPU and DSP reception at 540p90 on L4. We also confirmed 540p60
 Narrow on the installed CPU receiver. The first supported Lowband channel
@@ -13,21 +13,21 @@ From the TWGlass root, with pnpm dependencies and the Android NDK installed,
 choose one build. Each includes the core modules and only the optional mods named.
 
 ```sh
-TG_VERSION_SUFFIX=hdzero-alpha ./tg dev build --only=hdzero
-TG_VERSION_SUFFIX=analog-hdzero-alpha ./tg dev build --only=analog,hdzero
+TG_VERSION_SUFFIX=hdzero-beta ./tg dev build --only=hdzero
+TG_VERSION_SUFFIX=analog-hdzero-beta ./tg dev build --only=analog,hdzero
 ```
 
 To preview the ZIP locally, substitute its path in this command.
 
 ```sh
-VITE_TG_SOURCE=preview VITE_TG_DEV=1 ./tg web --bundle=out/twglass-0.3.0-hdzero-alpha.zip
+./tg web --bundle=out/twglass-0.3.0-hdzero-beta.zip
 ```
 
-Enable **Developer mode** to see alpha mods and explicitly select **HDZero FPV**.
+The standard beta includes **HDZero FPV**. Select it in **Choose your mods**.
 For a bench session use **Just try it (until restart)** and leave boot start off.
 Other installed mods are hidden during a RAM session unless selected in this bundle.
-The standard build excludes HDZero. A full `--experimental` build includes
-all alpha mods and currently exceeds TWGlass's 3 MiB code budget.
+The complete G3 catalog exceeds the 3 MiB code budget. The installer stages
+only the selected mods and core services.
 
 ## On the goggles
 

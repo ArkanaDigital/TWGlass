@@ -112,7 +112,8 @@ qualifies; `./tg dev test --container` provides an executable tmpfs.
 [CI](../.github/workflows/ci.yml) runs on main and on pull requests. It checks the generated
 sources, runs the host and bridge tests, builds the Android bundle and checks the static site
 and service worker. The `bundle` and `site` artifacts are kept for 14 days. CI versions identify
-the revision with `dev-<commit>` or `pr-<number>-<commit>`.
+the revision with `beta-<commit>` on main pushes and `pr-<number>-<commit>` on pull requests.
+Manual builds and local builds from Git use `dev-<commit>` by default.
 
 [The public site](https://twglass.arkana.app/) follows successful pushes to `ArkanaDigital/TWGlass`
 on `main`. The server checks every two minutes. Both CI jobs must pass for the current commit.

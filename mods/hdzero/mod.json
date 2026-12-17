@@ -14,7 +14,7 @@
   },
   "platforms": { "zv902": "1.0.1600" },
   "default": false,
-  "maturity": "alpha",
+  "maturity": "beta",
   "capabilities": [
     "temporarily takes the internal radio away from DJI video and control links",
     "scans for HDZero and displays the selected channel, OSD and reception HUD",

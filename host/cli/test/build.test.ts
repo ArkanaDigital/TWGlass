@@ -47,7 +47,7 @@ test("a carried mod brings what it requires, experimental or not named by --only
 
 const hasGit = spawnSync("git", ["--version"]).status === 0;
 
-test("a build is <version>-dev-<commit> unless TG_VERSION_SUFFIX says otherwise", { skip: !hasGit && "no git" }, (t) => {
+test("main pushes publish beta, other builds stay dev and explicit suffixes take priority", { skip: !hasGit && "no git" }, (t) => {
   const root = mkdtempSync(join(tmpdir(), "tg-version-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(join(root, "package.json"), JSON.stringify({ version: "0.3.0" }));
@@ -56,14 +56,13 @@ test("a build is <version>-dev-<commit> unless TG_VERSION_SUFFIX says otherwise"
   git("init", "-q");
   git("commit", "-q", "--allow-empty", "-m", "x");
   const rev = git("rev-parse", "--short", "HEAD");
-  const saved = process.env.TG_VERSION_SUFFIX;
-  t.after(() => { if (saved === undefined) delete process.env.TG_VERSION_SUFFIX; else process.env.TG_VERSION_SUFFIX = saved; });
-  delete process.env.TG_VERSION_SUFFIX;
-  assert.equal(buildVersion(root), `0.3.0-dev-${rev}`);
-  process.env.TG_VERSION_SUFFIX = "none";
-  assert.equal(buildVersion(root), "0.3.0");
-  process.env.TG_VERSION_SUFFIX = "pr-7-abcdef1";
-  assert.equal(buildVersion(root), "0.3.0-pr-7-abcdef1");
+  const main = { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" };
+  assert.equal(buildVersion(root, {}), `0.3.0-dev-${rev}`);
+  assert.equal(buildVersion(root, main), `0.3.0-beta-${rev}`);
+  assert.equal(buildVersion(root, { ...main, GITHUB_EVENT_NAME: "workflow_dispatch" }), `0.3.0-dev-${rev}`);
+  assert.equal(buildVersion(root, { ...main, GITHUB_REF: "refs/heads/test" }), `0.3.0-dev-${rev}`);
+  assert.equal(buildVersion(root, { ...main, TG_VERSION_SUFFIX: "none" }), "0.3.0");
+  assert.equal(buildVersion(root, { ...main, TG_VERSION_SUFFIX: "pr-7-abcdef1" }), "0.3.0-pr-7-abcdef1");
 });
 
 test("N3 analog binary path rewrite keeps byte length and whole NUL strings only", () => {

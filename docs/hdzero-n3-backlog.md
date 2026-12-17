@@ -21,10 +21,15 @@ The test is limited to firmware 01.00.0900, build 29024.
 The G3 currently runs the tile build with CPU/Narrow. Commit `1ea61f0`
 also changes CPU Auto to try the other bandwidth after three seconds
 without lock or a new picture. That change has host coverage only.
-**Mods → HDZero FPV → RF Band** controls receiver bandwidth. Reopen the
-channel picker after changing it. The Quick Bar changes the channel group
-and number. G3 HDZero remains opt-in and absent from the standard public
-bundle. See [G3 build instructions](../mods/hdzero/README.md#build).
+G3 HDZero is opt-in in the beta picker. From the channel list, push
+**Left** to select CPU or DSP and Auto, Wide or Narrow.
+
+The [N3 web bench test](../mods/hdzero/README.md#n3-live-receiver-bench-test)
+uses the same CPU and Narrow path as the CLI. Test switching from Analog
+to the combined receiver and back on hardware. Check that boot and picture
+preferences survive. A separate N3 DSP receiver would need to feed HDZero
+symbols into the decoder and pass the same lock and recovery checks before
+offering the option. The existing Analog DSP processes FM.
 
 ## Reproduce the N3 work offline
 
@@ -41,8 +46,8 @@ The build produces `out/n3/hdzero-decode` and
 `out/n3/hdzero-receiver/manifest.json`. It does not install anything.
 Only `s2_ap_hook_cp.bin` and `s2_sdr_daemon` differed from the 34-file
 standard receiver in the bench comparison. The radio binary is 23,516
-bytes against the 24,576-byte build limit. The normal website still
-builds the standard N3 Analog receiver.
+bytes against the 24,576-byte build limit. The website ships both N3
+variants. Analog alone remains the default.
 
 For the optional end-to-end test, set `HDZ_TEST_540P60` to a generated
 15.36 MS/s little-endian CS16 Narrow test card lasting at least 205 ms.
