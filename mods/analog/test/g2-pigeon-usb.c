@@ -15,6 +15,7 @@
 #define DEVICE G2_USB_ROOT "/001/002"
 enum { FD = 35, N = G2_PIGEON_URBS };
 static struct usbdevfs_urb *pending[N];
+static int discovering;
 static int opened, claimed, claims, busy, submits, fail_at = -1, slot = -1, length = 4, hangup;
 static uint8_t desc[] = {
     18, 1, 0, 3, 0, 0, 0, 9, G2_PIGEON_VID & 255, G2_PIGEON_VID >> 8,
@@ -91,7 +92,9 @@ int __wrap_ioctl(int fd, unsigned long cmd, ...) {
     }
 }
 
+int __real_close(int fd);
 int __wrap_close(int fd) {
+    if (discovering) return __real_close(fd);
     assert(fd == FD && opened && !claimed);
     opened = 0;
     return 0;
@@ -106,7 +109,17 @@ int __wrap_poll(struct pollfd *p, nfds_t n, int ms) {
 int main(int argc, char **argv) {
     const int8_t *buf = NULL;
     assert(argc == 2);
-    if (!strcmp(argv[1], "identify")) {
+    if (!strncmp(argv[1], "find-", 5)) {
+        discovering = 1;
+        char path[sizeof(DEVICE)] = "old";
+        assert(pigeon_find(path, sizeof path - 1) == -1 && errno == ENAMETOOLONG && !path[0]);
+        int rc = pigeon_find(path, sizeof path);
+        if (!strcmp(argv[1], "find-one"))
+            assert(!rc && !strcmp(path, G2_USB_ROOT "/002/123"));
+        else
+            assert(rc == -1 && !path[0] && errno == (!strcmp(argv[1], "find-many") ? EBUSY : ENODEV));
+        assert(!opened && !claims);
+    } else if (!strcmp(argv[1], "identify")) {
         assert(pigeon_open(G2_USB_ROOT "/../002") == -1);
         assert(pigeon_open(DEVICE "/extra") == -1);
         const unsigned bad[] = {8, 10, 20, 29, 30, 38, 39};

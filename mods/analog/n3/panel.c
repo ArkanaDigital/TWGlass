@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 #ifdef __ANDROID__
@@ -64,8 +65,9 @@ static int8_t plane = -1;
 static int ion_started;
 static atomic_uint returned;
 static unsigned submitted;
-static uint64_t deadline;
 static const char *failure;
+#ifndef G2_SCREEN
+static uint64_t deadline;
 static volatile sig_atomic_t stop;
 
 static void cancel(int sig) { (void)sig; stop = 1; }
@@ -75,6 +77,7 @@ static uint64_t now_ms(void) {
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
+#endif
 
 static int recycle(void *inst, int8_t id, void *frame, void *user) {
     (void)inst; (void)user;
@@ -86,7 +89,15 @@ static int recycle(void *inst, int8_t id, void *frame, void *user) {
 }
 
 static const char *open_panel(void) {
-#ifdef __ANDROID__
+#ifdef G2_SCREEN
+    char value[PROP_VALUE_MAX];
+    if (!__system_property_get("ro.product.device", value) &&
+        !__system_property_get("ro.product.name", value)) return "MODEL";
+    const char *id = !strncasecmp(value, "e3t", 3) && value[3] && strchr(" _-", value[3])
+                   ? value + 4 : value;
+    if (strcasecmp(id, G2_MODEL) || !__system_property_get("ro.build.version.incremental", value) ||
+        strcmp(value, G2_BUILD)) return "MODEL";
+#elif defined(__ANDROID__)
     char value[PROP_VALUE_MAX];
     if (!__system_property_get("ro.product.device", value) ||
         (strcmp(value, "e3t_zv300") && strcmp(value, "zv300")) ||
@@ -178,30 +189,48 @@ static const char *submit(buffer_t *b, const uint8_t *src, unsigned rows) {
     return NULL;
 }
 
+static int present_frame(const uint8_t *nv12, unsigned rows, int live) {
+    buffer_t *b = &buffers[submitted % 3];
+    if (atomic_load(&b->queued)) { failure = "STALLED"; return 1; }
+    failure = submit(b, live || !b->pixels ? nv12 : NULL, rows);
+    return failure != NULL;
+}
+
 int panel_present(const uint8_t *nv12, unsigned rows, int live) {
+    if (failure) return 1;
     if (rows != 240 && rows != 288) { failure = "NO_SIGNAL"; return 1; }
     if (!display) {
+#ifndef G2_SCREEN
         signal(SIGTERM, cancel);
         signal(SIGINT, cancel);
         signal(SIGHUP, cancel);
         deadline = now_ms() + N3_BENCH_MS;
+#endif
         failure = open_panel();
         if (failure) return 1;
     }
+#ifdef G2_SCREEN
+    // The G2 receiver owns cancellation and signal-loss timing.
+    (void)live;
+    return present_frame(nv12, rows, 1);
+#else
     // Replay an immutable recording at preview cadence. Never repeat a live field.
     while (!stop && now_ms() < deadline) {
-        buffer_t *b = &buffers[submitted % 3];
-        if (atomic_load(&b->queued)) { failure = "STALLED"; return 1; }
-        failure = submit(b, live || !b->pixels ? nv12 : NULL, rows);
-        if (live || failure) return failure != NULL;
+        int rc = present_frame(nv12, rows, live);
+        if (live || rc) return rc;
         usleep(N3_CAPTURE_MS * 1000);
     }
     return live;
+#endif
 }
 
 int panel_finish(int status, int live) {
+#ifdef G2_SCREEN
+    (void)live;
+#else
     if (!submitted && !failure) failure = "INPUT";
     if (live && status && !failure && !stop && now_ms() < deadline) failure = "ENDED";
+#endif
     uint32_t zero = 0;
     const char *error = NULL;
     if (plane >= 0 && hal.display_release_plane(display, plane)) error = "release";
@@ -209,7 +238,12 @@ int panel_finish(int status, int live) {
     if (dev && hal.device_close(dev) && !error) error = "device";
     if (ion_started && hal.device_stop(ion, &zero) && !error) error = "stop";
     if (ion && hal.device_close(ion) && !error) error = "ion";
+#ifdef G2_SCREEN
+    // The G2 USB stream carries only binary fields, including on shutdown.
+    return failure || error ? 4 : status;
+#else
     printf("PANEL %s frames=%u cycles=%u cleanup=%s\n", failure ? failure : "OK", submitted,
            atomic_load(&returned), error ? error : "ok");
     return failure || error ? 4 : 0;
+#endif
 }

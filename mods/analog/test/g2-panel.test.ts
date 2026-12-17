@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { g2AnalogFlags } from "#core/g2analog.ts";
@@ -9,6 +10,7 @@ import { tmpDir } from "../../../host/leftovers.ts";
 import { ccSanitized, linuxC } from "../../../host/testing.ts";
 import { setTimeout as wait } from "node:timers/promises";
 import { fmPattern } from "./fm-pattern.ts";
+import { radioInputs } from "../web/g2install.ts";
 
 const { test, before, after } = linuxC;
 const dir = tmpDir("tw-g2-panel-");
@@ -17,15 +19,35 @@ const { rate, lumaRate, usbRoot, canvas, command, status } = targets.zv900.analo
 
 before(() => ccSanitized(bin, "mods/analog/g2/receiver.c", [
   "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-O3", "-DCVBS_OUT_YUV",
-  ...g2AnalogFlags(), "-UG2_DIR", `-DG2_DIR=${JSON.stringify(dir)}`,
+  ...g2AnalogFlags(), "-UG2_DIR", `-DG2_DIR=${JSON.stringify(dir)}`, "-UG2_SOURCE", `-DG2_SOURCE=${JSON.stringify(join(dir, "absent"))}`,
   "mods/analog/g2/canvas.c", "mods/analog/view/fm_cvbs_demod.c", "mods/analog/test/g2-panel.c",
 ], ["-lm"]));
 after(() => rmSync(dir, { recursive: true, force: true }));
 
+test("G2 discovery does not need a stream, a display or an OpenDJI directory", () => {
+  const r = spawnSync(bin, ["radio"], { encoding: "utf8" });
+  assert.equal(r.status, 0);
+  assert.deepEqual(radioInputs(r.stdout), { pigeon: true, ambiguous: false, sdr: false, rate: 0, min: 0, max: 0 });
+  assert.equal(existsSync(join(dir, canvas)), false);
+});
+
+test("G2 reports no lock before data and acknowledges a web Stop without starting the display", async () => {
+  const child = spawn(bin, ["preview", "--pigeon", join(usbRoot, "001/003")], { timeout: 5000 });
+  const closed = once(child, "close");
+  let text = "";
+  for await (const data of child.stdout) {
+    text += data;
+    if (text === "NONE") child.stdin.write(Uint8Array.of(1));
+  }
+  assert.deepEqual(await closed, [0, null]);
+  assert.match(text, /^(NONE)+DONE$/);
+  assert.equal(existsSync(join(dir, canvas)), false);
+});
+
 test("G2 panel receives Pigeon NTSC, clears on a stall, locks PAL and blanks on SIGTERM", () => {
   for (const hz of [rate, lumaRate]) {
     const input = Buffer.concat([false, true].map(pal => fmPattern(pal, hz, 200 * rate / hz)));
-    const args = ["panel", "--pigeon", join(usbRoot, "001/002")];
+    const args = ["panel", "--pigeon", "auto"];
     if (hz === lumaRate) args.push("--7m68");
     const r = spawnSync(bin, args, { input, encoding: "utf8", timeout: 10000 });
     assert.ifError(r.error);

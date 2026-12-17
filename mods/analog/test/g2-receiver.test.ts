@@ -6,7 +6,7 @@ import { targets } from "#core/targets.ts";
 import { g2AnalogFlags } from "#core/g2analog.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
 import { ccSanitized, linuxC } from "../../../host/testing.ts";
-import { pattern } from "../web/decoder.ts";
+import { pattern, previewFields, verifyPattern } from "../web/decoder.ts";
 import { fmPattern } from "./fm-pattern.ts";
 
 const { test, before, after } = linuxC;
@@ -103,6 +103,25 @@ test("Pigeon rejects incomplete samples, carriers and conflicting sources", () =
   for (const args of [["check", "--7m68"], ["panel", "--fms8"], ["probe", "--fms8"],
     ["check", "--pigeon", "/dev/null", "--fms8"], ["-d", "--freq", "6000", "/dev/null"]])
     assert.equal(spawnSync(bin, args).status, 2, args.join(" "));
+});
+
+test("G2 sends complete NV12 previews to the web and reports the end of sample input", async () => {
+  for (const pal of [false, true]) {
+    const input = fmPattern(pal, pigeon.rate, 300);
+    const r = spawnSync(bin, ["preview", "--fms8"], { input, timeout: 10000, maxBuffer: 4000000 });
+    assert.ifError(r.error);
+    assert.equal(r.status, 3);
+    const chunks = async function*() {
+      for (let at = 0; at < r.stdout.length; at += 8191) yield r.stdout.subarray(at, at + 8191);
+    };
+    let frames = 0;
+    await assert.rejects(async () => {
+      for await (const frame of previewFields(chunks(), "G2")) {
+        if (frame) { verifyPattern(frame, pal); frames++; }
+      }
+    }, /No sample stream/);
+    assert.ok(frames > 0);
+  }
 });
 
 test("G2 rejects wideband noise at every candidate sample rate", () => {

@@ -49,7 +49,7 @@ export function decodedField(bytes: Uint8Array) {
 }
 
 // ADB can split a header or coalesce fields. Only buffer one bounded picture.
-export async function* previewFields(stream: AsyncIterable<Uint8Array>) {
+export async function* previewFields(stream: AsyncIterable<Uint8Array>, model: "N3" | "G2" = "N3") {
   const header = new Uint8Array(4);
   let packet = header, used = 0;
   for await (const chunk of stream) {
@@ -60,6 +60,15 @@ export async function* previewFields(stream: AsyncIterable<Uint8Array>) {
       offset += count;
       if (used !== packet.length) continue;
       if (packet === header) {
+        if (model === "G2") {
+          const tag = new TextDecoder().decode(header);
+          if (tag === "DONE") return;
+          if (tag === "GONE") throw new Error("No sample stream. Check the radio input.");
+          if (tag === "HAL!") throw new Error("Goggles display unavailable. Try browser preview.");
+          if (tag === "TUNE") throw new Error("The SDR did not accept the selected frequency.");
+          if (tag === "REST") throw new Error("Could not restore the original SDR frequency. Check the receiver.");
+          if (!["NONE", "NTSC", "PAL "].includes(tag)) throw new Error("Cannot start the G2 receiver. Check the input and USB access.");
+        }
         const rows = fieldHeight(header);
         if (rows) {
           packet = new Uint8Array(4 + fieldBytes(rows));
@@ -75,6 +84,7 @@ export async function* previewFields(stream: AsyncIterable<Uint8Array>) {
     }
   }
   if (used) throw new Error("Incomplete frame transfer.");
+  if (model === "G2") throw new Error("G2 stopped without confirmation. Check the radio and display.");
 }
 
 // Synthetic FM CVBS, two luminance levels, interlaced half-lines as in video_test.c.

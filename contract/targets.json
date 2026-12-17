@@ -128,9 +128,19 @@
     "analog": {
       "source": "/dev/swradio0",
       "rates": [7680000, 15360000, 20000000],
+      "receiver": {
+        "prefix": "/data/local/tmp/twglass-g2-",
+        "abi": "arm64-v8a", "minSdk": 28,
+        "previewMs": 200, "stopMs": 3500, "rfTuner": 1,
+        "panel": {
+          "incremental": "19109", "ion": "/dev/ion0", "display": "/dev/dji_display",
+          "width": 1920, "height": 1080, "plane": 4, "benchMs": 8000
+        }
+      },
       "pigeon": {
         "bundle": "bundle/g2-pigeon",
         "usbRoot": "/dev/bus/usb",
+        "sysfs": "/sys/bus/usb/devices",
         "vid": 11427, "pid": 20482, "interface": 10, "endpoint": 139,
         "transferBytes": 15360, "transfers": 16,
         "rate": 15360000, "lumaRate": 7680000, "gapMs": 20, "startupMs": 60000,

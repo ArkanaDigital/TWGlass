@@ -10,6 +10,12 @@
 
 static int waiting;
 
+int pigeon_find(char *path, size_t size) {
+    assert(size >= sizeof(G2_USB_ROOT "/001/002"));
+    strcpy(path, G2_USB_ROOT "/001/002");
+    return 0;
+}
+
 int pigeon_open(const char *path) {
     if (!strcmp(path, G2_USB_ROOT "/001/003")) {
         waiting = 1;

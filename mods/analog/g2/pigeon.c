@@ -2,11 +2,14 @@
 /* Receive an already running stream as in LAP87/OpenDJI's
  * sdr/pigeon_sdr_daemon.c. usbfs requires O_RDWR even for bulk IN. */
 #include "pigeon.h"
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/usb/ch9.h>
 #include <linux/usbdevice_fs.h>
 #include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
@@ -19,6 +22,53 @@ static unsigned head;
 static struct usbdevfs_urb urbs[G2_PIGEON_URBS];
 static int8_t buffers[G2_PIGEON_URBS][G2_PIGEON_BYTES] __attribute__((aligned(4096)));
 static enum { FREE, PENDING, READY, BORROWED } state[G2_PIGEON_URBS];
+
+static int attribute(int dev, const char *name, int base) {
+    int attr = openat(dev, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    if (attr < 0) return -1;
+    char s[7];
+    ssize_t n = read(attr, s, sizeof s - 1);
+    close(attr);
+    if (n <= 0) return -1;
+    if (s[n-1] == '\n') --n;
+    s[n] = 0;
+    if (base == 16 ? n != 4 : n < 1 || n > 3) return -1;
+    if (strspn(s, base == 16 ? "0123456789abcdefABCDEF" : "0123456789") != (size_t)n) return -1;
+    return (int)strtol(s, NULL, base);
+}
+
+int pigeon_find(char *path, size_t size) {
+    if (!path || !size) { errno = EINVAL; return -1; }
+    path[0] = 0;
+    if (size < sizeof(G2_USB_ROOT "/000/000")) { errno = ENAMETOOLONG; return -1; }
+    DIR *devices = opendir(G2_USB_SYS);
+    if (!devices) { if (errno == ENOENT) errno = ENODEV; return -1; }
+    int bus = 0, addr = 0, error = 0;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(devices);
+        if (!entry) { error = errno; break; }
+        /* USB device entries are symlinks. Skip interface entries (1-2:1.0). */
+        if (entry->d_name[0] == '.' || strchr(entry->d_name, ':')) continue;
+        int dev = openat(dirfd(devices), entry->d_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dev < 0) continue;
+        if (attribute(dev, "idVendor", 16) == G2_PIGEON_VID &&
+            attribute(dev, "idProduct", 16) == G2_PIGEON_PID) {
+            int b = attribute(dev, "busnum", 10), a = attribute(dev, "devnum", 10);
+            if (b > 0 && a > 0) {
+                if (bus) error = EBUSY;
+                bus = b;
+                addr = a;
+            }
+        }
+        close(dev);
+        if (error) break;
+    }
+    closedir(devices);
+    if (error || !bus) { errno = error ? error : ENODEV; return -1; }
+    snprintf(path, size, G2_USB_ROOT "/%03d/%03d", bus, addr);
+    return 0;
+}
 
 static int device_path(const char *path) {
     static const char prefix[] = G2_USB_ROOT "/";

@@ -1,16 +1,45 @@
 # Goggles 2 internal analog bench
 
 The experimental receiver for DJI Goggles 2 (ZV900) uses TWGlass's N3
-FM-S8 decoder with the internal Pigeon stream. TWGlass has tested it with
-synthetic video only. Keep it on the bench. The G3 installer, N3 receiver
-and PC Display remain separate.
+FM-S8 decoder with the internal Pigeon stream. The web app installs one
+standalone receiver with a browser preview and a VIDEO0 client. Only
+synthetic video has been tested. Keep it on the bench.
 
 This model is distinct from DJI FPV Goggles V2. [DJI's compatibility
 note](https://support.dji.com/help/content?customId=01700007228&documentType=&lang=en&paperDocType=ARTICLE&re=US&spaceId=17)
 rules out analog input on stock Goggles 2. Virtual Flight takes H.264
 video and cannot supply the receiver's radio samples.
 
-## OpenDJI Pigeon input
+## Install from the web app
+
+Use an NDK build of TWGlass in desktop Chrome or Edge. Connect Goggles 2
+with USB debugging already authorized. The app checks the model, ARM64 ABI,
+Android API level (28 or newer), build and file locking support. It does
+not change the USB mode. A standard `flock` or BusyBox with `flock` is required.
+
+1. Open **Goggles 2 → Analog → Connect for analog**.
+2. Choose **Install & test receiver**. TWGlass verifies the file hash,
+   runs the synthetic decoder test and publishes the executable in temporary
+   storage. There is no separate display package or boot service.
+3. **Check inputs** lists the local platform SDR and any unique Pigeon
+   candidate. A Pigeon stream must already be active. Choose its current
+   rate. If an SDR driver reports a supported RF tuner, an optional whole
+   MHz setting applies to that input only. Leave it empty to keep the channel.
+4. Use **Preview** to check live video in the browser. On Android build
+   19109, **Test display** submits a moving white bar to VIDEO0 for eight
+   seconds without needing a radio. Only confirm visibility if both eyes
+   show movement and the normal UI returns. This enables **Show on goggles**
+   for this session. If the stock UI covers the picture, leave the box clear.
+5. Keep the tab and cable connected. **Stop** requests a clean shutdown.
+   Wait for confirmation before **Disconnect** or **Remove receiver**.
+   Removal checks the current build's hash and refuses an active reader.
+
+The web receiver runs independently of OpenDJI's launcher and canvas.
+The stock radio producer remains an open [hardware prerequisite](../../../docs/analog-g2-backlog.md).
+Neither a successful USB probe nor a submitted display frame confirms
+reception on a physical unit.
+
+## Pigeon compatibility
 
 [OpenDJI](https://github.com/LAP87/OpenDJI/pull/68) reported NTSC video from
 the G2 radio. The [first bench report](https://github.com/LAP87/OpenDJI/blob/c27c5437934d34f22fd5c3caf79d50cf0c5248a7/docs/g2-analog.md)
@@ -18,9 +47,8 @@ covered one unit with radio image 10.00.81.84 and measured 4 to 10 frames
 per second. Its [follow-up](https://github.com/LAP87/OpenDJI/pull/69)
 added a full-screen display path and a lower sample rate. TWGlass follows
 the [OpenDJI receiver interface](https://github.com/LAP87/OpenDJI/blob/c27c5437934d34f22fd5c3caf79d50cf0c5248a7/sdr/pigeon_sdr_daemon.c).
-It requires a compatible OpenDJI session with the radio producer and display
-configured separately. The receiver cannot start analog reception on stock
-firmware. It includes no radio image, channel control, display hook or installer.
+TWGlass needs a compatible FM-S8 source. It cannot activate analog mode
+on the stock Pigeon radio and includes no radio image or display hook.
 
 Build the ARM64 Android receiver with the Android NDK.
 
@@ -29,10 +57,10 @@ Build the ARM64 Android receiver with the Android NDK.
 ```
 
 The output is `out/g2/pigeon_sdr_daemon`. A web build with the NDK also offers
-the same file and its SHA-256 in **Goggles 2 → Analog receiver · Bench test**.
+the same file and its SHA-256 in **Goggles 2 → Analog → Manual download**.
 Downloading it does not change the goggles.
 
-Use a single reader. In a prepared session the binary takes the place of
+Use a single reader. In an existing OpenDJI session the binary can also take the place of
 OpenDJI's host receiver. Its launcher form is
 `-d --ntsc --freq 5804 USB_DEVICE`, with `--pal` or `--auto` for other sources.
 The frequency is reported as metadata only. The reader acknowledges startup
@@ -109,7 +137,10 @@ The path is a hypothesis. A missing node leaves other driver designs untested.
 The input must already be tuned and support read-only capture of CU8, CS8 or
 CU16LE at 7.68, 15.36 or 20 MS/s. These are test rates. At 15.36 MS/s the raw
 input alone requires 30.72 MB/s for CU8 and 61.44 MB/s for CU16LE. This V4L2 path
-rejects USB SDRs, never sets radio parameters and does not change firmware.
+rejects USB SDRs. These commands leave the radio settings alone. Only
+the explicit `--tune` option for web preview or screen mode requests an RF
+change on a compatible platform SDR. Normal shutdown restores the exact
+original driver value and reads it back.
 
 ## Evidence still needed
 

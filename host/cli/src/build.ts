@@ -10,7 +10,7 @@ import { BUNDLE_SCHEMA, sha256Hex, writeBundle, type BundleMeta, type BundleMod,
 import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import targets from "../../../contract/targets.json" with { type: "json" };
-import { g2AnalogFlags } from "../../core/src/g2analog.ts";
+import { g2AnalogFlags, g2ScreenFlags } from "../../core/src/g2analog.ts";
 import { n3HDZeroSources, prepareHDZero } from "./hdzero.ts";
 import { gen, genMod, MOD_CONTRACT } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
@@ -101,14 +101,17 @@ export function buildG2Analog(root: string, viewer: boolean, android = false) {
   const tc = ndk && toolchain(ndk);
   const dir = join(root, "mods/analog");
   const dst = join(root, "out/g2", android ? "pigeon_sdr_daemon" : viewer ? "twglass-g2-view" : "twglass-g2-check");
+  const notices = [join(dir, "view/LICENSE.OpenDJI")];
+  if (android) notices.push(join(root, "host/web/static/OpenN3Display-MIT.txt"));
   mkdirSync(dirname(dst), { recursive: true });
   const flags = viewer ? execFileSync("pkg-config", ["--cflags", "--libs", "sdl2"], { encoding: "utf8" })
     .trim().split(/\s+/) : tc ? [tc.target, "-fPIE", "-pie", "-fstack-protector-strong",
       "-Wl,-z,relro,-z,now", "-D_FORTIFY_SOURCE=2", "-Wl,--build-id=none"] : ["-static"];
   run(tc ? tc.cc : process.env.CC || "cc", ["-O3", "-std=gnu11", "-Wall", "-Wextra", "-DCVBS_OUT_YUV",
     ...g2AnalogFlags(),
-    `-DG2_NOTICE=${JSON.stringify(readFileSync(join(dir, "view/LICENSE.OpenDJI"), "utf8"))}`,
+    `-DG2_NOTICE=${JSON.stringify(notices.map(path => readFileSync(path, "utf8")).join("\n"))}`,
     join(dir, "g2/receiver.c"), join(dir, "g2/pigeon.c"), join(dir, "g2/canvas.c"), join(dir, "view/fm_cvbs_demod.c"),
+    ...(android ? [...g2ScreenFlags(), join(dir, "g2/screen.c"), join(dir, "n3/panel.c"), "-ldl"] : []),
     ...(viewer ? ["-DG2_SDL", join(dir, "g2/display.c")] : []), ...flags, "-lm", "-o", dst]);
   if (tc) {
     run(tc.strip, ["--strip-all", dst]);

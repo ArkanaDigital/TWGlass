@@ -517,7 +517,7 @@ binary or extracted file is included.
 https://github.com/LAP87/OpenDJI/blob/main/tools/duml/exp_blackbox_rce.py
 
 ===================================================================
-OpenN3Display (mods/analog/n3/nv12.h, mods/analog/web/n3.ts, host/core/src/persist.ts)
+OpenN3Display (mods/analog/n3/nv12.h, mods/analog/n3/panel.c, mods/analog/web/n3.ts, host/core/src/persist.ts)
 ===================================================================
 Copyright (c) 2026 OpenN3Display Contributors
 Adapted ADB readiness polling and firmware normalization for the authorized
@@ -532,8 +532,9 @@ stock `upgrade_test` trigger and sets the USB configuration after each boot. TWG
 its own script and tag from the contract; the MIT notice is in host/web/static/OpenN3Display-MIT.txt.
 
 Adapted the BT.601 matrix and NEON chroma averaging from n3_analog_disp.c
-for unscaled NV12 over USB. The MIT notice is in host/web/static/OpenN3Display-MIT.txt
-and in the standalone N3 Android executable.
+for unscaled NV12 over USB, and its VIDEO0 interface for the N3 and G2
+display clients. The MIT notice is in host/web/static/OpenN3Display-MIT.txt
+and in the standalone N3 and G2 Android executables.
 https://github.com/nitinbngowda/OpenN3Display/blob/016d653b10208eb74a65771df4c1348b0698a79f/device/analog-sdr/n3_analog_disp.c
 
 ===================================================================

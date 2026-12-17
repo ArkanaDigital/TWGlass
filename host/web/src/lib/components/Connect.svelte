@@ -92,8 +92,8 @@
             <span class="context">Beta · {targets.zv300.firmware}</span>
             <h2>{locked ? "Connecting…" : "Connect your goggles"}</h2>
           {:else}
-            <span class="context">Experimental · USB 720p</span>
-            <h2>PC Display</h2>
+            <span class="context">Experimental · USB</span>
+            <h2>Goggles 2</h2>
           {/if}
         </div>
       </div>

@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/* G2 bench receiver. The sample producer and channel are set externally. */
+/* G2 bench receiver. Pigeon supplies FM increments on a preselected channel. */
 #include "canvas.h"
 #include "pigeon.h"
+#include "tuner.h"
+#include "nv12.h"
+#ifdef G2_SCREEN
+#include "screen.h"
+#endif
 #include "../view/fm_cvbs_demod.h"
 #include "../view/video.h"
 #include "../view/sdr_read.h"
@@ -14,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/file.h>
 #include <time.h>
 #include <unistd.h>
 #ifdef __ANDROID__
@@ -149,7 +155,60 @@ static int frame(void) {
     return 0;
 }
 
-enum output { CHECK, FRAME, VIEW, PANEL };
+enum output { CHECK, FRAME, VIEW, PANEL, PREVIEW, SCREEN };
+
+/* Use the N3 preview wire format. Only accept a picture once it has also
+ * reached VIDEO0 when the operator requested the goggles' display. */
+static int preview(int ready) {
+    if (!ready) return fwrite("NONE", 1, 4, stdout) != 4 || fflush(stdout);
+    size_t bytes = CVBS_OUT_W * video.out_h * 3 / 2;
+    g2_nv12(picture, &video);
+    return fwrite(video.out_h == 240 ? "NTSC" : "PAL ", 1, 4, stdout) != 4 ||
+           fwrite(picture, 1, bytes, stdout) != bytes || fflush(stdout);
+}
+
+/* The browser sends a byte on Stop. Release the device before closing the
+ * stream so the browser can distinguish graceful shutdown from a cable loss. */
+static int web_stop(void) {
+    struct pollfd p = { .fd = STDIN_FILENO, .events = POLLIN };
+    return poll(&p, 1, 0) > 0 && p.revents;
+}
+
+#ifdef G2_SCREEN
+static int screen_test(void) {
+    video.out_h = 240;
+    memset(video.out_c, 128, sizeof video.out_c);
+    uint64_t start = now_ms();
+    for (unsigned n = 0; !stopping && now_ms() - start < N3_BENCH_MS; n++) {
+        unsigned x = n * 12 % (CVBS_OUT_W - 64);
+        for (int y = 0; y < video.out_h; y++) {
+            memset(video.out_y[y], 16, CVBS_OUT_W);
+            memset(video.out_y[y] + x, 235, 64);
+        }
+        if (screen_show(&video)) return screen_close(4);
+        usleep(G2_PREVIEW_MS * 1000);
+    }
+    return screen_close(stopping ? 3 : 0);
+}
+#endif
+
+/* A matching USB address is a candidate only. No interface is claimed
+ * during discovery and no frequency is set by this command. */
+static int radio(void) {
+    char path[sizeof(G2_USB_ROOT "/000/000")];
+    const char *usb = !pigeon_find(path, sizeof path) ? "FOUND" : errno == EBUSY ? "MULTIPLE" : "NONE";
+    int fd = open(G2_SOURCE, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    struct v4l2_sdr_format fmt = {0};
+    unsigned rate = 0;
+    const char *state = sdr_check(fd, &fmt, G2_MAX_BUFFER, &rate);
+    if (rate && !accepts(rate)) state = "RATE";
+    struct g2_tuner tuner = {0};
+    int can_tune = !strcmp(state, "READY") && !g2_tuner_read(fd, &tuner);
+    printf("PIGEON=%s SDR=%s RATE=%u RF=%u-%u\n", usb, state, rate,
+           can_tune ? tuner.min_mhz : 0, can_tune ? tuner.max_mhz : 0);
+    if (fd >= 0) close(fd);
+    return 0;
+}
 
 /* OpenDJI starts the host reader before starting the sample producer. Only
  * acknowledge -d once the child owns the USB interface and the display file. */
@@ -209,24 +268,32 @@ static int status_file(int active, unsigned fields, uint64_t bytes, uint64_t ela
     return -1;
 }
 
-static void lose_signal(enum output out, unsigned rate, int color) {
+static int lose_signal(enum output out, unsigned rate, int color) {
     if (out == PANEL) canvas_publish(NULL);
 #ifdef G2_SDL
     if (out == VIEW) display_clear();
 #endif
+#ifdef G2_SCREEN
+    if (out == SCREEN && screen_show(NULL)) return 4;
+#endif
     reset(rate, color);
+    if ((out == PREVIEW || out == SCREEN) && preview(0)) return 6;
+    return 0;
 }
 
 static int receive(int fd, const struct v4l2_sdr_format *fmt, unsigned rate, enum output out, int usb) {
-    const int fm = !fmt, live = out == VIEW || out == PANEL;
+    const int web = out == PREVIEW || out == SCREEN;
+    const int fm = !fmt, live = out == VIEW || out == PANEL || web;
     const int color = !fm || rate != G2_LUMA_RATE;
     unsigned stride = fm ? 1 : fmt->pixelformat == V4L2_SDR_FMT_CU16LE ? 4 : 2;
     unsigned ntsc = 0, pal = 0, last_fields = 0;
     uint64_t count = 0, last_frame = 0, last_input = now_ms();
     uint64_t report = last_input, command = last_input, last_count = 0;
+    uint64_t last_preview = 0;
     struct pollfd p = { .fd = fd, .events = POLLIN };
     reset(rate, color);
     while (!stopping && (live || count < rate)) {
+        if (web && (usb || fd != STDIN_FILENO) && web_stop()) return 0;
 #ifdef G2_SDL
         if (out == VIEW && display_quit()) return 0;
 #endif
@@ -257,8 +324,13 @@ static int receive(int fd, const struct v4l2_sdr_format *fmt, unsigned rate, enu
         if (usb && count && bytes && now - last_input > G2_GAP_MS)
             reset(rate, color);
         if (last_frame && (usb || !fm) && now - last_frame >= G2_SIGNAL_MS) {
-            lose_signal(out, rate, color);
+            int rc = lose_signal(out, rate, color);
+            if (rc) return rc;
             last_frame = 0;
+        }
+        if (web && !last_frame && now - report >= G2_PREVIEW_MS) {
+            if (preview(0)) return 6;
+            report = now;
         }
         if (background && now - report >= 1000) {
             if (status_file(1, ntsc + pal - last_fields, count - last_count, now - report)) return 6;
@@ -285,8 +357,10 @@ static int receive(int fd, const struct v4l2_sdr_format *fmt, unsigned rate, enu
             if (!complete) continue;
             if (!field_ready()) {
                 if (visible) {
-                    lose_signal(out, rate, color);
+                    int rc = lose_signal(out, rate, color);
+                    if (rc) return rc;
                     last_frame = 0;
+                    last_preview = 0;
                 }
                 continue;
             }
@@ -296,6 +370,13 @@ static int receive(int fd, const struct v4l2_sdr_format *fmt, unsigned rate, enu
             last_frame = now_ms();
             if (out == FRAME && count + rate / 40u >= rate) remember();
             if (out == PANEL) canvas_publish(&video);
+#ifdef G2_SCREEN
+            if (out == SCREEN && screen_show(&video)) return 4;
+#endif
+            if (web && (!last_preview || last_frame - last_preview >= G2_PREVIEW_MS)) {
+                if (preview(1)) return 6;
+                last_preview = last_frame;
+            }
 #ifdef G2_SDL
             if (out == VIEW && display_field(&video)) return 4;
 #endif
@@ -309,18 +390,36 @@ static int receive(int fd, const struct v4l2_sdr_format *fmt, unsigned rate, enu
 }
 
 static int usage(void) {
-    fputs("Expected bench, probe, check, frame, view (SDL) or panel (Pigeon).\n"
-          "Input: [--pigeon USB_DEVICE | --fms8] [--7m68]\n", stderr);
+    fputs("Expected bench, radio, probe, check, frame, view, panel, preview, screen or screen-test.\n"
+          "Input: [--pigeon USB_DEVICE|auto | --fms8] [--7m68] or --tune MHz for V4L2.\n", stderr);
     return 2;
+}
+
+static int finish_web(int rc) {
+    const char *tag = !rc ? "DONE" : rc == 3 ? "GONE" : rc == 4 ? "HAL!" :
+                      rc == 7 ? "TUNE" : rc == 8 ? "REST" : "FAIL";
+    return fwrite(tag, 1, 4, stdout) == 4 && !fflush(stdout) ? rc : 6;
 }
 
 int main(int argc, char **argv) {
     if (argc < 2) return usage();
     if (argc == 2 && !strcmp(argv[1], "bench")) return bench();
+    signal(SIGTERM, stop);
+    signal(SIGINT, stop);
+    signal(SIGHUP, stop);
+    signal(SIGPIPE, SIG_IGN);
+    if (argc == 2 && !strcmp(argv[1], "radio")) return radio();
+#ifdef G2_SCREEN
+    if (argc == 2 && !strcmp(argv[1], "screen-test")) return screen_test();
+#endif
     int probe = !strcmp(argv[1], "probe");
     background = !strcmp(argv[1], "-d");
     enum output out = CHECK;
     if (!strcmp(argv[1], "frame")) out = FRAME;
+    else if (!strcmp(argv[1], "preview")) out = PREVIEW;
+#ifdef G2_SCREEN
+    else if (!strcmp(argv[1], "screen")) out = SCREEN;
+#endif
 #ifdef G2_SDL
     else if (!strcmp(argv[1], "view")) out = VIEW;
 #endif
@@ -328,7 +427,7 @@ int main(int argc, char **argv) {
     else if (!probe && strcmp(argv[1], "check")) return usage();
 
     const char *path = NULL;
-    int replay = 0, low = 0;
+    int replay = 0, low = 0, web = out == PREVIEW || out == SCREEN;
     for (int i = 2; i < argc; i++) {
         const char *arg = argv[i];
         if (!strcmp(arg, "--7m68") && !low) low = 1;
@@ -338,43 +437,57 @@ int main(int argc, char **argv) {
         else if (background && !strcmp(arg, "--ntsc")) standard = CVBS_STD_NTSC;
         else if (background && !strcmp(arg, "--pal")) standard = CVBS_STD_PAL;
         else if (background && !strcmp(arg, "--auto")) standard = CVBS_STD_AUTO;
-        else if (background && !strcmp(arg, "--freq") && !frequency && i+1 < argc) {
+        else if (((background && !strcmp(arg, "--freq")) || (web && !strcmp(arg, "--tune"))) &&
+                 !frequency && i+1 < argc) {
             char *end;
             unsigned long mhz = strtoul(argv[++i], &end, 10);
             if (*end || mhz < G2_MIN_MHZ || mhz > G2_MAX_MHZ) return usage();
-            frequency = (unsigned)mhz; /* metadata only */
+            frequency = (unsigned)mhz;
         } else return usage();
     }
     if ((path && replay) || (probe && argc != 2) || (low && !path && !replay) ||
-        (out == PANEL && !path)) return usage();
+        (out == PANEL && !path) || (web && frequency && (path || replay))) return usage();
 
 #ifdef __ANDROID__
-    if (path) {
+    if (path || web) {
         char model[PROP_VALUE_MAX] = {0};
         if (!__system_property_get("ro.product.device", model))
             __system_property_get("ro.product.name", model);
         const char *id = !strncasecmp(model, "e3t", 3) && model[3] && strchr(" _-", model[3])
                        ? model + 4 : model;
         if (strcasecmp(id, G2_MODEL)) {
+            if (web) return finish_web(1);
             fputs("Pigeon input requires Goggles 2.\n", stderr);
             return 1;
         }
     }
 #endif
-    signal(SIGTERM, stop);
-    signal(SIGINT, stop);
     int fd = STDIN_FILENO, ack = -1;
     unsigned rate = low ? G2_LUMA_RATE : G2_FM_RATE;
     struct v4l2_sdr_format fmt = {0};
+    char found[sizeof(G2_USB_ROOT "/000/000")];
     if (path) {
+        if (!strcmp(path, "auto")) {
+            if (pigeon_find(found, sizeof found)) return web ? finish_web(1) : 1;
+            path = found;
+        }
         if (background && (ack = detach()) < 0) return 1;
-        if (pigeon_open(path)) { perror("Pigeon input"); return 1; }
+        if (pigeon_open(path)) {
+            if (web) return finish_web(1);
+            perror("Pigeon input");
+            return 1;
+        }
     } else if (!replay) {
-        fd = open(G2_SOURCE, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+        fd = frequency ? open(G2_SOURCE, O_RDWR | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+                       : open(G2_SOURCE, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
         rate = 0;
         const char *status = sdr_check(fd, &fmt, G2_MAX_BUFFER, &rate);
         if (rate && !accepts(rate)) status = "RATE";
         if (strcmp(status, "READY") || probe) {
+            if (web) {
+                if (fd >= 0) close(fd);
+                return finish_web(1);
+            }
             int ok = !strcmp(status, "READY");
             if (ok) printf("SDR_INPUT rate=%u\n", rate);
             else fprintf(out == FRAME ? stderr : stdout, "%s\n", status);
@@ -384,6 +497,11 @@ int main(int argc, char **argv) {
     }
 
     int rc = 0;
+    struct g2_tuner tuner = {0};
+    if (web && !path && !replay) {
+        if (flock(fd, LOCK_EX | LOCK_NB)) rc = 1;
+        else if (frequency && (g2_tuner_read(fd, &tuner) || g2_tune(fd, &tuner, frequency))) rc = 7;
+    }
     if (out == PANEL && (ipc = canvas_open(frequency)) < 0) rc = 4;
     /* Consume a previous session's stop only after acquiring both locks
      * and before the launcher can request a stop for this session. */
@@ -398,11 +516,16 @@ int main(int argc, char **argv) {
         if (background && status_file(0, 0, 0, 1)) rc = 6;
     }
     if (out == PANEL) canvas_close();
+#ifdef G2_SCREEN
+    if (out == SCREEN) rc = screen_close(rc);
+#endif
 #ifdef G2_SDL
     if (out == VIEW) display_close();
 #endif
+    if (web && frequency && g2_restore(fd, &tuner)) rc = 8;
     if (path) pigeon_close();
     else if (!replay) close(fd);
+    if (web) return finish_web(rc);
     if (rc == 3) fputs("Input stalled, incomplete or disconnected.\n", stderr);
     if (rc == 4) fputs("Display unavailable.\n", stderr);
     return rc;

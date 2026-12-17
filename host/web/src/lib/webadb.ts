@@ -134,18 +134,30 @@ export class WebAdbDevice implements Device {
       push: (path: string, data: Uint8Array, mode?: number) => dev.push(path, data, mode),
       pull: (path: string) => dev.pull(path),
       root,
-      async *stream(cmd: string, signal: AbortSignal) {
+      async *stream(cmd: string, signal: AbortSignal, stopMs = 0) {
+        if (signal.aborted) return;
         const proc = await adb.subprocess.noneProtocol.spawn(cmd);
         const reader = proc.output.getReader();
-        const stop = () => { void reader.cancel().catch(() => {}); };
+        let deadline: ReturnType<typeof setTimeout> | undefined;
+        const cancel = () => { void reader.cancel().catch(() => {}); };
+        // The G2 reader releases VIDEO0 and restores the RF tuner before
+        // acknowledging Stop. Keep the output open to read that result.
+        const stop = () => {
+          if (!stopMs) return cancel();
+          deadline = setTimeout(cancel, stopMs);
+          const writer = proc.stdin.getWriter();
+          void writer.write(Uint8Array.of(1)).catch(cancel).finally(() => writer.releaseLock());
+        };
         signal.addEventListener("abort", stop, { once: true });
         try {
-          while (!signal.aborted) {
+          if (signal.aborted) stop();
+          while (stopMs || !signal.aborted) {
             const { done, value } = await reader.read();
-            if (done || signal.aborted) break;
+            if (done || (!stopMs && signal.aborted)) break;
             yield value;
           }
         } finally {
+          clearTimeout(deadline);
           signal.removeEventListener("abort", stop);
           reader.releaseLock();
           await proc.kill();

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { asset } from "$app/paths";
+  import G2Analog from "./G2Analog.svelte";
   import { device } from "#core/contract.ts";
   import { targets } from "#core/targets.ts";
   import { enableAdb } from "#core/usb.ts";
@@ -11,13 +11,15 @@
 
   const marker = targets.zv900.root.marker;
   const receiverSha = import.meta.env.VITE_TG_G2_SHA256;
+  let analog = $state(false);
+  let session = $state<{ locked(): boolean }>();
   let link = $state.raw<Awaited<ReturnType<typeof connectFlight>>>();
   let capture = $state.raw<AbortController>();
   let busy = $state(false), error = $state(""), status = $state("");
   let rootArm = $state(false), rootBusy = $state(false), rootMsg = $state(""), rootError = $state("");
   let ended = false;
 
-  export function locked() { return busy || rootBusy || !!link; }
+  export function locked() { return busy || rootBusy || !!link || !!session?.locked(); }
 
   function stop(reason = "") {
     capture?.abort();
@@ -95,7 +97,15 @@
   }
 </script>
 
-  {#if link}
+  {#if receiverSha}
+    <div class="row" role="group" aria-label="Goggles 2 tools">
+      <button aria-pressed={!analog} class:primary={!analog} disabled={locked()} onclick={() => analog = false}>PC Display</button>
+      <button aria-pressed={analog} class:primary={analog} disabled={locked()} onclick={() => { rootArm = false; analog = true; }}>Analog</button>
+    </div>
+  {/if}
+  {#if analog}
+    <G2Analog bind:this={session} sha={receiverSha} />
+  {:else if link}
     <p role="status">{status || "Goggles 2 connected. Check that the moving bar is visible before sharing your screen."}</p>
     <div class="row">
       {#if capture}
@@ -121,14 +131,6 @@
         <summary>What do I need for PC Display?</summary>
         <p class="small muted">Use a desktop browser with WebUSB and H.264 encoding. PC Display sends video only and works on stock firmware without mods.</p>
       </details>
-      {#if receiverSha}
-        <details>
-          <summary>Analog receiver · Bench test</summary>
-          <p class="small muted">For Goggles 2 with an OpenDJI Pigeon stream and display already set up. The TWGlass N3 decoder handles NTSC and PAL. Reception on physical goggles is unverified.</p>
-          <a href={(asset as (p: string) => string)(targets.zv900.analog.pigeon.bundle)} download="pigeon_sdr_daemon">Download Android ARM64 receiver</a>
-          <p class="small muted">SHA-256 <code style="overflow-wrap: anywhere">{receiverSha}</code></p>
-        </details>
-      {/if}
       <details>
         <summary>Standalone tools · Experimental root ADB</summary>
         <p class="small muted">Only for standalone tools on V01.05. Writing <code>{marker}</code> enables diagnostic USB on every boot. DJI’s updater cannot see the goggles until you return to stock mode.</p>
@@ -146,4 +148,4 @@
     {#if rootMsg}<p role="status">{rootMsg}</p>{/if}
     {#if rootError}<p class="note bad" role="alert">{rootError}</p>{/if}
   {/if}
-  {#if error}<p class="note bad" role="alert">{error}</p>{/if}
+  {#if !analog && error}<p class="note bad" role="alert">{error}</p>{/if}
