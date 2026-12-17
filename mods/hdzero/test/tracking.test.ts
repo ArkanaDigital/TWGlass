@@ -1,14 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hdZeroArchive, prepareHDZero } from "../../../host/cli/src/hdzero.ts";
+import { prepareHDZero } from "../../../host/cli/src/hdzero.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
 import { ccSanitized, hostC } from "../../../host/testing.ts";
 
-hostC.test("HDZero reports DSP antenna levels and tracks pilots without accumulating timing bias", {
-  skip: existsSync(hdZeroArchive) ? false : "requires the receiver archive cached by an HDZero build",
-}, async () => {
+hostC.test("HDZero reports DSP antenna levels and tracks pilots without accumulating timing bias", async () => {
   const dir = fileURLToPath(new URL(".", import.meta.url));
   const tmp = tmpDir("tg-hdz-tracking-");
   try {

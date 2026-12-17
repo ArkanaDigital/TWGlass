@@ -217,11 +217,10 @@ one `hdzero:` line per stage to `/data/local/tmp/odji/sdr-daemon.log`.
 
 ## Sources and checks
 
-The [DSP branch](https://github.com/0x796935/tinkerglass-mod-hdzero/tree/sparrow2-rxdfe-dsp)
-includes the [CPU baseline](https://github.com/0x796935/tinkerglass-mod-hdzero/tree/607810f358017667fe98b7027d370677bf1271b8).
-TWGlass pins [2fe579a](https://github.com/0x796935/tinkerglass-mod-hdzero/tree/2fe579a2b441f63706706b657ecc95fc0a518a08).
-The [build helper](../../host/cli/src/hdzero.ts) downloads that archive on the first
-HDZero build, verifies SHA-256 on every use, and caches it in `~/.cache/twglass/`.
+TWGlass includes the [unmodified source archive](../../third_party/tinkerglass-mod-hdzero-2fe579a2b441f63706706b657ecc95fc0a518a08.zip)
+from the upstream `sparrow2-rxdfe-dsp` branch at revision `2fe579a`. The archive
+includes the upstream license, notices and sources for both DSP assets.
+The [build helper](../../host/cli/src/hdzero.ts) verifies SHA-256 before extraction.
 It stages the decoder, receive code and DSP assets in the temporary build tree,
 applies the CP startup and symbol tracking fixes, then overlays this directory.
 The AP uses the M7 single-precision FPU and sends gain and antenna levels in

@@ -1,11 +1,11 @@
 // Check every luma and chroma sample, with tight rows and the G3 display strides.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpDir } from "../../../host/leftovers.ts";
 import { ccSanitized, hostC } from "../../../host/testing.ts";
-import { hdZeroArchive, prepareHDZero } from "../../../host/cli/src/hdzero.ts";
+import { prepareHDZero } from "../../../host/cli/src/hdzero.ts";
 
 const { after, test } = hostC;
 const dir = fileURLToPath(new URL(".", import.meta.url));
@@ -35,9 +35,7 @@ test("HDZero decodes the latest complete picture without overwriting the active 
   execFileSync(bin);
 });
 
-test("HDZero parallel decoding matches the serial decoder for every mode and short rows", {
-  skip: existsSync(hdZeroArchive) ? false : "requires the receiver archive cached by an HDZero build",
-}, async () => {
+test("HDZero parallel decoding matches the serial decoder for every mode and short rows", async () => {
   const mod = await prepareHDZero(join(dir, ".."), tmp);
   const view = join(mod, "view"), bin = join(tmp, "decode_test");
   ccSanitized(bin, join(dir, "decode_test.c"), ["-O2", "-std=gnu11", "-I", view,

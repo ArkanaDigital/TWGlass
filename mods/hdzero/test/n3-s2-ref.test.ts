@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hdZeroArchive, n3HDZeroSources } from "../../../host/cli/src/hdzero.ts";
+import { n3HDZeroSources } from "../../../host/cli/src/hdzero.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
 import { linuxC } from "../../../host/testing.ts";
 
@@ -13,7 +13,6 @@ linuxC.test("N3 decodes single-antenna IQ44 through the host Sparrow2 Q15 refere
   skip: card ? false : "set HDZ_TEST_540P60 to a generated 15.36 MS/s CS16 test card (at least 205 ms)",
 }, async t => {
   assert.ok(card && existsSync(card), "missing synthetic test card");
-  assert.ok(existsSync(hdZeroArchive), "needs the cached receiver archive");
   const tmp = tmpDir("tg-hdz-s2-ref-");
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const src = await n3HDZeroSources(fileURLToPath(new URL("..", import.meta.url)), tmp);

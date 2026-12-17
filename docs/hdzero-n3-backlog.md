@@ -51,8 +51,7 @@ eight-second receiver lacks the `hdz_continuous=1` capability.
 For the optional end-to-end test, set `HDZ_TEST_540P60` to a generated
 15.36 MS/s little-endian CS16 Narrow test card lasting at least 205 ms.
 A local example is `out/n3/hdzero-540p60-test.cs16`. The file and compiled
-binaries are outside Git. The test needs the pinned receiver archive in
-the build cache. See [the generator and timing notes](safety.md#n3-hdzero-file-decoder).
+binaries are outside Git. The pinned receiver source archive is in `third_party/`. See [the generator and timing notes](safety.md#n3-hdzero-file-decoder).
 
 ## Work in order
 

@@ -5,7 +5,7 @@ import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, rm
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { hdZeroArchive, n3HDZeroSources } from "../../../host/cli/src/hdzero.ts";
+import { n3HDZeroSources } from "../../../host/cli/src/hdzero.ts";
 import { targets } from "../../../host/core/src/targets.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
 import { linuxC } from "../../../host/testing.ts";
@@ -73,9 +73,7 @@ function symbols(mode: "720p60" | "540p60" = "720p60") {
   return data;
 }
 
-linuxC.test("N3 HDZero replays a symbol frame and rejects invalid recordings without overwriting previews", {
-  skip: existsSync(hdZeroArchive) ? false : "needs the receiver archive cached by an HDZero build",
-}, async t => {
+linuxC.test("N3 HDZero replays a symbol frame and rejects invalid recordings without overwriting previews", async t => {
   const tool = compiler();
   if (!tool) return t.skip("needs clang or cc with __builtin_shufflevector");
   const tmp = tmpDir("tg-hdz-n3-");
@@ -280,9 +278,7 @@ linuxC.test("N3 HDZero replays a symbol frame and rejects invalid recordings wit
 });
 
 const synthetic = process.env.HDZ_TEST_540P60;
-linuxC.test("N3 standalone receiver re-execs the decoder over a private pipe and reaps it on EOF or failure", {
-  skip: existsSync(hdZeroArchive) ? false : "needs the receiver archive cached by an HDZero build",
-}, async t => {
+linuxC.test("N3 standalone receiver re-execs the decoder over a private pipe and reaps it on EOF or failure", async t => {
   const tool = compiler();
   if (!tool) return t.skip("needs clang or cc with __builtin_shufflevector");
   const tmp = tmpDir("tg-hdz-onboard-");
@@ -319,7 +315,6 @@ linuxC.test("N3 HDZero publishes synthetic 540p60 through the live FIFO across a
   skip: synthetic ? false : "set HDZ_TEST_540P60 to a generated 15.36 MS/s CS16 test card (at least 205 ms)",
 }, async t => {
   assert.ok(synthetic && existsSync(synthetic), "missing synthetic test card");
-  assert.ok(existsSync(hdZeroArchive), "needs the cached receiver archive");
   const tool = compiler();
   assert.ok(tool, "needs clang or cc with __builtin_shufflevector");
   const tmp = tmpDir("tg-hdz-live-");
@@ -390,9 +385,7 @@ linuxC.test("N3 HDZero publishes synthetic 540p60 through the live FIFO across a
   }
 });
 
-linuxC.test("N3 streams Sparrow2 symbols across counter wrap, loss and explicit reacquisition", {
-  skip: existsSync(hdZeroArchive) ? false : "needs the receiver archive cached by an HDZero build",
-}, async t => {
+linuxC.test("N3 streams Sparrow2 symbols across counter wrap, loss and explicit reacquisition", async t => {
   const tool = compiler();
   if (!tool) return t.skip("needs clang or cc with __builtin_shufflevector");
   const tmp = tmpDir("tg-hdz-s2-");
