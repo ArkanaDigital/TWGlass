@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { targets } from "../../core/src/targets.ts";
 import { unzipSync } from "fflate";
 
 const rev = "2fe579a2b441f63706706b657ecc95fc0a518a08";
@@ -11,7 +12,6 @@ const checksum = "627f26f10ee48af4ed9422ed03b511b948685b4601137f39e7216145f0c4bf
 const url = `https://codeload.github.com/0x796935/tinkerglass-mod-hdzero/zip/${rev}`;
 export const hdZeroArchive = join(homedir(), ".cache", "twglass", `hdzero-${rev}.zip`);
 
-export async function prepareHDZero(local: string, tmp: string): Promise<string> {
 // Keep local fixes scoped to the verified source archive. Require an unambiguous
 // match so a future pin cannot silently reinstate the old startup sequence.
 function patch(file: string, before: string, after: string) {
@@ -21,6 +21,7 @@ function patch(file: string, before: string, after: string) {
   writeFileSync(file, source.replace(before, after));
 }
 
+export async function prepareHDZero(local: string, tmp: string): Promise<string> {
   const cache = hdZeroArchive;
   const cached = existsSync(cache);
   let bytes: Uint8Array;
@@ -47,7 +48,6 @@ function patch(file: string, before: string, after: string) {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, data);
   }
-  cpSync(local, dir, { recursive: true });
   // start_s2 already started CP. Resetting it again clears the transmit
   // acknowledgement that stock L1C wrote into the channel 20 descriptor.
   const ap = join(dir, "hook/ap_hdz.c");
@@ -74,6 +74,27 @@ function patch(file: string, before: string, after: string) {
                         cm7_dsb();
                     }
                     ${tx}`);
+  cpSync(local, dir, { recursive: true });
   cpSync(join(local, "..", "analog", "view", "g3_analog_hud.h"), join(dir, "view", "g3_analog_hud.h"));
   return dir;
+}
+
+// The N3 decoder links only the portable input, demodulation and picture code.
+// Never include the G3 radio loader, hooks, viewer or runtime.
+export async function n3HDZeroSources(local: string, tmp: string) {
+  const dir = await prepareHDZero(local, tmp);
+  const view = join(dir, "view");
+  // Reuse the four-output NEON kernel for CS16 as well as packed radio IQ.
+  // Its phase table wraps once per batch, so short periods use the scalar path.
+  const rs = join(view, "hdz_resample.c");
+  patch(rs, "size_t hdz_resampler_process(", "static size_t rs_polyphase_flush(hdz_resampler_t *, hdz_cf_t *, size_t);\nsize_t hdz_resampler_process(");
+  patch(rs, "int b = (int)(rs->t / up);",
+    "if (up >= 4) { n_out = rs_polyphase_flush(rs, out, n_out); continue; }\n        int b = (int)(rs->t / up);");
+  const units = ["blocks", "channel", "datalink", "fft", "frontend", "resample", "tables"];
+  const { captureMs, panel } = targets.zv300.analog.decoder;
+  return ["-I", join(local, "../analog/n3/analog-n3/mods/mods/sdr-view"),
+    `-DN3_CAPTURE_MS=${captureMs}`, `-DN3_BENCH_MS=${panel.benchMs}`,
+    `-DN3_ANALOG_VIDEO=${JSON.stringify(targets.zv300.analog.n3Analog.frames)}`,
+    `-DHDZ_MAX_INPUT=${targets.zv300.hdzeroReplay.maxBytes}`, "-I", view, "-I", join(dir, "hook/s2"), join(dir, "n3/decode.c"),
+    ...units.map(unit => join(view, `hdz_${unit}.c`))];
 }

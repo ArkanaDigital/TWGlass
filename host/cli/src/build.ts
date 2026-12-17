@@ -3,14 +3,14 @@
 // allowed dependencies; the total code size is checked against the budget.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { BUNDLE_SCHEMA, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
 import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import targets from "../../../contract/targets.json" with { type: "json" };
-import { prepareHDZero } from "./hdzero.ts";
+import { n3HDZeroSources, prepareHDZero } from "./hdzero.ts";
 import { gen, genMod, MOD_CONTRACT } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
 import { allSettledOrThrow, exec, ObjCache, toolchainId } from "./objcache.ts";
@@ -107,6 +107,27 @@ export function buildG2Analog(root: string, viewer: boolean) {
     join(dir, "g2/receiver.c"), join(dir, "view/fm_cvbs_demod.c"),
     ...(viewer ? ["-DG2_SDL", join(dir, "g2/display.c")] : []), ...flags, "-lm", "-o", dst]);
   return dst;
+}
+
+// A file-only HDZero bench tool. It is never part of an installable bundle.
+export async function buildN3HDZero(root: string) {
+  const ndk = findNdk();
+  if (!ndk) throw new Error(ndkMissing());
+  const tc = toolchain(ndk);
+  const dst = join(root, "out/n3/hdzero-decode");
+  mkdirSync(dirname(dst), { recursive: true });
+  const tmp = mkdtempSync(join(dirname(dst), "build-"));
+  try {
+    const args = await n3HDZeroSources(join(root, "mods/hdzero"), tmp);
+    run(tc.cc, [tc.target, "-mcpu=cortex-a55", "-std=gnu11", "-O3", "-ffp-contract=fast", "-Wall", "-Wextra",
+      "-fPIE", "-pie", "-fstack-protector-strong", "-D_FORTIFY_SOURCE=2", "-Wl,-z,relro,-z,now",
+      "-Wl,--build-id=none", ...args, "-lm", "-o", dst]);
+    run(tc.strip, ["--strip-all", dst]);
+    checkElf(tc.readelf, dst, basename(dst));
+    return dst;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 // Built for the web separately. Never include the N3 executable in a G3 installation.

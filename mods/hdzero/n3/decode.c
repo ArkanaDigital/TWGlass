@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/* Offline only. Read signed little-endian I/Q pairs or complete Sparrow2 symbol
+ * packets. Decode all pictures for timing, keeping at most one NV12 preview. */
+#include <fcntl.h>
+#include <inttypes.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#include "decode.h"
+#include "display.h"
+#include "hdz_frontend.h"
+#include "probe.h"
+#include "s2_usb_proto.h"
+
+#if __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#error HDZero recordings require a little-endian host
+#endif
+
+static uint8_t scratch[HDZ_MAX_W * HDZ_MAX_H * 3 / 2];
+
+typedef struct {
+    decoder worker;
+    uint8_t *preview;
+    hdz_mode_t first;
+    unsigned frames;
+} result_t;
+
+static void picture(void *ctx, const uint8_t *cells, size_t n, const hdz_mode_t *m) {
+    result_t *r = ctx;
+    if (!n || n > hdz_mode_stream(m)) return;
+    uint8_t *dst = !r->frames && r->preview ? r->preview : scratch;
+    decode_picture(&r->worker, m, cells, n, dst, dst + m->w * m->h, m->w);
+    if (!r->frames) r->first = *m;  // Mode names are string literals in hdz_mode.h.
+    r->frames++;
+}
+
+// Two blocks bound memory and keep the resampler working while the frontend
+// tracks the previous block. Reuse a slot only after the tracker consumes it.
+typedef struct {
+    hdz_frontend_t *fe;
+    result_t *result;
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    struct { hdz_cf_t *data; size_t count; } slots[2];
+    unsigned rd, wr;
+    int done;
+} iq_pipe_t;
+
+static void *track_iq(void *ctx) {
+    iq_pipe_t *p = ctx;
+    pthread_mutex_lock(&p->mu);
+    for (;;) {
+        while (p->rd == p->wr && !p->done) pthread_cond_wait(&p->cv, &p->mu);
+        if (p->rd == p->wr) break;
+        unsigned i = p->rd % 2;
+        pthread_mutex_unlock(&p->mu);
+        hdz_frontend_push_resampled(p->fe, p->slots[i].data, p->slots[i].count, picture, p->result);
+        pthread_mutex_lock(&p->mu);
+        ++p->rd;
+        pthread_cond_signal(&p->cv);
+    }
+    pthread_mutex_unlock(&p->mu);
+    return NULL;
+}
+
+static int replay_iq(FILE *in, size_t remaining, unsigned rate, hdz_band_t band, hdz_frontend_t *fe, result_t *r) {
+    enum { PAIRS = 8192 };
+    int16_t iq[PAIRS * 2];
+    hdz_resampler_t rs;
+    if (hdz_resampler_init(&rs, rate, 0, band) < 0) return -1;
+    iq_pipe_t p = { .fe = fe, .result = r, .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
+    const size_t cap = hdz_resampler_capacity(&rs, PAIRS);
+    hdz_cf_t *buf = malloc(2 * cap * sizeof *buf);
+    pthread_t thread;
+    int rc = -1;
+    if (!buf || pthread_create(&thread, NULL, track_iq, &p)) goto done;
+    while (remaining) {
+        size_t n = remaining < sizeof iq ? remaining : sizeof iq;
+        if (fread(iq, 1, n, in) != n) break;
+        remaining -= n;
+        pthread_mutex_lock(&p.mu);
+        while (p.wr - p.rd == 2) pthread_cond_wait(&p.cv, &p.mu);
+        unsigned i = p.wr % 2;
+        pthread_mutex_unlock(&p.mu);
+        p.slots[i].data = buf + i * cap;
+        p.slots[i].count = hdz_resampler_process(&rs, iq, n / sizeof(int16_t) / 2, p.slots[i].data);
+        pthread_mutex_lock(&p.mu);
+        ++p.wr;
+        pthread_cond_signal(&p.cv);
+        pthread_mutex_unlock(&p.mu);
+    }
+    pthread_mutex_lock(&p.mu);
+    p.done = 1;
+    pthread_cond_signal(&p.cv);
+    pthread_mutex_unlock(&p.mu);
+    pthread_join(thread, NULL);
+    if (!remaining) rc = 0;
+done:
+    pthread_mutex_destroy(&p.mu);
+    pthread_cond_destroy(&p.cv);
+    free(buf);
+    hdz_resampler_free(&rs);
+    return rc;
+}
+
+static int replay_symbols(FILE *in, size_t remaining, hdz_frontend_t *fe, result_t *r) {
+    struct s2_hdz_sym_pkt packets[32];
+    const unsigned flags = S2_HDZ_SYM_FLAG_GOOD | S2_HDZ_SYM_FLAG_2ANT_MRC | S2_HDZ_SYM_FLAG_LOCK_RESET;
+    uint32_t previous = 0;
+    int have_previous = 0;
+    while (remaining) {
+        size_t n = sizeof packets;
+        if (n > remaining) n = remaining;
+        if (fread(packets, 1, n, in) != n) return -1;
+        remaining -= n;
+        for (size_t i = 0; i < n / sizeof packets[0]; ++i) {
+            const struct s2_hdz_sym_pkt *p = &packets[i];
+            // Newer G3 captures carry antenna telemetry in the reserved word.
+            if (p->magic != S2_HDZ_SYM_PKT_MAGIC || p->ph > 3 || (p->flags & ~flags) ||
+                p->inner_q15 > 32768 || !isfinite(p->band_pwr) || p->band_pwr < 0 ||
+                (have_previous && !(p->flags & S2_HDZ_SYM_FLAG_LOCK_RESET) && p->sym_idx != previous + 1u))
+                return -1;
+            previous = p->sym_idx;
+            have_previous = 1;
+            hdz_frontend_push_s2_pkt(fe, p->sym_idx, p->ph, p->flags, p->inner_q15, p->evm_q15,
+                                     p->band_pwr, p->dl_iq, p->nib, picture, r);
+        }
+    }
+    return 0;
+}
+
+static int save_preview(const char *path, const result_t *r) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return -1;
+    size_t size = (size_t)r->first.w * r->first.h * 3 / 2;
+    FILE *out = fdopen(fd, "wb");
+    if (out) {
+        size_t written = fwrite(r->preview, 1, size, out);
+        if (fclose(out) == 0 && written == size) return 0;
+    } else close(fd);
+    unlink(path);
+    return -1;
+}
+
+static unsigned sample_rate(const char *arg, hdz_band_t band, int symbols) {
+    unsigned native = (unsigned)hdz_band_msps(band) * 1000000u;
+    if (!*arg || strlen(arg) != 8 || strspn(arg, "0123456789") != 8) return 0;
+    unsigned hz = (unsigned)strtoul(arg, NULL, 10);
+    if (hz == native) return hz;
+    if (symbols) return 0;
+    if (band == HDZ_BAND_NARROW && (hz == 15360000 || hz == 20480000)) return hz;
+    return hz == 30720000 || hz == 40000000 ? hz : 0;
+}
+
+static double now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+}
+
+static int fail(const char *message) {
+    fprintf(stderr, "HDZero replay: %s\n", message);
+    return 1;
+}
+
+int main(int argc, char **argv) {
+    int panel = argc == 7 && !strcmp(argv[6], "--panel");
+    int probe = argc == 7 && !strcmp(argv[6], "--probe") && !strcmp(argv[5], "-") && !strcmp(argv[2], "cs16");
+    if ((!panel && !probe && argc != 6) || (strcmp(argv[1], "narrow") && strcmp(argv[1], "wide")) ||
+        (strcmp(argv[2], "cs16") && strcmp(argv[2], "s2sym")))
+        return fail("expected <narrow|wide> <cs16|s2sym> <sample_rate_hz> <input> <output.nv12|-> [--panel|--probe]");
+    hdz_band_t band = !strcmp(argv[1], "narrow") ? HDZ_BAND_NARROW : HDZ_BAND_WIDE;
+    int symbols = !strcmp(argv[2], "s2sym");
+    unsigned rate = sample_rate(argv[3], band, symbols);
+    // Narrow captures may contain only the centre of a Wide transmission.
+    // A timing check still works, but never pass undersampled data to the demodulator.
+    int timing_only = probe && band == HDZ_BAND_WIDE && !strcmp(argv[3], "15360000");
+    if (timing_only) rate = 15360000;
+    if (!rate) return fail("unsupported sample rate for this band and format");
+
+    int fd = open(argv[4], O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return fail("cannot open input");
+    struct stat st;
+    size_t unit = symbols ? sizeof(struct s2_hdz_sym_pkt) : 2 * sizeof(int16_t);
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+        st.st_size > HDZ_MAX_INPUT || (size_t)st.st_size % unit) {
+        close(fd);
+        return fail("expected a nonempty regular recording within the size limit with complete samples or packets");
+    }
+    FILE *in = fdopen(fd, "rb");
+    if (!in) { close(fd); return fail("cannot read input"); }
+    double prefix = 0;
+    if (probe) {
+        prefix = prefix_score(in, st.st_size / unit, rate, (unsigned)hdz_band_msps(band) * 1000000u);
+        if (prefix < 0) { fclose(in); return fail("cannot analyze samples"); }
+        if (timing_only) {
+            fclose(in);
+            printf("{\"prefix\":%.4f,\"timing_only\":true,\"locked\":false,\"frames\":0}\n", prefix);
+            return 0;
+        }
+    }
+    result_t r = {0};
+    if ((panel || strcmp(argv[5], "-")) && !(r.preview = malloc(sizeof scratch))) {
+        fclose(in);
+        return fail("cannot allocate preview");
+    }
+    hdz_blocks_init();
+    hdz_frontend_t *fe = hdz_frontend_create(rate, 0.0, 8, band);
+    if (!fe) { fclose(in); free(r.preview); return fail("cannot initialize decoder"); }
+    // IQ uses the G3 rotator and equalizer workers. Symbol input skips both.
+    if (!symbols) hdz_frontend_start_thread(fe);
+    decoder_start(&r.worker);
+    double start = now_ms();
+    int invalid = symbols ? replay_symbols(in, (size_t)st.st_size, fe, &r)
+                          : replay_iq(in, (size_t)st.st_size, rate, band, fe, &r);
+    if (fgetc(in) != EOF || ferror(in)) invalid = 1;
+    if (!symbols) hdz_frontend_drain(fe);
+    double elapsed = now_ms() - start;
+    decoder_stop(&r.worker);
+    hdz_status_t status;
+    hdz_frontend_status(fe, &status);
+    hdz_frontend_destroy(fe);
+    if (fclose(in)) invalid = 1;
+    int rc = 0;
+    if (invalid) rc = fail("invalid or truncated recording");
+    else if (probe) {
+        // A short N3 capture can acquire pilots before a full picture fits.
+        printf("{\"prefix\":%.4f,\"timing_only\":false,\"locked\":%s,\"frames\":%u,\"input_ms\":%.3f,\"cp\":%.4f,\"pilots\":%.4f,\"holes\":%.4f}\n",
+               prefix, status.locked ? "true" : "false", r.frames, (st.st_size / unit) * 1000.0 / rate,
+               isfinite(status.acq_cp) ? status.acq_cp : 0, isfinite(status.acq_pil) ? status.acq_pil : 0,
+               isfinite(status.acq_hole) ? status.acq_hole : 0);
+    } else if (!r.frames) {
+        fprintf(stderr, "HDZero replay: no decoded picture\n");
+        rc = 2;
+    } else if (strcmp(argv[5], "-") && save_preview(argv[5], &r)) rc = fail("cannot create a new NV12 file");
+    else if (panel) {
+        rc = hdz_n3_present(r.preview, r.first.w, r.first.h);
+        if (rc) fprintf(stderr, "HDZero replay: N3 presenter busy or unavailable\n");
+    }
+    if (!rc && !probe) {
+        double input_ms = (st.st_size / unit) * (symbols ? HDZ_T : 1) * 1000.0 / rate;
+        char evm[32] = "null";
+        if (isfinite(status.evm_db)) snprintf(evm, sizeof evm, "%.2f", status.evm_db);
+        printf("{\"width\":%d,\"height\":%d,\"mode\":\"%s\",\"frames\":%u,\"dropped\":%" PRIu64
+               ",\"locked\":%s,\"evm_db\":%s,\"input_ms\":%.3f,\"decode_ms\":%.3f"
+               ",\"track_us\":%" PRIu64 ",\"rot_us\":%" PRIu64 ",\"eq_us\":%" PRIu64 ",\"wait_us\":%" PRIu64 "}\n",
+               r.first.w, r.first.h, r.first.name, r.frames, status.dropped,
+               status.locked ? "true" : "false", evm, input_ms, elapsed,
+               status.track_us, status.rot_us, status.eq_us, status.wait_us);
+    }
+    free(r.preview);
+    return rc;
+}

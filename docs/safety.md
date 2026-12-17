@@ -256,6 +256,56 @@ Android decoder from `ed14b3c`. The uploaded copy matched the published SHA-256 
   produced no picture. The test used temporary device storage and removed its executable.
   Neither live input was available. No radio firmware was loaded or altered.
 
+### N3 HDZero file decoder
+
+We tested the [standalone HDZero decoder](../mods/hdzero/README.md#n3-bench-replay)
+on one N3 running 01.00.0900, build 29024, with four Cortex-A55 cores.
+The executable and samples used a temporary ADB directory. No G3 firmware,
+N3 install, boot change or new radio code was needed.
+
+The [software transmitter](https://github.com/Auburn/fpvDROID/tree/bb1a06afccedd6b8b5908754195d70ddf3c42217)
+generated eight colour bars. Narrow input was resampled from 40 to 15.36 MS/s
+on the host. For each row we ran the same file three times on the N3. Times
+include file reads, processing and draining the decoder workers. They exclude
+USB transfer, writing the preview, presentation and panel scanout.
+
+| Synthetic input | Duration | Complete / rejected per run | Processing time, median (range) |
+| --- | ---: | ---: | ---: |
+| Narrow 540p60, CS16 I/Q | 1,000 ms | 59 / 0 | 775 ms (670–991) |
+| Narrow 540p60, CS16 I/Q | 250 ms | 14 / 0 | 269 ms (204–311) |
+| Wide 540p90, pre-demodulated symbols | 249 ms | 19 / 2 | 111 ms (108–121) |
+
+Every first-frame preview matched all eight reference colours within four
+RGB levels. A direct VIDEO0 test submitted frames but the operator still
+saw the DJI wallpaper. Using the installed TWGlass Analog presenter via
+SHM3, the operator saw the decoded still for the bench test. The replay
+publishes a 640 × 536 preview of a 720 × 536 picture in the full-height
+4:3 area. The slot is removed on normal exit. An abrupt power loss or
+forced kill could leave a file. A pre-existing slot blocks the preview.
+The presenter test did not exercise continuous playback or live video.
+
+For the separate radio check we used the already installed N3 Analog
+receiver and one powered HDZero VTX at L4 (5473 MHz, **D4** on the N3
+Analog chart). Analog L4 is 5453 MHz, outside this tuner's range.
+The receiver reported D4, and we collected one 983,040-byte single-antenna
+I/Q snapshot. At 15.36 MS/s this spans 16 ms. Normalized prefix correlation
+was 0.792 for Wide and 0.082 for Narrow. A synthetic Narrow control gave
+0.049 and 0.971 respectively. This is evidence of Wide symbol timing only.
+No live picture was decoded. The Analog viewer showed static. We removed
+the capture and confirmed DJI digital mode and the saved R1 channel.
+
+The current [N3 receiver](../mods/analog/n3/analog-n3/sdr/s2_sdr_daemon.c)
+streams FM discriminator values. The [receive build](../host/cli/src/build.ts)
+omits the continuous raw I/Q stream. Separate snapshots have gaps. The
+20 MHz Analog setting still uses a 15.36 MS/s ring on this path. Narrow
+occupies about 14.74 MHz and Wide about 23.41 MHz according to the
+[pinned receiver](https://github.com/0x796935/tinkerglass-mod-hdzero/tree/2fe579a2b441f63706706b657ecc95fc0a518a08).
+Live Narrow needs a continuous source of complex samples. Wide also needs
+more input bandwidth or demodulation before the stream reaches the CPU.
+[HDZero's mode guide](https://docs.hd-zero.com/goggles-operation) lists
+540p60 on Nano 90 as Narrow. Neither live mode, thermal endurance, flight
+operation nor glass-to-glass latency has been validated on the N3.
+
 ### N3 Analog receiver
 
 On Goggles N3, **Mods → Analog FPV → Install** installs the vendored

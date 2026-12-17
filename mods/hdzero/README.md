@@ -82,6 +82,40 @@ aircraft menu entry is optional at runtime. Apps remains the entry point if the
 menu layout cannot be matched. See the HDZero log on Home for viewer diagnostics
 and `./tg logs --mod=hdzero` for preload messages.
 
+## N3 bench replay
+
+The N3 target is a separate ARM64 tool for recorded samples, outside the
+installable G3 bundle. Build with the Android NDK. For replay, connect an
+already authorized N3 on firmware 01.00.0900, build 29024, via ADB.
+Keep the aircraft off and the goggles on the bench.
+
+```sh
+./tg dev n3-hdzero
+./tg dev n3-hdzero narrow 15360000 sample.cs16 first.nv12 --json
+./tg dev n3-hdzero wide 27000000 sample.s2sym --json
+./tg dev n3-hdzero narrow 15360000 burst.cs16 --probe
+./tg dev n3-hdzero wide 15360000 burst.cs16 --probe
+./tg dev n3-hdzero narrow 15360000 sample.cs16 --panel
+```
+
+With no arguments the command builds `out/n3/hdzero-decode`. Replay uses
+that executable and a regular input file up to 64 MiB. CS16 means
+little-endian signed 16-bit interleaved I/Q. S2SYM is a sequence of
+480-byte Sparrow2 symbol packets at the native 17 or 27 MS/s rate. The
+optional preview contains the first picture as NV12 at the reported
+dimensions. Use a new filename. The command removes its temporary
+directory after replay. A disconnected USB cable can interrupt cleanup.
+
+`--probe` checks cyclic prefix timing on up to the first 16 ms of I/Q.
+At 15.36 MS/s the Wide probe reports timing only. Even a high score
+does not demonstrate a decoded frame. `--panel` shows a single picture
+for eight seconds through the installed TWGlass N3 Analog presenter.
+Leave the receiver idle in DJI mode with no aircraft connected. Avoid
+starting Analog or changing sources during the preview.
+
+See the [N3 bench results](../../docs/safety.md#n3-hdzero-file-decoder)
+for throughput and the limits of the current Analog radio path.
+
 ## Sources and checks
 
 The [DSP branch](https://github.com/0x796935/tinkerglass-mod-hdzero/tree/sparrow2-rxdfe-dsp)

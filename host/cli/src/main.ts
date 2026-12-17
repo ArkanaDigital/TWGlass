@@ -9,6 +9,7 @@ import "./mod-proxy.ts";
 import "./mod-proxy-admin.ts";
 import "./ui.ts";
 import "./n3.ts";
+import "./n3hdzero.ts";
 import { generateModProto, generateProto, generateProtoTs } from "./genproto.ts";
 import { VALIDATORS_PATH, writeValidators } from "./genschema.ts";
 import { alias, commands, DEV, MOD, register, ROOT, type Args, type Out } from "./registry.ts";

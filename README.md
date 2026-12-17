@@ -33,6 +33,10 @@ the decoder in temporary storage and checks synthetic NTSC and PAL signals. Test
 `.cs16` or `.phase8` recording, or a 10.24 or 15.36 MS/s [analog-n3](https://github.com/TamairNV/analog-n3) `.bbd` capture.
 These tests run without installing OpenN3Display. Leave the aircraft off for these checks.
 
+The separate [HDZero replay tool](mods/hdzero/README.md#n3-bench-replay)
+decodes recorded samples on N3 and can show the first frame through TWGlass.
+Live HDZero video on N3 is still under development.
+
 ### N3 Analog receiver
 
 On **Mods → Analog FPV**, **Install** adds the internal analog receiver
