@@ -146,7 +146,10 @@ linuxC.test("N3 HDZero replays a symbol frame and rejects invalid recordings wit
       const gapped = JSON.parse(spawnSync(bin, pipe, { input: data, encoding: "utf8", timeout: 2000 }).stdout);
       assert.deepEqual([gapped.packets, gapped.gaps, gapped.resets], [3, 1, 1]);
     }
-    stream(Buffer.concat([first, packet(1, 73).subarray(0, -1)]), 1);
+    const partialPacket = Buffer.concat([first, packet(0, 73).subarray(0, -1)]);
+    const truncated = spawnSync(bin, pipe, { input: partialPacket, encoding: "utf8", timeout: 2000 });
+    assert.equal(truncated.status, 1);
+    assert.equal(JSON.parse(truncated.stdout).packets, 1);
     // A 300 ms test session permits one reset. Sequence wrap costs none.
     stream(Buffer.concat([first, second, packet(2, 73)]), 2);
     assert.match(stream(Buffer.concat([first, packet(1, 73), packet(3, 73)]), 1), /too many IQ44 stream resets/);
@@ -259,7 +262,7 @@ linuxC.test("N3 HDZero publishes synthetic 540p60 through the live FIFO across a
   assert.ok(tool, "needs clang or cc with __builtin_shufflevector");
   const tmp = tmpDir("tg-hdz-live-");
   try {
-    const { fifo, video, startLive } = await buildDecoder(tmp, tool);
+    const { bin, fifo, video, startLive } = await buildDecoder(tmp, tool);
     const [cc, ...flags] = tool;
     const sender = join(tmp, "sender");
     execFileSync(cc, [...flags, "-O2", "-std=gnu11", "-I", join(tmp, "hdzero/view"),
@@ -280,7 +283,22 @@ linuxC.test("N3 HDZero publishes synthetic 540p60 through the live FIFO across a
     // Each segment is only 102.2 ms. Eight pictures require both sides of the gap.
     assert.ok(r.frames >= 8 && r.frames <= 12);
     assert.equal(r.published, r.frames);
+    assert.equal(r.picture_fresh, true);
     assert.equal(existsSync(fifo), false);
+    assert.equal(existsSync(video), false);
+
+    // A broken packet after lock must retain the last complete packet and frame counts.
+    const pack = join(tmp, "pack");
+    execFileSync(cc, [...flags, "-O2", "-std=gnu11", "-I", join(tmp, "hdzero/view"),
+      join(tmp, "hdzero/n3/pack.c"), "-o", pack]);
+    const iq = readFileSync(synthetic).subarray(0, 96 * 8192 * 4);
+    const packed = execFileSync(pack, { input: iq });
+    const cut = spawnSync(bin, ["narrow", "iqp", "15360000", "-", "-", "--panel"],
+      { input: packed.subarray(0, -1), encoding: "utf8", timeout: 3000 });
+    assert.equal(cut.status, 1);
+    const failed = JSON.parse(cut.stdout);
+    assert.equal(failed.packets, 95);
+    assert.ok(failed.frames > 0 && failed.published > 0);
     assert.equal(existsSync(video), false);
   } finally {
     rmSync(tmp, { recursive: true, force: true });

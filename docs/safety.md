@@ -420,6 +420,14 @@ in the first minutes after an install with the raised priority, latency
 and temperatures. One session at normal priority showed a single gap whose
 cause was not recorded.
 
+In a later eight-second Linux host simulation, IQ continued after the
+synthetic picture disappeared. The decoder submitted six early
+frames and finished without lock. The live CLI now rejects that result.
+A second run with the test card returning before the end passed the final
+lock and picture freshness checks. A truncated stream after six frames
+kept its packet and picture counts. These checks used a Linux FIFO
+and a simulated presenter. The updated decoder still needs an N3 test.
+
 ### N3 Analog receiver
 
 On Goggles N3, **Mods → Analog FPV → Install** installs the vendored

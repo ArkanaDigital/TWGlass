@@ -33,12 +33,27 @@ async function liveReady(dev: AdbDevice) {
   return channel;
 }
 
-/** What a stream that ended without a picture says about where it stopped (docs/hdzero-n3-backlog.md). */
-export function liveDiagnosis(r: { packets: number; gaps: number; resets: number; locked: boolean; input_ms: number; decode_ms: number; cp: number; pilots: number }) {
+type LiveStats = {
+  packets: number; gaps: number; resets: number; locked: boolean; input_ms: number; decode_ms: number;
+  cp: number; pilots: number; frames: number; published: number; picture_fresh: boolean;
+};
+
+export function liveDiagnosis(r: LiveStats) {
   if (!r.packets) return "No packets arrived from the radio.";
   const flow = `${r.packets} packets carried ${Math.round(r.input_ms)} ms of samples in ${Math.round(r.decode_ms)} ms, ${r.gaps} gaps, ${r.resets} resets`;
+  if (r.frames) return `${r.frames} decoded, ${r.published} submitted, final lock ${r.locked ? "yes" : "no"}. ${flow}.`;
   return r.locked ? `Locked without a complete picture: ${flow}.`
     : `No lock (prefix ${r.cp.toFixed(2)}, pilots ${r.pilots.toFixed(2)}): ${flow}.`;
+}
+
+export function checkLivePicture(r: LiveStats) {
+  const minimum = target.analog.decoder.panel.benchMs - target.hdzeroReplay.idleMs;
+  if (!(r.decode_ms >= minimum && r.input_ms >= minimum))
+    throw new Error(`Incomplete N3 HDZero bench interval. ${liveDiagnosis(r)}`);
+  if (typeof r.picture_fresh !== "boolean")
+    throw new Error("Rebuild the N3 decoder with ./tg dev n3-hdzero to check the final picture.");
+  if (!(r.frames > 0 && r.published > 0 && r.locked && r.picture_fresh))
+    throw new Error(`No current HDZero picture at the end of the bench run. ${liveDiagnosis(r)}`);
 }
 
 // Require a new heartbeat after seeing the original channel again. The last
@@ -147,9 +162,7 @@ register(`${DEV}n3-hdzero`, {
           throw new Error([liveDiagnosis(JSON.parse(json)), ...lines.filter(line => !line.startsWith("{"))].join(" "));
         if (reply.code !== 0 || !json) throw new Error(reply.out.trim() || "N3 HDZero bench run failed.");
         const result = JSON.parse(json);
-        if (!(result.decode_ms >= target.analog.decoder.panel.benchMs - target.hdzeroReplay.idleMs))
-          throw new Error("N3 HDZero stream ended before the bench interval elapsed.");
-        if (!(result.frames > 0 && result.published > 0)) throw new Error("No HDZero picture reached the N3 presenter.");
+        checkLivePicture(result);
         const report = { ...result, live: true, channelMHz: target.hdzeroReplay.channelMHz, restoredChannel: channel };
         out(JSON.stringify(report), { ...report, ok: true });
         return 0;

@@ -16,7 +16,7 @@ The test is limited to firmware 01.00.0900, build 29024.
 | N3 display | The operator saw a moving synthetic pattern and the DJI wallpaper on exit. The eight-second replay submitted 235 pictures. | Live camera input and sustained delivery. |
 | N3 recorded radio | A contiguous 4.67 ms region of one L4 capture yielded Narrow prefix and pilot lock with a shorter acquisition window. No complete frame. | Never concatenate snapshots. |
 | N3 live stream | Four consecutive eight-second sessions carried 8.00 s of samples in 8.00 s with no gap, reset or skipped packet, then returned to DJI on the original channel. No transmitter was on. See the [bench record](safety.md#n3-hdzero-continuous-receiver). | Lock and pictures from the VTX. |
-| Linux host | The IQ44 feeder sent 384 packets with a deliberate sequence gap. The decoder reset once and submitted 11 synthetic 540p60 pictures. | The physical radio, USB path and panel together. |
+| Linux host | The IQ44 feeder sent 384 packets with a deliberate sequence gap. The decoder reset once and submitted 11 synthetic 540p60 pictures. The CLI also distinguished a lost picture from a recovered picture in eight-second simulations. | The physical radio, USB path and panel together with a VTX. |
 
 The G3 currently runs the tile build with CPU/Narrow. Commit `1ea61f0`
 also changes CPU Auto to try the other bandwidth after three seconds
@@ -66,13 +66,17 @@ the build cache. See [the generator and timing notes](safety.md#n3-hdzero-file-d
   N3 on the tested firmware with no O4 aircraft link and no recording. The
   armed field always reads zero. Have the operator verify disarm and bench
   cooling.
-- [ ] **Run one short test.** The stream is ready, the picture is not
-  tested. With the VTX on L4 Narrow, run
+- [ ] **Run one short test.** The previous session restored the standard
+  receiver. Verify the bench receiver is active and rebuild the N3
+  decoder with `./tg dev n3-hdzero` if it predates `picture_fresh`.
+  With the VTX on L4 Narrow, run
   `./tg dev n3-hdzero --live --bench --json`. The
   receiver interrupts DJI video and control. Allow up to 105 s for
   setup, eight seconds of samples and 60 s for the restore check.
   Move a target across the camera. Confirm motion with the operator and
-  record mode, lock, frames, published frames, resets and dropped frames.
+  record mode, lock, `picture_fresh`, frames, published frames, resets and
+  dropped frames. A fresh picture at exit cannot establish smooth motion
+  across the whole session.
   Keep raw captures, identifiers and private logs out of Git.
 - [ ] **Verify recovery.** Seen after every bench session, also when the
   reader went away during setup or mid-stream: FIFO and SHM3 presenter

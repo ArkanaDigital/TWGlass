@@ -162,10 +162,14 @@ The command refuses a normal receiver and requires an idle DJI session,
 no recording, a known previous channel, and neither a presenter file nor a
 stream FIFO left on the goggles. Verify DJI operation afterwards.
 
-A stream reports `packets`, `gaps` and `resets` next to the frame counts,
-and the last acquisition scores as `cp` and `pilots`. A run without a
-picture fails with those numbers and the decoder's own message, for
-example a silent source, no lock, or too many resets. The daemon writes
+A stream reports complete `packets`, `gaps` and `resets` alongside frame
+counts and the last acquisition scores (`cp` and `pilots`). The live CLI
+requires eight seconds of elapsed time and input samples within the 250 ms
+idle allowance. It also checks final lock and a picture submitted to the
+presenter within the last 250 ms (`picture_fresh`). This permits recovery
+after a brief loss. Inspect the frame and reset counts for continuity.
+After a broken stream the report retains counts from before the failure.
+The daemon writes
 one `hdzero:` line per stage to `/data/local/tmp/odji/sdr-daemon.log`.
 
 ## Sources and checks

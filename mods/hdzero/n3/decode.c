@@ -155,7 +155,6 @@ static int replay_iq(FILE *in, size_t remaining, format_t fmt, unsigned rate, hd
             remaining -= sizeof h;
             int gap = h.lost || (h.fmt & IQP_FMT_PAUSE) ||
                       (pairs && (h.seq != next || IQP_FMT_ANT(h.fmt) != antenna));
-            ++packets;
             gaps += gap;
             if (gap && !r->stream) {
                 fprintf(stderr, "HDZero replay: discontinuous IQ44 recording\n");
@@ -173,7 +172,10 @@ static int replay_iq(FILE *in, size_t remaining, format_t fmt, unsigned rate, hd
         size_t n = fmt == IQP ? (h.n < PAIRS ? h.n : PAIRS) : (remaining < sizeof iq ? remaining : sizeof iq);
         if (read_block(in, iq, n, r) != 1) break;
         remaining -= n;
-        if (fmt == IQP) h.n -= n;
+        if (fmt == IQP) {
+            h.n -= n;
+            if (!h.n) ++packets;
+        }
         pairs += fmt == IQP ? n : n / 4;
         pthread_mutex_lock(&p.mu);
         while (p.wr - p.rd == 2) pthread_cond_wait(&p.cv, &p.mu);
@@ -421,6 +423,9 @@ int main(int argc, char **argv) {
     if (stream) r.deadline = hdz_mono_us() + N3_BENCH_MS * 1000u;
     int invalid = replay(in, bytes, fmt, rate, band, &r, &status);
     double elapsed = now_ms() - start;
+    // Closing the presenter clears last_picture. A frame from before a loss
+    // does not show that the camera was still visible at the end of the run.
+    int fresh = r.last_picture && hdz_mono_us() - r.last_picture < N3_IDLE_MS * 1000u;
     if (!stream && !invalid && r.frames && panel) {
         // Validate and time the file once. Loop without caching decoded frames.
         // Each pass starts a new tracker so samples never span a rewind.
@@ -453,18 +458,18 @@ int main(int argc, char **argv) {
         fprintf(stderr, "HDZero replay: N3 presenter busy or unavailable\n");
         rc = r.busy;
     }
-    // A stream without a picture still reports what arrived, to tell a silent
-    // source from one that never locked.
-    if ((!rc || (stream && !r.frames && !hdz_stop)) && !probe) {
+    // Preserve the counters even when a stream breaks after the first picture.
+    if ((!rc || (stream && !hdz_stop)) && !probe) {
         double input_ms = (fmt == SYMBOLS ? (bytes / unit) * HDZ_T : r.pairs) * 1000.0 / rate;
         char evm[32] = "null";
         if (isfinite(status.evm_db)) snprintf(evm, sizeof evm, "%.2f", status.evm_db);
         printf("{\"width\":%d,\"height\":%d,\"mode\":\"%s\",\"frames\":%u,\"dropped\":%" PRIu64
                ",\"published\":%u,\"resets\":%u,\"packets\":%u,\"gaps\":%u,\"locked\":%s,\"evm_db\":%s"
-               ",\"cp\":%.4f,\"pilots\":%.4f,\"input_ms\":%.3f,\"decode_ms\":%.3f"
+               "%s,\"cp\":%.4f,\"pilots\":%.4f,\"input_ms\":%.3f,\"decode_ms\":%.3f"
                ",\"track_us\":%" PRIu64 ",\"rot_us\":%" PRIu64 ",\"eq_us\":%" PRIu64 ",\"wait_us\":%" PRIu64 "}\n",
                r.first.w, r.first.h, r.frames ? r.first.name : "", r.frames, status.dropped, r.published, r.resets,
                r.packets, r.gaps, status.locked ? "true" : "false", evm,
+               !live ? "" : fresh ? ",\"picture_fresh\":true" : ",\"picture_fresh\":false",
                isfinite(status.acq_cp) ? status.acq_cp : 0, isfinite(status.acq_pil) ? status.acq_pil : 0,
                input_ms, elapsed, status.track_us, status.rot_us, status.eq_us, status.wait_us);
     }
