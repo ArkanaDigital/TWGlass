@@ -76,6 +76,10 @@ code { overflow-wrap: anywhere; }
   display: grid; gap: 14px; align-content: start; min-width: 0; box-shadow: var(--shadow), inset 0 1px 0 rgb(255 255 255 / 0.05);
 }
 .card.flat { box-shadow: none; }
+.danger-zone { border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); }
+/* a mod's card wears the accent gradient along its top edge */
+.card.mod { position: relative; overflow: hidden; padding: 24px; gap: 16px; }
+.card.mod::before { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: var(--grad); }
 
 button, .btn {
   font: 620 14.5px/1 var(--f-ui); border-radius: 7px; padding: 12px 18px; cursor: pointer;
@@ -126,6 +130,9 @@ button svg, .btn svg { flex: none; }
 .note.plain { background: var(--surface-2); }
 .note.plain > svg { color: var(--muted); }
 
+.fields { gap: 14px; }
+.fields .field { display: grid; gap: 4px; max-width: 460px; }
+label.control { display: grid; gap: 5px; font-weight: 560; }
 label.check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
 input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); margin-top: 2px; flex: none; }
 select, input[type="text"], input[type="password"], input[type="number"] {

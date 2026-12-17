@@ -8,7 +8,8 @@
 
   const models: Platform[] = ["zv902", "zv300", "zv900"];
   let model = $state<Platform>("zv902");
-  let session = $state<{ locked(): boolean }>();
+  let session = $state<{ locked(): boolean; connected?(): boolean }>();
+  const overview = $derived(model === "zv300" && !!session?.connected?.());
   const locked = $derived(!!app.busy || !!session?.locked());
 
   function select(id: Platform) {
@@ -42,7 +43,7 @@
   const connecting = $derived(app.screen === "connecting");
 </script>
 
-<div class="setup">
+<div class="setup" class:overview>
   <div class="art" aria-hidden="true">
     <svg viewBox="0 0 480 370" fill="none" stroke-linejoin="round" stroke-linecap="round">
       <defs>
@@ -80,7 +81,7 @@
           onkeydown={navigate} onclick={() => select(id)}>{targets[id].name}</button>
       {/each}
     </div>
-    <div class="panel" role="tabpanel" id="setup-panel" aria-labelledby="tab-{model}" tabindex="0">
+    <div class="panel" role="tabpanel" id="setup-panel" aria-labelledby="tab-{model}" tabindex={overview ? -1 : 0}>
       <div class="head">
         <span class="badge"><Icon name={model === "zv902" ? "goggles" : model === "zv300" ? "image" : "monitor"} size={30} /></span>
         <div class="stack tight">
@@ -89,7 +90,7 @@
             <h2>{app.needClick ? "Choose your goggles again" : connecting ? "Connecting…" : "Connect your goggles"}</h2>
           {:else if model === "zv300"}
             <span class="context">Experimental · {targets.zv300.firmware}</span>
-            <h2>Analog FPV</h2>
+            <h2>{locked ? "Connecting…" : "Connect your goggles"}</h2>
           {:else}
             <span class="context">Experimental · USB 720p</span>
             <h2>PC Display</h2>
@@ -247,4 +248,7 @@ sudo udevadm control --reload</pre>
     .badge { width: 46px; height: 46px; }
     .head { gap: 12px; }
   }
+  /* Keep the USB session mounted while leaving the setup screen. */
+  .setup.overview, .overview .connect, .overview .panel { display: contents; }
+  .overview .art, .overview .models, .overview .head { display: none; }
 </style>

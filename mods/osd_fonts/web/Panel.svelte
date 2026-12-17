@@ -151,21 +151,21 @@
     {#if previewError}<span class="small muted">no preview: {previewError}</span>{/if}
   </div>
   <div class="field">
-    <label class="small">Typeface
+    <label class="small control">Typeface
       <select value={font} onchange={(e) => set("font", e.currentTarget.value)} disabled={!!app.busy}>
         {#each fonts as o (o)}<option value={o}>{o}</option>{/each}
       </select></label>
     <span class="small muted">{manifest.config?.font?.help}</span>
   </div>
   <div class="field">
-    <label class="small">Symbols
+    <label class="small control">Symbols
       <select value={icon} onchange={(e) => set("icons", e.currentTarget.value)} disabled={!!app.busy}>
         {#each icons as o (o)}<option value={o}>{o}</option>{/each}
       </select></label>
     <span class="small muted">{manifest.config?.icons?.help}</span>
   </div>
   <div class="field">
-    <label class="small">Your own typeface (.ttf, .otf)
+    <label class="small control">Your own typeface (.ttf, .otf)
       <input type="file" accept=".ttf,.otf,font/ttf,font/otf" onchange={(e) => picked(e.currentTarget, "overlay")} disabled={!!working || !!app.busy} /></label>
     <span class="small muted">
       Converted here into the goggles' own atlas format and chosen as <code>uploaded</code>; the
@@ -183,14 +183,14 @@
     {#if gpreviewNote}<span class="small muted">{gpreviewNote}</span>{/if}
   </div>
   <div class="field">
-    <label class="small">Typeface
+    <label class="small control">Typeface
       <select value={gfont} onchange={(e) => set("goggles_font", e.currentTarget.value)} disabled={!!app.busy}>
         {#each gfonts as o (o)}<option value={o}>{o}</option>{/each}
       </select></label>
     <span class="small muted">{manifest.config?.goggles_font?.help}</span>
   </div>
   <div class="field">
-    <label class="small">Your own typeface (.ttf, .otf or .ofa)
+    <label class="small control">Your own typeface (.ttf, .otf or .ofa)
       <input type="file" accept=".ttf,.otf,.ofa,font/ttf,font/otf,application/octet-stream" onchange={(e) => picked(e.currentTarget, "goggles")} disabled={!!working || !!app.busy} /></label>
     <span class="small muted">
       A font file is converted here into an atlas for the four OSD sizes and chosen as
@@ -204,8 +204,5 @@
 
 <style>
   .preview { max-width: 100%; border-radius: var(--r-sm); border: 1px solid var(--line); }
-  .fields { gap: 14px; }
-  .field { display: grid; gap: 4px; max-width: 460px; }
   h4 { margin: 4px 0 0; font-size: 0.95em; }
-  label.small { display: grid; gap: 5px; font-weight: 560; }
 </style>

@@ -837,7 +837,7 @@ class App {
 }
 
 /** Other tabs of this site see the operation through the lock (Web Locks, per origin). */
-const holdBusyLock = (fn: () => Promise<void>) =>
+export const holdBusyLock = (fn: () => Promise<void>) =>
   typeof navigator !== "undefined" && navigator.locks ? navigator.locks.request(BUSY_LOCK, { mode: "shared" }, fn) : fn();
 
 export const app = new App();

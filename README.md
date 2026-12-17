@@ -26,15 +26,16 @@ or push the joystick left from the home screen. [Preview the menu and reception 
 
 On a stock N3 open **Firmware and USB debugging**. **Enable USB debugging** switches it
 to root ADB until power-off. `tg adb --persist` keeps it after every boot and `tg adb --remove` undoes that.
-**Check stock firmware** only reads the model and version. With USB debugging on, **Connect N3**
-checks the build, firmware and SDR input before installation. **Install & test decoder** installs
+**Check stock firmware** only reads the model and version. With USB debugging on, choose **Connect**
+to check the build, firmware and receiver. Use **Mods** for Analog FPV, **Logs** for diagnostics
+and **More** for USB preview and removal. **Install & test decoder** installs
 the decoder in temporary storage and checks synthetic NTSC and PAL signals. Test a 15.36 MS/s
 `.cs16` or `.phase8` recording, or a 10.24 or 15.36 MS/s [analog-n3](https://github.com/TamairNV/analog-n3) `.bbd` capture.
 These tests run without installing OpenN3Display. Leave the aircraft off for these checks.
 
 ### N3 Analog receiver
 
-With **Connect N3** active, the **N3 Analog receiver** card installs the internal analog receiver
+On **Mods → Analog FPV**, **Install** adds the internal analog receiver
 from the vendored [TamairNV/analog-n3](https://github.com/TamairNV/analog-n3) stack: the volatile
 Sparrow2 AP/CP RAM hooks (rx-only; both Fusion antennas, `DUAL 2+3`), the ARM64 CVBS/display
 daemon, the TWGlass console and the Switch Aircraft display mods.

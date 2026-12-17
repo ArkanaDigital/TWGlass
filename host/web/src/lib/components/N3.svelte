@@ -1,19 +1,27 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
+  import { beforeNavigate } from "$app/navigation";
   import { asset } from "$app/paths";
+  import { holdBusyLock } from "#web/app.svelte.ts";
+  import { n3Session } from "#web/connection.svelte.ts";
   import { WebAdbDevice } from "#web/webadb.ts";
   import { targets } from "#core/targets.ts";
   import { device } from "#core/contract.ts";
   import { stockIdentity, enableAdb } from "#core/usb.ts";
-  import { antennas, channels, connectReceiver, firmwareVersions, modes, type Reception } from "#mods/analog/web/n3.ts";
+  import { antennas, channels, checkModel, connectReceiver, firmwareVersions, modes, type Reception } from "#mods/analog/web/n3.ts";
   import { n3Decoder } from "#mods/analog/web/n3install.ts";
   import {
-    analogSettings, inspectAnalog, installAnalog, installMode, n3AnalogConfig, readAnalogLogs, readAnalogSettings, removeAnalog,
+    analogSettings, inspectAnalog, installAnalog, installMode, n3AnalogConfig, n3RuntimeBlock, n3VideoStatus, readAnalogLogs, readAnalogSettings, readAnalogStatus, removeAnalog,
     returnToDji, setAnalogSettings, setKillSwitch, startAnalog, stopAnalog, validateAnalogManifest,
     type AnalogManifest, type AnalogState,
   } from "#mods/analog/web/n3analog.ts";
   import { recording } from "#mods/analog/web/decoder.ts";
   import Icon from "./Icon.svelte";
+  import BootControl from "./BootControl.svelte";
+  import DeviceStatus from "./DeviceStatus.svelte";
+  import ModHeader from "./ModHeader.svelte";
+  import OverviewTabs from "./OverviewTabs.svelte";
+  import VideoStatus from "./VideoStatus.svelte";
 
   type Receiver = Awaited<ReturnType<typeof WebAdbDevice.pickReceiver>>;
   const sha = import.meta.env.VITE_TG_N3_SHA256;
@@ -30,6 +38,13 @@
   let analogProgress = $state("");
   let settings = $state.raw<Record<string, string | null>>({});
   let logs = $state("");
+  let saved = $state(false);
+  let tab = $state<"mods" | "logs" | "more">("mods");
+  let confirmRemove = $state(false);
+  let lost = $state(false);
+  const phase = $derived(lost ? "lost" : analogState?.installed && !analogState.switching ? analogState.running ? "running" : "stopped" : "ready");
+  const video = $derived(analogState && n3VideoStatus(analogState));
+  const runtimeBlock = $derived(analogState && n3RuntimeBlock(analogState));
   let controller = $state.raw<Awaited<ReturnType<typeof connectReceiver>>>();
   let reading = $state.raw<Reception>();
   let channel = $state("");
@@ -42,8 +57,31 @@
   let timer: ReturnType<typeof setTimeout>;
   let analogTimer: ReturnType<typeof setTimeout>;
   let ended = false;
+  let writing = false;
 
-  export function locked() { return busy || !!decoder || !!controller; }
+  // The receiver needs the USB session through verification and cleanup.
+  // SvelteKit also invokes this hook on reload and when leaving the site.
+  beforeNavigate(({ cancel }) => {
+    if (writing) cancel();
+  });
+
+  export function connected() { return !!analogState || !!decoder || !!controller; }
+  export function locked() { return busy || connected(); }
+
+  $effect(() => {
+    n3Session.connected = connected();
+    n3Session.running = phase === "running";
+    n3Session.busy = busy;
+  });
+
+  function selectTab(next: typeof tab) {
+    if (busy || next === tab) return;
+    tab = next;
+    confirmRemove = captured = false;
+    message = "";
+    if (next === "logs") void analogAction("logs");
+    if (next === "more" && decoder) void run("probe");
+  }
 
   function resetAnalog() {
     clearTimeout(analogTimer);
@@ -51,12 +89,17 @@
     analogState = undefined;
     analogProgress = "";
     settings = {};
+    saved = false;
     logs = "";
   }
 
   function disconnect() {
     clearTimeout(timer);
     resetAnalog();
+    tab = "mods";
+    lost = confirmRemove = false;
+    channel = "";
+    standard = antenna = "Auto";
     preview?.abort();
     input = "";
     void receiver?.close();
@@ -68,35 +111,53 @@
     error = "";
     message = "";
   }
-  onDestroy(() => { ended = true; disconnect(); });
+  onDestroy(() => {
+    ended = true;
+    if (!writing) disconnect();
+    n3Session.connected = n3Session.running = n3Session.busy = false;
+  });
+
+  function finishAction() {
+    writing = busy = false;
+    if (ended) disconnect();
+  }
 
   async function loadAnalog(dev: Receiver) {
-    try {
-      const res = await fetch((asset as (p: string) => string)(n3AnalogConfig.manifest), { cache: "no-store" });
-      if (!res.ok) return;
-      const manifest = validateAnalogManifest(await res.json());
-      if (ended || receiver !== dev) return;
-      analogManifest = manifest;
-      analogState = await inspectAnalog(dev, manifest);
-      settings = await readAnalogSettings(dev);
-      scheduleAnalog();
-    } catch { /* older builds or no N3 analog bundle: the section stays hidden */ }
+    const res = await fetch((asset as (p: string) => string)(n3AnalogConfig.manifest), { cache: "no-store" });
+    if (!res.ok) return; // Older sites may only have the standalone USB decoder.
+    const manifest = validateAnalogManifest(await res.json());
+    const state = await inspectAnalog(dev, manifest);
+    const config = state.installed ? await readAnalogSettings(dev, state) : {};
+    if (ended || receiver !== dev) return;
+    analogManifest = manifest;
+    analogState = state;
+    settings = config;
+    scheduleAnalog();
   }
 
   function scheduleAnalog() {
     clearTimeout(analogTimer);
     if (ended || !receiver || !analogManifest) return;
-    analogTimer = setTimeout(async () => {
+    const poll = setTimeout(async () => {
       const dev = receiver, manifest = analogManifest;
       if (!dev || !manifest) return;
-      if (!busy && !analogProgress) {
+      if (!busy && !document.hidden) {
         try {
           const next = await inspectAnalog(dev, manifest);
-          if (receiver === dev && analogManifest === manifest) analogState = next;
-        } catch { /* keep the last state while USB settles */ }
+          const config = next.installed ? await readAnalogSettings(dev, next) : {};
+          // A write or a different USB session may have superseded this request.
+          if (receiver !== dev || busy || poll !== analogTimer) return;
+          analogState = next;
+          settings = config;
+          saved = false;
+          lost = false;
+        } catch {
+          if (receiver === dev && !busy && poll === analogTimer) lost = true;
+        }
       }
-      if (receiver === dev && analogManifest === manifest) scheduleAnalog();
+      if (receiver === dev && poll === analogTimer) scheduleAnalog();
     }, 3500);
+    analogTimer = poll;
   }
 
   function downloadBackup(bytes: Uint8Array) {
@@ -112,15 +173,28 @@
   }
 
   // Install and the power-on switch do what ./tg install and ./tg boot on|off do (host/cli/src/n3.ts).
-  async function analogAction(kind: "install" | "boot" | "return" | "remove" | "tune" | "set" | "start" | "stop" | "logs", changes: Record<string, string> = {}) {
+  type AnalogAction = "install" | "boot" | "return" | "remove" | "set" | "start" | "stop" | "logs";
+  function analogAction(kind: AnalogAction, changes: Record<string, string> = {}) {
+    return holdBusyLock(() => applyAnalog(kind, changes));
+  }
+
+  async function applyAnalog(kind: AnalogAction, changes: Record<string, string>) {
     const dev = receiver, manifest = analogManifest;
-    if (!dev || !manifest) return;
+    if (!dev || !manifest || !analogState || busy || lost || ended) return;
+    if (kind !== "logs" && analogState.switching) return;
+    if (kind === "install") {
+      if (analogState.installState === "unknown") return;
+      if (analogState.installState === "different" && !confirm("Replace the installed N3 Analog files with this version and restart the receiver?")) return;
+    } else if (kind !== "logs" && !analogState.installed) return;
+    clearTimeout(analogTimer);
     error = message = analogProgress = "";
+    saved = false;
     busy = true;
+    writing = kind !== "logs";
     try {
       if (kind === "install" || kind === "boot") {
         const on = kind === "boot" && !bootOn;
-        const state = analogState ?? await inspectAnalog(dev, manifest);
+        const state = analogState;
         const mode = kind === "install" ? installMode(state) : on && !state.permanent ? "permanent" : null;
         if (mode) {
           const root = dev.root;
@@ -141,47 +215,58 @@
         }
         if (kind === "boot") await setKillSwitch(dev, !on);
         analogState = await inspectAnalog(dev, manifest);
+        if (!analogState.installed) throw new Error("Could not verify the installed receiver files.");
         const boot = analogState.permanent && !analogState.killSwitch;
-        message = kind === "install"
-          ? `N3 Analog installed and started. Start at power-on ${boot ? "stays on" : "is off: turn it on to have the receiver start with the goggles"}.`
-          : boot ? "Start at power-on is on: the receiver starts with the goggles from the next power-on."
-          : "Start at power-on is off: the receiver stays installed, the next power-on is DJI's own.";
+        if (kind === "boot" && boot !== on) throw new Error("Could not verify start at power-on. Check the receiver status.");
+        message = kind === "install" ? "Analog FPV installed." : "";
       } else if (kind === "return") {
         await returnToDji(dev);
         await new Promise((r) => setTimeout(r, 800));
         analogState = await inspectAnalog(dev, manifest);
-        message = "Returned the N3 radio to DJI O4.";
+        message = "DJI O4 requested. The receiver stays running.";
       } else if (kind === "remove") {
         if (!dev.root) throw new Error("The N3 log-export interface is unavailable.");
-        if (!confirm("Remove the N3 Analog receiver and restore the stock gps.default.so? The modded UI is closed.")) return;
+        if (!confirmRemove) return;
         await removeAnalog(dev, manifest, {
           root: dev.root,
           log: (p) => { analogProgress = `${p.step}/${p.total} · ${p.detail}`; },
         });
+        confirmRemove = false;
         analogState = await inspectAnalog(dev, manifest);
-        message = "N3 Analog removed. The stock radio boot hook is restored; power-cycle if the screen did not come back.";
-      } else if (kind === "tune") {
-        await setAnalogSettings(dev, { channel });
-        await new Promise((r) => setTimeout(r, 900));
-        analogState = await inspectAnalog(dev, manifest);
-        message = `Tuned ${channel}. The picture locks within a few seconds; the first analog start takes about 45 s.`;
+        if (analogState.gps !== "stock" || analogState.installState !== "missing")
+          throw new Error("Could not verify receiver removal and stock boot restoration. Reconnect and check the receiver status.");
+        message = "N3 Analog removed. The stock boot library is restored. Power-cycle the goggles if the screen stays blank.";
+        tab = "mods";
       } else if (kind === "set") {
         await setAnalogSettings(dev, changes);
-        message = "Setting applied. The goggles' menu shows it the next time it opens.";
+        if (changes.channel || changes.mode) {
+          await new Promise((resolve) => setTimeout(resolve, 900));
+          const { status, text, running, switching } = await readAnalogStatus(dev);
+          analogState = { ...analogState, status, statusText: text, running, switching };
+          message = changes.channel ? `Requested channel ${changes.channel}.` : "Analog mode requested.";
+        }
       } else if (kind === "start" || kind === "stop") {
         if (!dev.root) throw new Error("The N3 log-export interface is unavailable.");
+        // The goggles may have started a radio switch since the last poll.
+        analogState = await inspectAnalog(dev, manifest);
+        if (!analogState.installed || analogState.running !== (kind === "stop") || n3RuntimeBlock(analogState)) return;
         await (kind === "start" ? startAnalog(dev, dev.root) : stopAnalog(dev, dev.root));
         await new Promise((r) => setTimeout(r, 1500));
         analogState = await inspectAnalog(dev, manifest);
-        message = kind === "start" ? "Receiver started." : "Receiver stopped: DJI's own UI until it is started again or the next boot.";
+        message = kind === "start" ? "Start requested." : "Stop requested. The receiver status can take a few seconds to update.";
       } else if (kind === "logs") {
         logs = await readAnalogLogs(dev, 40);
       }
-      if (kind !== "logs" && kind !== "remove") settings = await readAnalogSettings(dev);
+      if (kind !== "logs" && analogState.installed) settings = await readAnalogSettings(dev, analogState);
+      if (kind === "set" && !changes.channel && !changes.mode) {
+        if (Object.entries(changes).some(([id, value]) => settings[id] !== value))
+          throw new Error("The goggles did not confirm the new setting.");
+        saved = true;
+      }
     } catch (e) {
       error = (e as Error).message;
     } finally {
-      busy = false;
+      finishAction();
       analogProgress = "";
       scheduleAnalog();
     }
@@ -190,16 +275,23 @@
   async function refresh() {
     const active = controller;
     if (!active) return;
+    const previous = reading;
     try {
       if (!busy) {
         const next = await active.status();
         if (active !== controller) return;
-        if (next.mode !== 1 || next.sequence === reading?.sequence) throw new Error("Analog feed stopped. Reconnect when the receiver is running.");
-        if (!busy) reading = next;
+        if (!busy && reading === previous) {
+          if (next.mode !== 1 || next.sequence === previous?.sequence) throw new Error("Analog feed stopped. Reconnect when the receiver is running.");
+          reading = next;
+        }
       }
     } catch (e) {
-      if (active === controller) { disconnect(); error = (e as Error).message; }
-      return;
+      // An earlier poll must not close the USB session during or after a retune.
+      if (active === controller && !busy && reading === previous) {
+        disconnect();
+        error = (e as Error).message;
+        return;
+      }
     }
     if (controller === active) timer = setTimeout(refresh, 1200);
   }
@@ -257,10 +349,28 @@
     }
   }
 
-  async function run(action: "check" | "enable" | "connect" | "apply" | "capture" | "decoder" | "install" | "test" | "recording" | "remove", file?: File) {
-    if (busy) return;
+  async function probeDecoder(dev: Receiver) {
+    if (typeof VideoFrame === "undefined")
+      throw new Error("USB preview needs WebCodecs. Use a recent Chrome or Edge.");
+    const local = n3Decoder(dev, sha);
+    const status = await local.status();
+    const source = await local.input(status.installed);
+    if (ended || receiver !== dev) return;
+    installed = status.installed;
+    input = source;
+    decoder = local;
+  }
+
+  type UsbAction = "check" | "enable" | "connect" | "apply" | "capture" | "manage" | "probe" | "install" | "test" | "recording" | "remove";
+  function run(action: UsbAction, file?: File) {
+    return holdBusyLock(() => runUsb(action, file));
+  }
+
+  async function runUsb(action: UsbAction, file?: File) {
+    if (busy || ended) return;
     error = message = "";
     busy = true;
+    writing = action === "enable" || action === "apply" || action === "install" || action === "remove";
     captured = false;
     try {
       if (action === "check") {
@@ -286,31 +396,28 @@
         });
         if (ended) return;
         message = r.alreadyEnabled
-          ? "USB debugging is already on. Choose Connect N3."
-          : "USB debugging enabled for this session; it ends at power-off. Choose Connect N3.";
-      } else if (action === "decoder" || action === "connect") {
-        if (action === "decoder" && typeof VideoFrame === "undefined")
-          throw new Error("This browser needs WebCodecs to display N3 video. Use a recent Chrome or Edge.");
+          ? "USB debugging is already on. Choose Connect."
+          : "USB debugging enabled for this session; it ends at power-off. Choose Connect.";
+      } else if (action === "manage" || action === "connect") {
         const dev = await WebAdbDevice.pickReceiver();
         if (ended) { await dev.close(); return; }
         receiver = dev;
-        if (action === "decoder") {
-          const local = n3Decoder(dev, sha);
-          const status = await local.status();
-          installed = status.installed;
-          firmware = status.firmware;
-          input = await local.input(installed);
-          if (!ended) decoder = local;
+        if (action === "manage") {
+          firmware = (await checkModel(dev)).firmware;
           await loadAnalog(dev);
+          if (!ended && !analogState) await probeDecoder(dev);
           return;
         }
+        // The optional SHM3 client uses its own receiver. Do not offer two sets of tuning controls.
         const active = await connectReceiver(dev);
         if (ended) return;
         controller = active;
         reading = active.initial;
         channel = channels.find(c => c.mhz === reading?.mhz)?.name ?? "";
         timer = setTimeout(refresh, 1200);
-        await loadAnalog(dev);
+      } else if (action === "probe") {
+        decoder = undefined;
+        await probeDecoder(receiver!);
       } else if (action === "install" || action === "test") {
         const local = decoder!;
         if (action === "install") {
@@ -346,192 +453,282 @@
         show(await controller!.snapshot());
       }
     } catch (e) {
-      if (action === "connect" || action === "decoder") disconnect();
+      if (action === "connect" || action === "manage") disconnect();
       error = (e as Error).message;
-    } finally { busy = false; }
+    } finally { finishAction(); }
   }
 </script>
 
-  {#if receiver && analogManifest}
-    <div class="analog-card">
-      <div class="row between">
-        <strong>N3 Analog receiver · v{analogManifest.version}</strong>
-        <span class="pill" class:ok={!!analogState?.installed} class:idle={!analogState?.installed}>
-          {analogState?.installed ? "Installed" : "Not installed"}
-        </span>
-      </div>
-      {#if analogState}
-        <p class="small muted">
-          Boot patch: {analogState.gps} · {analogState.running ? "receiver running" : "receiver stopped"}
-          {#if analogState.status.link}{`· ${analogState.status.signal_db ?? "—"} dB · ${analogState.status.ant_active ?? "—"}`}{/if}
-        </p>
-        {#if analogState.installed}
-          <div class="row between">
-            <div>
-              <strong>Start at power-on</strong>
-              <p class="small muted">{bootOn ? "On: the receiver starts with the goggles." : "Off: after a power-off the goggles start as usual, without the receiver, until you start it here."}</p>
+{#if connected()}
+  <div class="stack">
+    <DeviceStatus {phase} {busy} adb disconnect={() => {
+      disconnect();
+      message = "Disconnected. The mods and settings on the goggles are unchanged.";
+    }}>
+      {#snippet summary()}
+        {#if lost}The goggles stopped responding. Check the USB cable. TWGlass will retry automatically.
+        {:else if controller}Connected to the live receiver for snapshots and tuning.
+        {:else if !analogManifest}USB preview only. This build has no N3 Analog bundle.
+        {:else if runtimeBlock && (analogState?.installed || analogState?.switching)}{runtimeBlock}
+        {:else if phase === "running"}On the goggles, press Left for TWGlass{video?.mode === "Analog" ? " or OK for Analog FPV" : ""}.
+        {:else if phase === "stopped"}The goggles show their normal menu. Start the mods to use Analog FPV.
+        {:else}Manage Analog FPV on Goggles N3. Keep the aircraft disarmed.{/if}
+      {/snippet}
+      {#snippet actions()}
+        {#if lost}
+          <button class="primary" disabled={busy} onclick={() => { disconnect(); void run("manage"); }}><Icon name="plug" size={18} /> Reconnect</button>
+        {:else if phase === "running"}
+          <button disabled={busy || !!runtimeBlock} onclick={() => analogAction("stop")}><Icon name="stop" size={18} /> Stop</button>
+        {:else if phase === "stopped"}
+          <button class="primary" disabled={busy || !!runtimeBlock} onclick={() => analogAction("start")}><Icon name="play" size={18} /> Start mods</button>
+        {/if}
+      {/snippet}
+      {#snippet chips()}
+        <span class="chip"><Icon name="goggles" size={15} /> Goggles N3</span>
+        {#if !controller}
+          <span class="chip" class:warn={!firmware}><Icon name={firmware ? "check" : "alert"} size={15} /> Firmware {firmware ?? "unknown"}</span>
+        {/if}
+        {#if analogState?.version}<span class="chip"><Icon name="chip" size={15} /> TWGlass {analogState.version}</span>{/if}
+      {/snippet}
+      {#if analogState?.installed && !lost}
+        <BootControl checked={bootOn} disabled={busy || analogState.switching} toggle={() => analogAction("boot")}>
+          {#snippet summary()}
+            {bootOn ? "On. The receiver starts with the goggles." : analogState?.killSwitch ? "Off. The N3 launcher also blocks manual starts." : "Off. The goggles start in DJI mode until you start the mods here."}
+          {/snippet}
+        </BootControl>
+      {/if}
+    </DeviceStatus>
+    {@render feedback()}
+    {#if analogManifest && analogState}
+      <OverviewTabs {tab} select={selectTab} disabled={busy || lost} />
+      {#if !lost}
+        {#if tab === "logs"}
+          <div class="card">
+            <div class="row between">
+              <h3>Analog FPV logs</h3>
+              <button disabled={busy} onclick={() => analogAction("logs")}><Icon name="refresh" size={18} /> Refresh</button>
             </div>
-            <label class="switch">
-              <span class="sr">Start automatically at power-on</span>
-              <!-- a failed USB operation leaves bootOn unchanged, so the browser's own toggle is undone here -->
-              <input type="checkbox" role="switch" checked={bootOn} disabled={busy}
-                onchange={(e) => { e.currentTarget.checked = bootOn; void analogAction("boot"); }} />
-            </label>
+            <pre class="log">{logs || (busy ? "Reading logs…" : "No logs yet.")}</pre>
           </div>
-          <div class="fields">
-            <label>Channel
-              <select bind:value={channel} disabled={busy}>
-                <option value="" disabled>Select</option>
-                {#each channels as c}<option value={c.name}>{c.name} · {c.mhz} MHz</option>{/each}
-              </select>
-            </label>
-            {#each Object.entries(analogSettings).filter(([id]) => id !== "mode" && id !== "channel") as [id, s] (id)}
-              <label>{s.label}
-                <select value={settings[id] ?? ""} disabled={busy} onchange={(e) => analogAction("set", { [id]: e.currentTarget.value })}>
-                  {#if !settings[id]}<option value="" disabled>Unknown</option>{/if}
-                  {#each Object.keys(s.options) as o}<option>{o}</option>{/each}
-                </select>
-              </label>
-            {/each}
+        {:else if tab === "more"}
+          {#if sha}
+            <div class="card">
+              {#if decoder}
+                {@render usbDecoder()}
+              {:else}
+                <h3>USB preview</h3>
+                <p class="small muted">Check the video input, test the decoder or preview a recording. Bench use only.</p>
+                <div><button disabled={busy} onclick={() => run("probe")}>Check video input</button></div>
+              {/if}
+            </div>
+          {/if}
+          <div class="card">
+            <h3>Receiver details</h3>
+            <p class="small muted">Build {targets.zv300.incremental} · Boot patch {analogState.gps}</p>
+            {@render details()}
           </div>
-          <p class="small muted">A setting applies when you pick it. Bandwidth restarts the radio (about 45 s).</p>
-          <div class="row">
-            <button class="primary" disabled={busy || !channel} onclick={() => analogAction("tune")}>Tune</button>
-            <button disabled={busy} onclick={() => analogAction("return")}>Return to DJI O4</button>
-            <button disabled={busy} onclick={() => analogAction(analogState?.running ? "stop" : "start")}>{analogState.running ? "Stop receiver" : "Start receiver"}</button>
-            <button disabled={busy} onclick={() => analogAction("logs")}>Logs</button>
-            <button disabled={busy} onclick={() => analogAction("remove")}>Remove</button>
-          </div>
-          <p class="small muted">Press OK or hold Up for about a second. Choose Home → Start Analog. Over the picture, open Band and channel for the quick bar. Back cancels. To return to DJI O4, select Exit Analog and press OK twice.</p>
+          {#if analogState.installed && !analogState.switching}
+            <div class="card danger-zone">
+              <h3>Uninstall</h3>
+              <p class="muted">Stop Analog FPV, remove its files and restore the stock boot hook.</p>
+              {#if confirmRemove}
+                <div class="row">
+                  <button class="danger" disabled={busy} onclick={() => analogAction("remove")}>Uninstall Analog FPV</button>
+                  <button class="ghost" disabled={busy} onclick={() => (confirmRemove = false)}>Cancel</button>
+                </div>
+              {:else}
+                <div><button class="danger" disabled={busy} onclick={() => (confirmRemove = true)}><Icon name="trash" size={18} /> Uninstall…</button></div>
+              {/if}
+            </div>
+          {/if}
         {:else}
-          <div class="row">
-            <button class="primary" disabled={busy} onclick={() => analogAction("install")}>Install</button>
+          <div class="card mod">
+            <ModHeader name="Analog FPV" version={analogManifest.version} summary="Tune the receiver and adjust the picture in the goggles.">
+              {#if saved && analogState.running}
+                <span class="pill ok" role="status"><Icon name="check" size={14} /> Saved</span>
+              {:else if analogState.installed}
+                <span class="pill" class:ok={analogState.running} class:idle={!analogState.running}>{analogState.switching ? "Switching" : analogState.running ? "Auto-saves" : "Stopped"}</span>
+              {/if}
+            </ModHeader>
+            {#if analogState.installed && video}
+              {@const status = analogState.status}
+              <VideoStatus name="N3 Analog" live={video.live} label={video.label} channel={video.channel}
+                metrics={video.live ? [
+                  { label: "Signal", value: status.signal_db != null ? `${status.signal_db} dB` : "—" },
+                  { label: "Antenna", value: status.ant_active || "—" },
+                  { label: "Decode time", value: status.dec_us != null ? `${(status.dec_us / 1000).toFixed(2)} ms` : "—",
+                    title: "Mean decoder time per field" },
+                  { label: "Frame rate", value: status.fps != null ? `${status.fps} fps` : "—" },
+                ] : undefined} />
+              {#if analogState.running}
+                <div class="row">
+                  <button class="primary" disabled={busy || video.mode === "Analog"} onclick={() => analogAction("set", { mode: "Analog" })}>Start Analog</button>
+                  <button disabled={busy || video.mode === "DJI"} onclick={() => analogAction("return")}>Return to DJI O4</button>
+                </div>
+                <p class="small muted">Picking a channel starts Analog. The first start or a bandwidth change takes about 45 seconds.</p>
+                <div class="fields">
+                  {#each Object.entries(analogSettings).filter(([id]) => id !== "mode") as [id, setting] (id)}
+                    {@const current = settings[id] ?? ""}
+                    {#if current && setting.options.On && setting.options.Off}
+                      <label class="check"><input type="checkbox" checked={current === "On"} disabled={busy} onchange={(e) => {
+                        const value = e.currentTarget.checked ? "On" : "Off";
+                        e.currentTarget.checked = current === "On";
+                        void analogAction("set", { [id]: value });
+                      }} /> {setting.label}</label>
+                    {:else}
+                      <label class="small control">{setting.label}
+                        <select value={current} disabled={busy} onchange={(e) => {
+                          const value = e.currentTarget.value;
+                          e.currentTarget.value = current;
+                          void analogAction("set", { [id]: value });
+                        }}>
+                          {#if !current || !setting.options[current]}
+                            <option value={current} disabled>{current || (id === "channel" ? "Select" : "Not set")}</option>
+                          {/if}
+                          {#if id === "channel"}
+                            {#each channels as c (c.name)}<option value={c.name}>{c.name} · {c.mhz} MHz</option>{/each}
+                          {:else}
+                            {#each Object.keys(setting.options) as option (option)}<option>{option}</option>{/each}
+                          {/if}
+                        </select>
+                      </label>
+                    {/if}
+                  {/each}
+                </div>
+                <p class="small muted save-hint">Changes are saved to the goggles immediately. During video, tap Up for the quick bar or Back for Exit Analog. Press OK twice to confirm exit.</p>
+              {/if}
+            {:else if analogState.installState === "unknown"}
+              <p class="note warn">The receiver files could not be verified. Reconnect and check the goggles before changing them.</p>
+            {:else}
+              {@const update = analogState.installState === "different"}
+              {#if update}<p class="note warn">A different receiver build is installed. Updating replaces its files and restarts the receiver.</p>{/if}
+              {@render details()}
+              <div><button class="primary" disabled={busy || analogState.switching} onclick={() => analogAction("install")}><Icon name="download" size={18} /> {update ? "Update" : "Install"}</button></div>
+            {/if}
           </div>
         {/if}
-      {:else}
-        <p class="small muted">Reading receiver state…</p>
       {/if}
-      {#if analogProgress}<p class="small muted">{analogProgress}</p>{/if}
-      {#if logs}<pre class="small">{logs}</pre>{/if}
-      <p class="small muted">Receiver runtime from TamairNV/analog-n3 (GPL-3.0-or-later): volatile Sparrow2 RAM hooks, CP DUAL 2+3 antenna combining, CVBS decoder, in-goggles menu and display. Flat files are written to /vendor; boot auto-start additionally patches /vendor/lib64/gps.default.so after downloading and saving a stock backup. /system is never written.</p>
-    </div>
-  {/if}
-  {#if decoder}
-    <div>
-      <strong>TWGlass decoder · {installed ? "Installed" : "Not installed"}</strong>
-      <p class="small muted">USB connected · Build {targets.zv300.incremental} · {firmware ? `Firmware ${firmware}` : "Firmware version unavailable"}</p>
-    </div>
-    {#if input === "READY"}
-      <p>Compatible SDR input. Preview the current channel in this browser at up to {1000 / captureMs} fields/s. Bench use only.</p>
-    {:else if input === "SHARED"}
-      <p>Live SHM3 video detected. Read-only USB preview at up to {1000 / captureMs} fields/s. Bench use only.</p>
-    {:else if input === "SHARED_CANDIDATE"}
-      <p>Shared video file found. Install the decoder to check for live frames.</p>
-    {:else if input === "CANDIDATE"}
-      <p>SDR input found. Install the decoder to check its format and sample rate.</p>
-    {:else}
-      <p class="note">{input === "RATE" ? `Input must already run at ${rate / 1e6} MS/s.` : input === "FORMAT" ? "Unsupported sample format or buffer size." : input === "UNSUPPORTED" ? "Incompatible SDR interface." : "No accessible SDR input or active shared video."} Only recordings and synthetic tests are available. Leave the aircraft off.</p>
-    {/if}
-    {#if installed && !preview}
-      <p class="small muted">Decode {captureMs} ms on the goggles. Use {rate / 1e6} MS/s for raw recordings. BBD1 also supports {apRate / 1e6} MS/s.</p>
-      <label>Recording (.bbd, .cs16 or .phase8)
-        <input type="file" disabled={busy} accept=".bbd,.cs16,.phase8" onchange={(e) => {
-          const f = e.currentTarget.files?.[0];
-          e.currentTarget.value = "";
-          if (f) void run("recording", f);
-        }} />
-      </label>
-    {:else if !installed}
-      <p class="small muted">Install in temporary storage and run synthetic NTSC and PAL tests. Keep USB connected. You can remove this copy here.</p>
-    {/if}
-    <div class="row">
-      {#if preview}
-        <button class="primary" onclick={() => preview?.abort()}>Stop preview</button>
-      {:else if installed}
-        {#if canPreview}
-          <button class="primary" disabled={busy} onclick={watch}>Start preview</button>
-        {/if}
-        <button disabled={busy} onclick={() => run("test")}>Test decoder</button>
-        <button disabled={busy} onclick={() => run("remove")}>Remove decoder</button>
-      {:else}
-        <button class="primary" disabled={busy} onclick={() => run("install")}>Install &amp; test decoder</button>
-      {/if}
-      {#if !preview}<button disabled={busy} onclick={disconnect}>Disconnect</button>{/if}
-    </div>
-  {:else if controller && reading}
-    <div class="row" role="status">
-      <strong>Internal receiver</strong>
-      <strong>{reading.mhz} MHz</strong>
-      <span>{reading.db} dB</span><span>Sync {reading.sync}%</span>
-      <span>{reading.standard ?? "No picture"}</span>
-    </div>
-    <div class="fields">
-      <label>Channel
-        <select bind:value={channel} disabled={busy}>
-          <option value="" disabled>Select</option>
-          {#each channels as c}<option value={c.name}>{c.name} · {c.mhz} MHz</option>{/each}
-        </select>
-      </label>
-      <label>Standard
-        <select bind:value={standard} disabled={busy}>
-          {#each Object.keys(modes) as m}<option>{m}</option>{/each}
-        </select>
-      </label>
-      <label>Antenna
-        <select bind:value={antenna} disabled={busy}>
-          {#each Object.keys(antennas) as a}<option>{a}</option>{/each}
-        </select>
-      </label>
-    </div>
-    <p class="small muted">Apply sends all three settings and may interrupt video. Keep the aircraft disarmed. Use the goggles to return to DJI.</p>
-    <div class="row">
-      <button class="primary" disabled={busy || !channel} onclick={() => run("apply")}>Apply</button>
-      <button disabled={busy || !reading.picture} onclick={() => run("capture")}>Snapshot</button>
-      <button disabled={busy} onclick={disconnect}>Disconnect</button>
-    </div>
-  {:else}
-    {#if sha}
-      <ol class="how">
-        <li>Switch on the goggles and connect a USB data cable.</li>
-        <li>Check build {targets.zv300.incremental} and authorize USB debugging.</li>
-        <li>Choose <strong>Connect N3</strong> to check the radio input for a browser preview. Bench use only.</li>
-      </ol>
-      <button class="primary big" disabled={busy} onclick={() => run("decoder")}><Icon name="plug" /> Connect N3</button>
-    {:else}
-      <p class="note info">This site was built without the standalone N3 decoder. You can still check the firmware or connect an existing receiver.</p>
-    {/if}
-    <div class="help">
-      <details>
-        <summary>Firmware and USB debugging</summary>
-        <p class="small muted">The firmware check only reads the model and version. USB debugging enables root ADB until power-off and leaves the card unchanged.</p>
-        <div class="row">
-          <button disabled={busy} onclick={() => run("check")}>Check stock firmware</button>
-          <button disabled={busy} onclick={() => run("enable")}>Enable USB debugging</button>
+    {:else if controller && reading}
+      <div class="card">
+        <VideoStatus name="Internal receiver" label={reading.standard ?? "No video"}
+          channel={`${reading.mhz} MHz`} live={reading.picture} metrics={[
+            { label: "Signal", value: `${reading.db} dB` },
+            { label: "Sync", value: `${reading.sync}%` },
+          ]} />
+        <div class="fields">
+          <label class="small control">Channel
+            <select bind:value={channel} disabled={busy}>
+              <option value="" disabled>Select</option>
+              {#each channels as c}<option value={c.name}>{c.name} · {c.mhz} MHz</option>{/each}
+            </select>
+          </label>
+          <label class="small control">Standard
+            <select bind:value={standard} disabled={busy}>
+              {#each Object.keys(modes) as m}<option>{m}</option>{/each}
+            </select>
+          </label>
+          <label class="small control">Antenna
+            <select bind:value={antenna} disabled={busy}>
+              {#each Object.keys(antennas) as a}<option>{a}</option>{/each}
+            </select>
+          </label>
         </div>
-      </details>
-      <details>
-        <summary>What can I preview?</summary>
-        <p class="small muted">Bench use only. Live browser preview needs a configured V4L2 SDR input or a running SHM3 video source such as analog-n3. The decoder cannot tune the radio or show video in the goggles.</p>
-      </details>
-      <details>
-        <summary>OpenN3Display or the N3 Analog receiver running?</summary>
-        <p class="small muted">Use the live SHM3 receiver to tune channels and take snapshots from the browser.</p>
-        <button disabled={busy} onclick={() => run("connect")}>Connect receiver</button>
-      </details>
-    </div>
+        <p class="small muted">Apply sends all three settings and may interrupt video. Keep the aircraft disarmed. Use the goggles to return to DJI.</p>
+        <div class="row">
+          <button class="primary" disabled={busy || !channel} onclick={() => run("apply")}>Apply</button>
+          <button disabled={busy || !reading.picture} onclick={() => run("capture")}>Snapshot</button>
+        </div>
+      </div>
+    {:else if decoder}
+      <div class="card">{@render usbDecoder()}</div>
+    {/if}
+    <canvas hidden={!captured} bind:this={picture} aria-label={preview ? "Analog USB preview" : "Last analog snapshot"}></canvas>
+  </div>
+{:else}
+  <ol class="how">
+    <li>Switch the goggles on and connect a USB data cable.</li>
+    <li>Check build {targets.zv300.incremental} and authorize USB debugging.</li>
+    <li>Choose <strong>Connect</strong> to manage Analog FPV. Bench use only.</li>
+  </ol>
+  <button class="primary big" disabled={busy} onclick={() => run("manage")}><Icon name="plug" /> {busy ? "Connecting…" : "Connect"}</button>
+  {@render feedback()}
+  <div class="help">
+    <details>
+      <summary>Firmware and USB debugging</summary>
+      <p class="small muted">The firmware check only reads the model and version. USB debugging enables root ADB until power-off and leaves the card unchanged.</p>
+      <div class="row">
+        <button disabled={busy} onclick={() => run("check")}>Check stock firmware</button>
+        <button disabled={busy} onclick={() => run("enable")}>Enable USB debugging</button>
+      </div>
+    </details>
+    <details>
+      <summary>What can I preview?</summary>
+      <p class="small muted">Bench use only. Live browser preview needs a configured V4L2 SDR input or a running SHM3 video source such as analog-n3. The decoder cannot tune the radio or show video in the goggles.</p>
+    </details>
+    <details>
+      <summary>OpenN3Display or the N3 Analog receiver running?</summary>
+      <p class="small muted">Use the live SHM3 receiver to tune channels and take snapshots from the browser.</p>
+      <button disabled={busy} onclick={() => run("connect")}>Connect receiver</button>
+    </details>
+  </div>
+{/if}
+
+{#snippet feedback()}
+  {#if message || busy}
+    <p role="status" class="note info">{analogProgress || message || "Working with the goggles…"}</p>
   {/if}
-  {#if message || busy}<p role="status">{busy && !preview ? (analogProgress || (decoder ? "Working with the decoder…" : "Checking goggles…")) : message}</p>{/if}
   {#if error}<p class="note bad" role="alert">{error}</p>{/if}
-  <canvas hidden={!captured} bind:this={picture} aria-label={preview ? "Analog USB preview" : "Last analog snapshot"}></canvas>
+{/snippet}
+
+{#snippet details()}
+  <p class="small muted">Analog FPV uses the TamairNV/analog-n3 receiver (GPL-3.0-or-later). Installing writes receiver files to /vendor. Enabling start at power-on backs up and patches /vendor/lib64/gps.default.so. The installer leaves /system unchanged.</p>
+{/snippet}
+
+{#snippet usbDecoder()}
+  <div class="row between">
+    <strong>TWGlass decoder</strong>
+    <span class="pill" class:ok={installed} class:idle={!installed}>{installed ? "Installed" : "Not installed"}</span>
+  </div>
+  {#if input === "READY"}
+    <p>Compatible SDR input. Preview the current channel in this browser at up to {1000 / captureMs} fields/s. Bench use only.</p>
+  {:else if input === "SHARED"}
+    <p>Live SHM3 video detected. Read-only USB preview at up to {1000 / captureMs} fields/s. Bench use only.</p>
+  {:else if input === "SHARED_CANDIDATE"}
+    <p>Shared video file found. Install the decoder to check for live frames.</p>
+  {:else if input === "CANDIDATE"}
+    <p>SDR input found. Install the decoder to check its format and sample rate.</p>
+  {:else}
+    <p class="note">{input === "RATE" ? `Input must already run at ${rate / 1e6} MS/s.` : input === "FORMAT" ? "Unsupported sample format or buffer size." : input === "UNSUPPORTED" ? "Incompatible SDR interface." : "No accessible SDR input or active shared video."} Only recordings and synthetic tests are available. Leave the aircraft off.</p>
+  {/if}
+  {#if installed && !preview}
+    <p class="small muted">Decode {captureMs} ms on the goggles. Use {rate / 1e6} MS/s for raw recordings. BBD1 also supports {apRate / 1e6} MS/s.</p>
+    <label class="small control">Recording (.bbd, .cs16 or .phase8)
+      <input type="file" disabled={busy} accept=".bbd,.cs16,.phase8" onchange={(e) => {
+        const f = e.currentTarget.files?.[0];
+        e.currentTarget.value = "";
+        if (f) void run("recording", f);
+      }} />
+    </label>
+  {:else if !installed}
+    <p class="small muted">Install in temporary storage and run synthetic NTSC and PAL tests. Keep USB connected. You can remove this copy here.</p>
+  {/if}
+  <div class="row">
+    {#if preview}
+      <button class="primary" onclick={() => preview?.abort()}>Stop preview</button>
+    {:else if installed}
+      {#if canPreview}
+        <button class="primary" disabled={busy} onclick={watch}>Start preview</button>
+      {/if}
+      <button disabled={busy} onclick={() => run("test")}>Test decoder</button>
+      <button disabled={busy} onclick={() => run("remove")}>Remove decoder</button>
+    {:else}
+      <button class="primary" disabled={busy} onclick={() => run("install")}>Install &amp; test decoder</button>
+    {/if}
+  </div>
+{/snippet}
 
 <style>
-  .fields { display: flex; flex-wrap: wrap; gap: 12px; }
-  label { display: grid; font-size: 13px; gap: 6px; flex: 1 0 auto; }
-  input { width: 100%; min-width: 0; }
-  select { background: var(--surface-2); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
-  .analog-card { border: 1px solid var(--line); border-radius: var(--r-sm); padding: 14px; display: grid; gap: 10px; }
-  .analog-card .row.between { justify-content: space-between; align-items: center; }
-  .analog-card .small { margin: 0; }
-  pre { max-height: 18rem; overflow: auto; white-space: pre-wrap; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); }
+  .fields label, select { min-width: 0; }
   canvas { width: 100%; height: auto; aspect-ratio: 4/3; border-radius: var(--r-sm); }
 </style>

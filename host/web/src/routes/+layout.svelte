@@ -6,7 +6,7 @@
   import { app } from "#web/app.svelte.ts";
   import Icon from "#web/components/Icon.svelte";
   import UpdateNotice from "#web/components/UpdateNotice.svelte";
-  import { connection } from "#web/connection.svelte.ts";
+  import { connection, n3Session } from "#web/connection.svelte.ts";
   import { firmwareWarning } from "#web/firmware.ts";
   import { COLORS, DARK } from "#web/pwa.ts";
   import { IS_DEV, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SOURCE, VERSION } from "#web/site.ts";
@@ -14,7 +14,7 @@
   let { children } = $props();
 
   onMount(() => {
-    updates.idle = () => !app.dev && !app.busy;   // nothing connected, nothing running: a switch costs nothing
+    updates.idle = () => !app.dev && !app.busy && !n3Session.connected && !n3Session.busy;   // nothing connected, nothing running: a switch costs nothing
     void updates.start();
   });
   // phones: the firmware warning stays on screen, its explanation opens on a tap
@@ -22,7 +22,7 @@
   const fwWarn = $derived(firmwareWarning(connection.fw, connection.connected, connection.enforcing));
   const here = (p: string) => page.url.pathname.endsWith(p) ? "page" : undefined;
   // the app's state is in this bundle anyway (UpdateNotice); the header shows whether the mods run
-  const running = $derived(connection.connected && app.running && !app.lost);
+  const running = $derived(n3Session.running || (connection.connected && app.running && !app.lost));
 </script>
 
 <svelte:head>
@@ -70,7 +70,7 @@
       <a href={resolve("/about")} aria-current={here("/about/")}>About</a>
       <a class="source" href={REPO_URL} aria-label="GitHub repository"><Icon name="github" size={19}/></a>
       <a class="app" href={resolve("/app")} aria-current={here("/app/")}>
-        <Icon name={connection.connected ? "monitor" : "plug"} size={16} /> App
+        <Icon name={connection.connected || n3Session.connected ? "monitor" : "plug"} size={16} /> App
         {#if running}<span class="dot live" role="img" aria-label="Mods running"></span>{/if}
       </a>
     </nav>

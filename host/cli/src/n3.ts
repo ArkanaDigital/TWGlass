@@ -71,18 +71,37 @@ function builtManifest(): A.AnalogManifest {
   throw new Error("no N3 bundle built yet: run ./tg install (or ./tg web --build) once");
 }
 
+function receiverSummary(s: A.AnalogState): string {
+  switch (s.installState) {
+    case "installed": return `N3 Analog receiver ${s.version} installed`;
+    case "different": return "N3 Analog receiver files differ from this bundle (./tg install to update)";
+    case "missing": return "N3 Analog receiver not installed (./tg install)";
+    case "unknown": return "N3 Analog installation is incomplete or could not be verified";
+  }
+}
+
+function bootSummary(s: A.AnalogState): string {
+  if (s.killSwitch) return "off (kill switch)";
+  if (s.permanent) return "on";
+  if (s.gps !== "stock") return "unverified";
+  return s.installed ? "off (./tg boot on)" : "not installed";
+}
+
+function runtimeSummary(s: A.AnalogState) {
+  if (s.switching) return "switching video source";
+  if (s.running) return "running";
+  if (s.killSwitch) return "start disabled";
+  return s.installed ? "stopped (./tg start)" : "stopped";
+}
+
 function describe(s: A.AnalogState): string {
-  const st = s.status;
-  const ch = st.tuned_band && st.tuned_ch ? `${"RFEBA"[Number(st.tuned_band) - 4] ?? "?"}${st.tuned_ch}` : "?";
-  // the antenna is reported once analog has streamed and stays in the file; die says when the radio is DJI's again
-  const analog = st.ant_active !== undefined && !String(st.die ?? "").startsWith("Stock");
+  const st = s.status, video = A.n3VideoStatus(s);
   return [
-    s.installed ? `N3 Analog receiver ${s.version} is installed${s.running ? ", running" : ", not running (./tg start)"}`
-      : "N3 Analog receiver: not installed, or another build than this tree's (./tg install)",
-    !s.running ? "mode: DJI O4" : analog
-      ? `mode: analog ${ch}, ${st.link ? "picture locked" : "no picture"}, ${st.signal_db ?? "?"} dBm, ${st.fps ?? 0} fps, antenna ${st.ant_active ?? "?"}`
-      : "mode: DJI O4 (./tg config analog mode=Analog)",
-    `boot start: ${s.killSwitch ? "off (kill switch)" : s.permanent ? "on" : "not installed (./tg boot on)"}; GPS library ${s.gps}`,
+    receiverSummary(s) + ", " + runtimeSummary(s),
+    video.mode === "Analog"
+      ? `mode: analog ${video.channel ?? "?"}, ${video.label}, ${st.signal_db ?? "?"} dBm, ${st.fps ?? "?"} fps, antenna ${st.ant_active ?? "?"}`
+      : `mode: ${video.label}${video.mode === "DJI" && s.installed ? " (./tg config analog mode=Analog)" : ""}`,
+    `boot start: ${bootSummary(s)}; GPS library ${s.gps}`,
   ].join("\n");
 }
 
@@ -186,7 +205,7 @@ const n3: Record<string, N3Run> = {
     }
     const cur = await A.readAnalogSettings(dev);
     out(Object.entries(A.analogSettings).map(([id, s]) =>
-      `${id}=${cur[id] ?? "?"}   (${s.label}: ${Object.keys(s.options).length > 8 ? "R1..A8" : Object.keys(s.options).join(", ")})`).join("\n"),
+      `${id}=${cur[id] ?? "?"}   (${s.label}: ${Object.keys(s.options).join(", ")})`).join("\n"),
       { ok: true, config: cur });
     return 0;
   },
@@ -201,10 +220,10 @@ const n3: Record<string, N3Run> = {
     const m = builtManifest(), s = await A.inspectAnalog(dev, m);
     const checks: [boolean, string][] = [
       [true, `${targets.zv300.name}, firmware ${targets.zv300.firmware}`],   // inspectAnalog refuses any other
-      [s.installed, s.installed ? `receiver ${s.version} installed` : "receiver not installed, or not this tree's build (./tg install)"],
-      [s.running, s.running ? "receiver running" : "receiver not running (./tg start)"],
+      [s.installed, receiverSummary(s)],
+      [s.running, "receiver " + runtimeSummary(s)],
       [s.gps !== "unknown", `GPS library: ${s.gps}${s.gps === "unknown" ? " (neither stock nor ours: boot start refuses to touch it)" : ""}`],
-      [true, `boot start: ${s.killSwitch ? "off (kill switch)" : s.permanent ? "on" : "not installed"}`],
+      [s.killSwitch || s.permanent || s.gps === "stock", `boot start: ${bootSummary(s)}`],
     ];
     out(checks.map(([ok, t]) => `${ok ? "ok  " : "FAIL"} ${t}`).join("\n"), { ok: checks.every(([ok]) => ok), checks: checks.map(([ok, text]) => ({ ok, text })) });
     return checks.every(([ok]) => ok) ? 0 : 1;

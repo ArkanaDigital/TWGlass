@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,12 +9,41 @@ import { sha256Hex } from "#core/bundle.ts";
 import type { RootReply } from "#core/blackbox.ts";
 import { targets } from "#core/targets.ts";
 import {
-  appendAnalogCommands, inspectAnalog, installAnalog, installMode, n3AnalogConfig as cfg, readAnalogSettings, removeAnalog,
+  n3RuntimeBlock, n3VideoStatus, tunedChannel, appendAnalogCommands, inspectAnalog, installAnalog, installMode, n3AnalogConfig as cfg, readAnalogSettings, readAnalogStatus, removeAnalog,
   returnToDji, setAnalogSettings, setKillSwitch, tuneAnalog, validateAnalogManifest, type AnalogEntry, type AnalogManifest,
 } from "../web/n3analog.ts";
 import { md5Hex, patchGpsDefaultSoWith } from "../web/n3gps.ts";
 
 const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+
+test("N3 reports the daemon's band order and ignores unknown channels", () => {
+  for (const [band, name] of ["A1", "B1", "E1", "F1", "R1", "L5", "D4", "U8", "O1", "H1", "X6"].entries())
+    assert.equal(tunedChannel({ tuned_band: band, tuned_ch: Number(name[1]) }), name);
+  assert.equal(tunedChannel({ tuned_band: 5, tuned_ch: 4 }), undefined);
+  assert.equal(tunedChannel({ tuned_band: 4, tuned_ch: 8 }), "R8");
+  assert.equal(tunedChannel({ tuned_band: 4, tuned_ch: 0 }), undefined);
+  assert.equal(tunedChannel({ tuned_band: 4, tuned_ch: 9 }), undefined);
+  assert.equal(tunedChannel({ tuned_band: 11, tuned_ch: 1 }), undefined);
+  assert.equal(tunedChannel({ tuned_ch: 1 }), undefined);
+});
+
+test("N3 hides stale video after Stop and return to DJI, but keeps the channel on signal loss", () => {
+  const status = { die: "Sparrow2-Analog-RX", link: 1, tuned_band: 4, tuned_ch: 5, ant_active: "DUAL2+3" };
+  const state = { running: true, status };
+  assert.equal(n3VideoStatus(state).live, true);
+  const lost = n3VideoStatus({ ...state, status: { ...status, link: 0 } });
+  assert.equal(lost.live, false);
+  assert.equal(lost.channel, "R5");
+  assert.equal(lost.mode, "Analog");
+  const stock = n3VideoStatus({ ...state, status: { ...status, die: "Stock-O4-Digital" } });
+  assert.equal(stock.live, false);
+  assert.equal(stock.channel, undefined);
+  assert.equal(stock.mode, "DJI");
+  const stopped = n3VideoStatus({ running: false, status });
+  assert.equal(stopped.live, false);
+  assert.equal(stopped.channel, undefined);
+  assert.equal(stopped.mode, null);
+});
 
 test("N3 analog bundle validation rejects another target, firmware or unsafe paths", () => {
   assert.throws(() => validateAnalogManifest(null), /compatible/);
@@ -44,6 +73,7 @@ test("N3 gps.default.so 14-byte boot hook patch is gated and reversible", () => 
 
 test("N3 Analog RAM install stages, verifies, tunes, returns to DJI and removes", async () => {
   const fake = makeFake();
+  const gate = { stock: md5Hex(readFileSync(join(fake.dir, cfg.gps.slice(1)))), patched: "unused" };
   const manifest = testManifest();
   const fetched: string[] = [];
   const progress: number[] = [];
@@ -68,7 +98,7 @@ test("N3 Analog RAM install stages, verifies, tunes, returns to DJI and removes"
   assert.ok(progress.length > 0 && progress.every((s) => s >= 0));
   assert.ok(fake.rootCommands.every((c) => new TextEncoder().encode(`foo;${c}`).length <= 254));
 
-  let state = await inspectAnalog(fake, manifest);
+  let state = await inspectAnalog(fake, manifest, gate);
   assert.equal(state.installed, true);
   assert.equal(state.permanent, false);
   assert.equal(state.running, false);
@@ -83,20 +113,20 @@ test("N3 Analog RAM install stages, verifies, tunes, returns to DJI and removes"
   await assert.rejects(tuneAnalog(fake, "R1\nextra", "Auto", "Dual"), /Invalid/);
 
   await setKillSwitch(fake, true);
-  state = await inspectAnalog(fake, manifest);
+  state = await inspectAnalog(fake, manifest, gate);
   assert.equal(state.killSwitch, true);
   await setKillSwitch(fake, false);
-  assert.equal((await inspectAnalog(fake, manifest)).killSwitch, false);
+  assert.equal((await inspectAnalog(fake, manifest, gate)).killSwitch, false);
 
   writeFileSync(join(fake.dir, cfg.status.slice(1)), "link=1\nsignal_db=-54\ntemp_c=42\nframes=99\nuptime_s=3\nversion=9.2.0\nant_active=DUAL2+3\ntuned_band=4\ntuned_ch=1\n");
-  state = await inspectAnalog(fake, manifest);
+  state = await inspectAnalog(fake, manifest, gate);
   assert.equal(state.status.link, 1);
   assert.equal(state.status.signal_db, -54);
   assert.equal(state.status.ant_active, "DUAL2+3");
   assert.equal(state.running, true);
 
-  await removeAnalog(fake, manifest, { root: fake.root, settleMs: 0 });
-  state = await inspectAnalog(fake, manifest);
+  await removeAnalog(fake, manifest, { root: fake.root, settleMs: 0, gate });
+  state = await inspectAnalog(fake, manifest, gate);
   assert.equal(state.installed, false);
   assert.equal(state.permanent, false);
   assert.equal(existsSync(join(fake.dir, "vendor/s2_sdr_daemon")), false);
@@ -121,6 +151,38 @@ test("N3 Analog refuses another model, build, ABI and checksum before writing fi
   await assert.rejects(installAnalog(fake, manifest, { mode: "ram", root: fake.root, fetchBytes: async (e) => fake.bundle[e.path] }), /Checksum/);
   assert.equal(fake.pushes.length, 0); // the checksum is checked before the upload
   assert.equal(existsSync(join(fake.dir, "vendor/s2_sdr_daemon")), false);
+});
+
+test("N3 distinguishes an empty receiver, a different complete bundle, and unverified files", async () => {
+  const fake = makeFake();
+  try {
+    const gate = { stock: md5Hex(readFileSync(join(fake.dir, cfg.gps.slice(1)))), patched: "unused" };
+    const manifest = testManifest();
+    const inspect = () => inspectAnalog(fake, manifest, gate);
+    assert.equal((await inspect()).installState, "missing");
+    assert.equal((await inspectAnalog(fake, manifest)).installState, "unknown"); // unfamiliar GPS
+    const vendor = manifest.entries.filter(e => e.role === "vendor");
+    for (const e of vendor) writeFileSync(join(fake.dir, e.remote.slice(1)), "other");
+    assert.equal((await inspect()).installState, "unknown");
+    for (const e of vendor) writeFileSync(join(fake.dir, e.remote.slice(1)), e.data);
+    assert.equal((await inspect()).installState, "installed");
+    assert.equal((await inspectAnalog(fake, manifest)).installState, "unknown");
+    await assert.rejects(removeAnalog(fake, manifest, { root: fake.root, settleMs: 0 }), /verify the GPS/);
+    const unreadable = { ...fake, pull: async () => { throw new Error("disconnected"); } };
+    await assert.rejects(removeAnalog(unreadable, manifest, { root: fake.root, settleMs: 0, gate }), /disconnected/);
+    const first = join(fake.dir, vendor[0].remote.slice(1));
+    writeFileSync(first, "other");
+    const different = await inspect();
+    assert.equal(different.installState, "different");
+    assert.equal(different.installed, false);
+    assert.equal(different.version, null);
+    rmSync(first);
+    assert.equal((await inspect()).installState, "unknown");
+    assert.deepEqual(fake.pushes, []);
+    assert.deepEqual(fake.rootCommands, []);
+  } finally {
+    rmSync(fake.dir, { recursive: true, force: true });
+  }
 });
 
 test("N3 Analog permanent install backs up, patches gps.default.so and restores it on removal", async () => {
@@ -150,7 +212,10 @@ test("N3 Analog permanent install backs up, patches gps.default.so and restores 
   await setKillSwitch(fake, true);
   const next = testManifest();
   next.entries[3] = entry("boot", "b.so", "bso2", 0o755);
-  const mode = installMode(await inspectAnalog(fake, next, gate));
+  const prior = await inspectAnalog(fake, next, gate);
+  assert.equal(prior.installState, "different");
+  assert.equal(prior.installed, false);
+  const mode = installMode(prior);
   assert.equal(mode, "permanent");
   await installAnalog(fake, next, {
     mode, launch: false, root: fake.root, gate,
@@ -161,6 +226,13 @@ test("N3 Analog permanent install backs up, patches gps.default.so and restores 
   assert.equal(state.killSwitch, true);
   assert.equal(readFileSync(join(fake.dir, "vendor/b.so"), "utf8"), "bso2");
 
+  // A copy command can return before the expected file is visible. Do not
+  // delete the boot files or backup while readback still shows the hook.
+  const stale = { ...fake, pull: async () => patched };
+  await assert.rejects(removeAnalog(stale, manifest, { root: fake.root, settleMs: 0, gate }), /verify the restored GPS/);
+  assert.equal(existsSync(join(fake.dir, "vendor/b.so")), true);
+  assert.equal(existsSync(join(fake.dir, cfg.backupDir.slice(1), "gps.default.so.stock")), true);
+  writeFileSync(join(fake.dir, cfg.gps.slice(1)), patched);
   await removeAnalog(fake, manifest, { root: fake.root, settleMs: 0, gate });
   state = await inspectAnalog(fake, manifest, gate);
   assert.equal(state.installed, false);
@@ -344,6 +416,93 @@ test("N3 settings: a choice rewrites its analog.conf keys in place and sends the
 
     await assert.rejects(setAnalogSettings(fake, { temporal_filter: "Off", bandwidth: "40 MHz" }), /Unknown N3 setting bandwidth=40 MHz/);
     assert.match(readFileSync(conf, "utf8"), /temporal_filter=1/);   // a refused change writes nothing
+  } finally {
+    rmSync(fake.dir, { recursive: true, force: true });
+  }
+});
+
+test("N3 blocks manual start during a radio switch or with the launcher disabled, and Stop on lost Analog", async () => {
+  const fake = makeFake();
+  try {
+    const file = join(fake.dir, cfg.status.slice(1));
+    const lock = join(fake.dir, cfg.radioLock.slice(1));
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, "die=Stock-O4-Digital\nlink=0\n");
+    const old = Math.floor(Date.now() / 1000) - 60;
+    utimesSync(file, old, old);
+    const read = async () => ({ ...await readAnalogStatus(fake), killSwitch: false });
+    assert.equal(n3RuntimeBlock(await read()), "");
+    assert.match(n3RuntimeBlock({ ...await read(), killSwitch: true }), /Start at power-on/);
+    mkdirSync(lock, { recursive: true });
+    assert.match(n3RuntimeBlock(await read()), /Switching/);
+    writeFileSync(file, "die=Sparrow2-Analog-RX\nlink=1\n");
+    assert.equal(n3VideoStatus(await read()).live, false);
+    rmSync(lock, { recursive: true });
+    assert.equal(n3RuntimeBlock(await read()), "");
+    writeFileSync(file, "die=Sparrow2-Analog-RX\nlink=0\n");
+    assert.match(n3RuntimeBlock(await read()), /Return to DJI/);
+    writeFileSync(file, "die=Stock-O4-Digital\nlink=0\n");
+    assert.equal(n3RuntimeBlock(await read()), "");
+    assert.deepEqual(fake.rootCommands, []);
+  } finally {
+    rmSync(fake.dir, { recursive: true, force: true });
+  }
+});
+
+test("N3 settings use the live mode and tuned channel, ignoring stale, empty and malformed status", async () => {
+  const fake = makeFake();
+  try {
+    const status = join(fake.dir, cfg.status.slice(1));
+    mkdirSync(join(status, ".."), { recursive: true });
+    writeFileSync(join(fake.dir, cfg.config.slice(1)), "mode=1\nband=R\nchannel=0\nrx_bw=10\n");
+    const read = async () => {
+      const s = await readAnalogSettings(fake);
+      assert.equal(s.bandwidth, "10 MHz");
+      return [s.mode, s.channel];
+    };
+    assert.deepEqual(await read(), [null, null]);
+    writeFileSync(status, "");
+    assert.deepEqual(await read(), [null, null]);
+    writeFileSync(status, "die=Sparrow2-Analog-RX\nlink=0\ntuned_band=0\ntuned_ch=8\n");
+    assert.deepEqual(await read(), ["Analog", "A8"]);
+    const old = Math.floor(Date.now() / 1000) - 60;
+    utimesSync(status, old, old);
+    assert.deepEqual(await read(), [null, null]);
+    writeFileSync(status, "die=Sparrow2-Analog-RX\ntuned_band=4\ntuned_ch=8x\n");
+    assert.deepEqual(await read(), ["Analog", null]);
+    writeFileSync(status, "die=Stock-O4-Digital\nlink=1\ntuned_band=4\ntuned_ch=3\nant_active=DUAL2+3\n");
+    assert.deepEqual(await read(), ["DJI", null]);
+    const snapshot = await readAnalogSettings(fake, { running: false, status: { link: 1 } });
+    assert.equal(snapshot.mode, null);
+  } finally {
+    rmSync(fake.dir, { recursive: true, force: true });
+  }
+});
+
+test("N3 HUD changes send one complete command and preserve the other settings", async () => {
+  const fake = makeFake();
+  try {
+    const conf = join(fake.dir, cfg.config.slice(1)), cmd = join(fake.dir, cfg.commands.slice(1));
+    mkdirSync(join(conf, ".."), { recursive: true });
+    writeFileSync(conf, "rx_bw=10\nhud_color=2\nhud_font=1\n");
+    writeFileSync(cmd, "");
+    await setAnalogSettings(fake, { hud_side: "Left", hud_size: "Large" });
+    assert.equal(readFileSync(cmd, "utf8"), "set-hud-cfg 2 1 1 2 2\n");
+    await setAnalogSettings(fake, { hud_color: "Violet", hud_layout: "Bottom bar", hud_font: "Tactical" });
+    const s = await readAnalogSettings(fake);
+    assert.deepEqual([s.hud_side, s.hud_layout, s.hud_font, s.hud_size, s.hud_color, s.bandwidth],
+      ["Left", "Bottom bar", "Tactical", "Large", "Violet", "10 MHz"]);
+    const sent = "set-hud-cfg 2 1 1 2 2\nset-hud-cfg 2 0 2 2 7\n";
+    assert.equal(readFileSync(cmd, "utf8"), sent);
+    writeFileSync(conf, "hud_font=9\n");
+    await assert.rejects(setAnalogSettings(fake, { hud_side: "Off" }), /Invalid N3 hud_font/);
+    await assert.rejects(setAnalogSettings(fake, { hud_color: "Not available" }), /Unknown N3 setting/);
+    const unverified = { ...fake, sh: async (cmd: string) => cmd.startsWith("getprop")
+      ? { code: 0, out: "e3t_zv300\nzv300\n29024\narm64-v8a\n\n\nunknown" }
+      : fake.sh(cmd) };
+    await assert.rejects(setAnalogSettings(unverified, { hud_font: "Tactical", bandwidth: "20 MHz" }), /Cannot verify/);
+    assert.equal(readFileSync(conf, "utf8"), "hud_font=9\n");
+    assert.equal(readFileSync(cmd, "utf8"), sent);
   } finally {
     rmSync(fake.dir, { recursive: true, force: true });
   }

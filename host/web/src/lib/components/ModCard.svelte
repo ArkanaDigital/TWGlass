@@ -2,6 +2,7 @@
   import { untrack, type Component } from "svelte";
   import { app } from "#web/app.svelte.ts";
   import { needsReload, parseConfig, settingShown, type Manifest } from "#core/mod/manifest.ts";
+  import ModHeader from "./ModHeader.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
   let { id, version, manifest, ondirty }: { id: string; version: string; manifest?: Manifest; ondirty?: (dirty: boolean) => void } = $props();
@@ -93,31 +94,19 @@
 </script>
 
 <article class="card mod">
-  <header class="mod-head">
-    <div class="mod-title-row">
-      <span class="mod-badge"><Icon name={iconName} size={22} /></span>
-      <div class="stack tight">
-        <div class="row title-line">
-          <h3>{manifest?.name ?? id}</h3>
-          <span class="muted small">{version}</span>
-        </div>
-        {#if manifest}<p class="muted">{manifest.summary}</p>{/if}
-      </div>
-    </div>
-    <div class="save-pill">
-      {#if saveMode === "dirty"}
-        <span class="pill warn">Unsaved changes</span>
-      {:else if justSaved}
-        <span class="pill ok"><Icon name="check" size={14} /> Saved</span>
-      {:else if saveMode === "auto"}
-        <span class="pill ok">Auto-saves</span>
-      {:else if saveMode === "manual"}
-        <span class="pill idle">Manual save</span>
-      {:else}
-        <span class="pill idle">Session only</span>
-      {/if}
-    </div>
-  </header>
+  <ModHeader name={manifest?.name ?? id} {version} summary={manifest?.summary} icon={iconName}>
+    {#if saveMode === "dirty"}
+      <span class="pill warn">Unsaved changes</span>
+    {:else if justSaved}
+      <span class="pill ok"><Icon name="check" size={14} /> Saved</span>
+    {:else if saveMode === "auto"}
+      <span class="pill ok">Auto-saves</span>
+    {:else if saveMode === "manual"}
+      <span class="pill idle">Manual save</span>
+    {:else}
+      <span class="pill idle">Session only</span>
+    {/if}
+  </ModHeader>
 
   {#if manifest?.links?.companions?.length}
     <p class="small">Works with: {#each manifest.links.companions as c, i (c.url)}{i ? ", " : ""}<a href={c.url}>{c.label}</a>{/each}</p>
@@ -134,17 +123,17 @@
           {#if f.type === "bool"}
             <label class="check"><input type="checkbox" id="{id}-{key}" checked={!!values[key]} onchange={(e) => edit(key, e.currentTarget.checked)} /> {f.label}</label>
           {:else if f.type === "enum"}
-            <label class="small">{f.label}
+            <label class="small control">{f.label}
               <select id="{id}-{key}" value={String(values[key] ?? f.default)} onchange={(e) => edit(key, e.currentTarget.value)}>
                 {#each f.options ?? [] as o (o)}<option>{o}</option>{/each}
               </select></label>
           {:else if f.type === "int"}
-            <label class="small">{f.label} <span class="muted">{values[key] ?? f.default}{f.unit ?? ""}</span>
+            <label class="small control">{f.label} <span class="muted">{values[key] ?? f.default}{f.unit ?? ""}</span>
               <input id="{id}-{key}" type="range" min={f.min ?? 0} max={f.max ?? 100} step={f.step ?? 1}
                 value={Number(values[key] ?? f.default)} oninput={(e) => edit(key, Number(e.currentTarget.value), false)}
                 onchange={(e) => edit(key, Number(e.currentTarget.value))} /></label>
           {:else}
-            <label class="small">{f.label}
+            <label class="small control">{f.label}
               <input id="{id}-{key}" type={f.secret ? "password" : "text"} value={String(values[key] ?? f.default)} oninput={(e) => edit(key, e.currentTarget.value, false)}
                 onchange={(e) => edit(key, e.currentTarget.value)} /></label>
           {/if}
@@ -167,7 +156,7 @@
   {#if manifest?.data && !panelKey}
     <div class="stack tight">
       {#each Object.entries(manifest.data) as [key, slot] (key)}
-        <label class="small">{slot.label}
+        <label class="small control">{slot.label}
           <input id="{id}-data-{key}" type="file" accept={slot.accept} onchange={(e) => upload(slot, e.currentTarget)} /></label>
       {/each}
     </div>
@@ -197,24 +186,7 @@
 </article>
 
 <style>
-  /* a mod's card wears the accent gradient along its top edge */
-  .mod { position: relative; overflow: hidden; padding: 24px; gap: 16px; }
-  .mod::before { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: var(--grad); }
-  .mod-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px 16px;
-    padding-bottom: 14px; border-bottom: 1px solid var(--line); }
-  .mod-title-row { display: flex; gap: 12px; align-items: flex-start; min-width: 0; flex: 1 1 280px; }
-  .mod-badge { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; flex: none;
-    background: var(--accent-soft); color: var(--accent); }
-  .title-line { gap: 8px; align-items: baseline; }
-  h3 { font-size: 18px; }
-  h3 + .muted { font-weight: 500; }
   .tight { gap: 5px; }
-  /* the save state swaps text in place: the pill keeps its width, so nothing moves */
-  .save-pill { display: flex; justify-content: flex-end; }
-  .save-pill .pill { min-width: 8em; justify-content: center; }
-  .fields { gap: 14px; }
-  .field { display: grid; gap: 4px; max-width: 460px; }
-  label.small { display: grid; gap: 5px; font-weight: 560; }
   .save-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px;
     padding: 12px 14px; border-radius: var(--r-sm); background: var(--warn-soft);
     border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); }

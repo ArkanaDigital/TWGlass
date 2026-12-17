@@ -3,6 +3,8 @@
   // (developer, uninstall) one tab away. No pause switch: Stop plus start at power-on off does the
   // same; the kill switch (`tg boot never`) still shows here, with Resume, when it is on.
   import { app } from "#web/app.svelte.ts";
+  import DeviceStatus from "./DeviceStatus.svelte";
+  import OverviewTabs from "./OverviewTabs.svelte";
   import BootStart from "./BootStart.svelte";
   import Developer from "./Developer.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
@@ -58,42 +60,35 @@
     return () => { live = false; };
   });
   const sd = $derived(info ? sdCard(info.disks) : null);
-  const titles = { running: "Mods are running", starting: "Mods are starting", paused: "Mods are paused", stopped: "Mods are stopped", lost: "Lost the goggles" };
 </script>
 
 <div class="stack">
-  <div class="card status {phase}">
-    <div class="row between">
-      <div class="lead">
-        <span class="state"><span class="dot" class:live={phase === "running"}></span></span>
-        <div class="stack tight">
-          <h2>{titles[phase]}</h2>
-          <p class="muted">
-            {#if phase === "lost"}The page lost its connection to the goggles (the cable, the USB port,
-            or another program took them over). The mods keep running on them, and this page picks
-            them up again by itself once they are back.
-            {:else if phase === "running"}Open More → TWGlass on the goggles{s?.ram ? " until the goggles restart (this is a try)" : app.bootState === "on" ? ", now and after every power-on" : " until you switch the goggles off"}.
-            {:else if phase === "starting"}The goggles' menu is restarting with the mods.
-            {:else if phase === "paused"}Start at power-on is set to never (<code>tg boot never</code>): no mods start, here or at power-on.
-            {:else}The goggles show their normal menu. Start the mods to use them.{/if}
-          </p>
-        </div>
-      </div>
-      <div class="row acts">
-        {#if phase === "lost"}
-          <button class="primary" onclick={app.reconnect} disabled={!!app.busy}><Icon name="plug" size={18} /> Reconnect</button>
-        {:else if phase === "paused"}
-          <button class="primary" onclick={() => app.safeMode(false)} disabled={!!app.busy}><Icon name="play" size={18} /> Resume mods</button>
-        {:else if phase === "stopped"}
-          <button class="primary" onclick={app.start} disabled={!!app.busy}><Icon name="play" size={18} /> Start mods</button>
-        {:else}
-          <button onclick={app.restart} disabled={!!app.busy}><Icon name="refresh" size={18} /> Restart</button>
-          <button onclick={app.stop} disabled={!!app.busy}><Icon name="stop" size={18} /> Stop</button>
-        {/if}
-      </div>
-    </div>
-    {#if app.finalCheck && app.progress}<Working slim />{/if}
-    <div class="chips">
+  <DeviceStatus {phase} busy={!!app.busy} adb={!app.link && !!app.dev} disconnect={app.disconnect}>
+    {#snippet summary()}
+      {#if phase === "lost"}The page lost its connection to the goggles (the cable, the USB port,
+      or another program took them over). The mods keep running on them, and this page picks
+      them up again by itself once they are back.
+      {:else if phase === "running"}Open More → TWGlass on the goggles{s?.ram ? " until the goggles restart (this is a try)" : app.bootState === "on" ? ", now and after every power-on" : " until you switch the goggles off"}.
+      {:else if phase === "starting"}The goggles' menu is restarting with the mods.
+      {:else if phase === "paused"}Start at power-on is set to never (<code>tg boot never</code>): no mods start, here or at power-on.
+      {:else}The goggles show their normal menu. Start the mods to use them.{/if}
+    {/snippet}
+    {#snippet actions()}
+      {#if phase === "lost"}
+        <button class="primary" onclick={app.reconnect} disabled={!!app.busy}><Icon name="plug" size={18} /> Reconnect</button>
+      {:else if phase === "paused"}
+        <button class="primary" onclick={() => app.safeMode(false)} disabled={!!app.busy}><Icon name="play" size={18} /> Resume mods</button>
+      {:else if phase === "stopped"}
+        <button class="primary" onclick={app.start} disabled={!!app.busy}><Icon name="play" size={18} /> Start mods</button>
+      {:else}
+        <button onclick={app.restart} disabled={!!app.busy}><Icon name="refresh" size={18} /> Restart</button>
+        <button onclick={app.stop} disabled={!!app.busy}><Icon name="stop" size={18} /> Stop</button>
+      {/if}
+    {/snippet}
+    {#snippet progress()}
+      {#if app.finalCheck && app.progress}<Working slim />{/if}
+    {/snippet}
+    {#snippet chips()}
       <span class="chip" class:warn={!fwOk}><Icon name={fwOk ? "check" : "alert"} size={15} /> Firmware {app.fw?.version ?? "unknown"}{fwOk ? "" : " · untested"}</span>
       <span class="chip"><Icon name="chip" size={15} /> TWGlass {s?.version ?? ""}{s?.ram ? " · try" : ""}</span>
       {#if s?.battery}
@@ -106,19 +101,13 @@
         {@const low = sd.freeKb < sd.totalKb * 0.05}
         <span class="chip" class:warn={low} title="SD card: {formatKb(sd.freeKb)} free of {formatKb(sd.totalKb)}"><Icon name={low ? "alert" : "check"} size={15} /> SD {formatKb(sd.freeKb)} free</span>
       {/if}
-      <span class="chip conn" class:warn={app.lost}
-        title={app.lost ? "No answer right now: the cable, this computer's USB port or another program on it. Nothing on the goggles changes."
-          : app.link ? "Over the control link: no ADB in use" : "Over ADB"}>
-        <Icon name={app.lost ? "unlink" : "plug"} size={15} /> USB{app.lost ? " · no answer" : app.dev ? " · ADB" : ""}
-        <button class="link" onclick={app.disconnect} disabled={!!app.busy}
-          title="Lets go of USB/ADB so other programs can use the goggles. Nothing on them changes.">Disconnect</button></span>
       {#if app.usbStock}
         <span class="chip warn" title="PC apps (eyepiece-pc, the PC Display panel) need the TWGlass USB mode. A power-on start enters it by itself; this does it now, until the goggles restart."><Icon name="alert" size={15} /> DJI USB mode
           <button class="link" onclick={app.switchUsb} disabled={!!app.busy}>Switch for PC apps</button></span>
       {/if}
-    </div>
+    {/snippet}
     <BootStart />
-  </div>
+  </DeviceStatus>
 
   {#if app.progress && app.op && (app.op.kind === "restart" || app.op.kind === "save")}<Working compact />{/if}
 
@@ -180,11 +169,7 @@
     </div>
   {/if}
 
-  <div class="tabs" role="tablist">
-    <button role="tab" aria-selected={tab === "mods"} class:active={tab === "mods"} onclick={() => (tab = "mods")}><Icon name="puzzle" size={17} /> Mods</button>
-    <button role="tab" aria-selected={tab === "logs"} class:active={tab === "logs"} onclick={() => (tab = "logs")}><Icon name="log" size={17} /> Logs</button>
-    <button role="tab" aria-selected={tab === "more"} class:active={tab === "more"} onclick={() => (tab = "more")}><Icon name="settings" size={17} /> More</button>
-  </div>
+  <OverviewTabs {tab} select={(next) => (tab = next)} />
 
   {#if tab === "mods"}
     {#if installedMods.length}
@@ -260,29 +245,7 @@
 </div>
 
 <style>
-  /* the phase's colour: a stripe on the left and a wash from the top left corner */
-  .status { --tone: var(--line-strong); padding: 24px 24px 24px 29px; gap: 18px; position: relative; overflow: hidden; box-shadow: var(--shadow-lg);
-    background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--tone) 13%, transparent), transparent 55%), var(--surface); }
-  .status::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--tone); }
-  .status.running { --tone: var(--ok); border-color: color-mix(in srgb, var(--ok) 30%, var(--line)); }
-  .status.starting { --tone: var(--accent); border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); }
-  .status.starting::before { background: var(--grad); }
-  .status.paused, .status.lost { --tone: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, var(--line)); }
-  .lost .state { background: var(--warn-soft); color: var(--warn); }
-  .lead { display: flex; gap: 16px; align-items: center; min-width: 0; flex: 1 1 320px; }
-  .state { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; flex: none; background: var(--surface-2); color: var(--muted); }
-  .running .state { background: var(--ok-soft); color: var(--ok); box-shadow: 0 0 0 6px color-mix(in srgb, var(--ok) 10%, transparent), 0 0 24px color-mix(in srgb, var(--ok) 30%, transparent); }
-  .starting .state { background: var(--accent-soft); color: var(--accent); }
-  .paused .state { background: var(--warn-soft); color: var(--warn); }
-  .state .dot { width: 14px; height: 14px; }
-  .starting .dot { animation: blink 1.2s ease-in-out infinite; }
-  @keyframes blink { 50% { opacity: 0.35; } }
   .tight { gap: 4px; }
-  .acts { gap: 8px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
-  .conn .link { font-size: inherit; margin-left: 2px; }
-  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 6px; font-size: 13px; font-weight: 600; background: var(--surface-2); color: var(--muted); }
-  .chip.warn { background: var(--warn-soft); color: var(--warn); }
   .mods-layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 18px; align-items: start; }
   .mods-rail { display: grid; gap: 10px; }
   .mods-list { display: grid; gap: 4px; max-height: 62vh; overflow-y: auto; padding: 6px; border-radius: var(--r);
@@ -305,24 +268,7 @@
     .mods-layout { grid-template-columns: 1fr; }
     .mods-list { max-height: 220px; }
   }
-  /* scrolls sideways if it must, never up and down: the line is a shadow, the indicator and the
-     focus ring stay inside the bar (overflow-x: auto makes the y axis scroll on any overhang) */
-  .tabs { display: flex; gap: 4px; box-shadow: inset 0 -1px var(--line); margin-top: 8px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-  .tabs button { background: none; border: none; border-radius: 10px 10px 0 0; padding: 12px 16px; color: var(--muted); min-height: 46px; position: relative; flex: none; }
-  .tabs button:focus-visible { outline-offset: -2px; }
-  .tabs button::after { content: ""; position: absolute; inset: auto 8px 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--grad); transform: scaleX(0); transition: transform 0.2s; }
-  .tabs button:hover:not(:disabled) { color: var(--ink); background: color-mix(in srgb, var(--accent-soft) 60%, transparent); }
-  .tabs button.active { color: var(--accent); }
-  .tabs button.active::after { transform: scaleX(1); }
   .empty { justify-items: center; text-align: center; padding: 32px; }
   .empty .ico { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: var(--surface-2); color: var(--muted); }
   .upd ul, .down ul { margin: 0; padding-left: 20px; }
-  .danger-zone { border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); }
-  @media (max-width: 600px) {
-    .state { width: 36px; height: 36px; }
-    .lead { gap: 12px; align-items: flex-start; }
-    .acts { width: 100%; }
-    .acts button { flex: 1; }
-    .status { padding: 18px 18px 18px 23px; }
-  }
 </style>

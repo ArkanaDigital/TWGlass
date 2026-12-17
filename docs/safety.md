@@ -164,7 +164,7 @@ synthetic samples, a simulated driver and an SDL surface. Keep this build on the
 
 With an Android NDK, `./tg web` builds a separate ARM64 decoder from the TWGlass FM/CVBS
 code. On a Goggles N3, **Enable USB debugging** switches a stock unit to root ADB for the
-session (see [N3 root ADB](#n3-root-adb-host-only)). **Connect N3** then
+session (see [N3 root ADB](#n3-root-adb-host-only)). **Connect** then
 checks the model, incremental build, ABI and access to the SDR input without writing files.
 The N3 connection adapts [OpenN3Display's compatibility check](https://github.com/nitinbngowda/OpenN3Display/blob/016d653b10208eb74a65771df4c1348b0698a79f/src/openn3display/compat.py).
 After USB authorization, TWGlass waits up to four seconds for a read-only identity reply.
@@ -258,7 +258,7 @@ Android decoder from `ed14b3c`. The uploaded copy matched the published SHA-256 
 
 ### N3 Analog receiver
 
-The **N3 Analog receiver** card in the N3 page installs the vendored
+On Goggles N3, **Mods → Analog FPV → Install** installs the vendored
 [TamairNV/analog-n3](https://github.com/TamairNV/analog-n3) stack (`mods/analog/n3/analog-n3`,
 commit `9c30240`, GPL-3.0-or-later, with the original OpenDJI parts under MIT). `./tg web`
 compiles the ARM64 daemon/mods with the Android NDK and the two Sparrow2 Cortex-M7 hooks with

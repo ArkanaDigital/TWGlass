@@ -4,3 +4,6 @@
 import type { FirmwareInfo } from "#core/contract.ts";
 
 export const connection = $state<{ connected: boolean; fw: FirmwareInfo | null; enforcing: string | null }>({ connected: false, fw: null, enforcing: null });
+
+// The N3 has a separate ADB session. It shares the header and reload guard, not G3 firmware checks.
+export const n3Session = $state({ connected: false, running: false, busy: false });

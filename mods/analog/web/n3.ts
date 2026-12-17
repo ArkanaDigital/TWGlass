@@ -4,9 +4,10 @@ import { platform, targets } from "#core/targets.ts";
 import { shq, sleep, type Device } from "#core/device.ts";
 
 const profile = targets.zv300;
-const { frames, commands, bands } = profile.analog;
+const { frames, commands, bands, tunerMHz } = profile.analog;
 export const channels = Object.entries(bands).flatMap(([band, list]) =>
-  list.map((mhz, i) => ({ band, ch: i + 1, name: band + (i + 1), mhz })));
+  list.map((mhz, i) => ({ band, ch: i + 1, name: band + (i + 1), mhz })))
+  .filter(c => tunerMHz.some(([low, high]) => c.mhz >= low && c.mhz <= high));
 export const modes = { Auto: 0, NTSC: 1, PAL: 2 };
 export const antennas = { Auto: "auto", "Antenna 2": "ant2", "Antenna 3": "ant3", Dual: "dual" };
 

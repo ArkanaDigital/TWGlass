@@ -63,10 +63,12 @@ export interface AnalogStatus {
 }
 
 export interface AnalogState {
+  installState: "installed" | "different" | "missing" | "unknown";
   installed: boolean;
   permanent: boolean;
   gps: "stock" | "patched" | "unknown";
   killSwitch: boolean;
+  switching: boolean;
   running: boolean;
   version: string | null;
   status: AnalogStatus;
@@ -342,6 +344,33 @@ export async function installAnalog(dev: AnalogDevice, manifest: AnalogManifest,
   }
 }
 
+// The daemon reports zero-based BAND_NAMES indices, not the order of the channel picker.
+export function tunedChannel(status: AnalogStatus): string | undefined {
+  const { tuned_band, tuned_ch } = status;
+  const band = tuned_band == null ? undefined : "ABEFRLDUOHX"[tuned_band];
+  return channels.find(c => c.band === band && c.ch === tuned_ch)?.name;
+}
+
+export function n3VideoStatus({ running, status, switching }: Pick<AnalogState, "running" | "status"> & { switching?: boolean }) {
+  if (switching) return { label: "Switching video source…", mode: null, live: false, channel: undefined };
+  // The daemon retains its last channel and decoder counters after returning to DJI.
+  if (!running) return { label: "Receiver stopped", mode: null, live: false, channel: undefined };
+  if (status.die === "Stock-O4-Digital")
+    return { label: "DJI O4", mode: "DJI" as const, live: false, channel: undefined };
+  const live = status.link === 1;
+  if (status.die !== "Sparrow2-Analog-RX" && !status.ant_active && !live)
+    return { label: "Waiting for receiver…", mode: null, live: false, channel: undefined };
+  return { label: live ? "Signal detected" : "No signal", mode: "Analog" as const, live, channel: tunedChannel(status) };
+}
+
+/** The N3 manual launcher also honors DISABLED. Stop only restores O4 on its own with a live link. */
+export function n3RuntimeBlock(state: Pick<AnalogState, "switching" | "running" | "killSwitch" | "status">) {
+  if (state.switching) return "Switching video source. Wait for the goggles to finish.";
+  if (!state.running) return state.killSwitch ? "Enable Start at power-on below to allow manual starts." : "";
+  const video = n3VideoStatus(state);
+  return video.mode === "DJI" || video.live ? "" : "Return to DJI O4 before stopping the receiver.";
+}
+
 function parseStatus(text: string): AnalogStatus {
   const out: AnalogStatus = {};
   for (const line of text.split(/\r?\n/)) {
@@ -350,15 +379,15 @@ function parseStatus(text: string): AnalogStatus {
     const key = line.slice(0, i).trim(), raw = line.slice(i + 1).trim();
     if (["link", "armed", "signal_db", "temp_c", "frames", "uptime_s", "recording", "fps",
       "dec_us", "conc_pct", "dual_fallback", "tuned_band", "tuned_ch"].includes(key)) {
-      const n = Number.parseInt(raw, 10);
-      out[key] = Number.isFinite(n) ? n : undefined;
+      const n = Number(raw);
+      out[key] = /^-?\d+$/.test(raw) && Number.isSafeInteger(n) ? n : undefined;
     } else if (key === "version" || key === "ant_active" || key === "scan_mask" || key === "die") out[key] = raw;
   }
   return out;
 }
 
 export async function inspectAnalog(dev: AnalogDevice, manifest: AnalogManifest, gate: GpsGate = defaultGate()): Promise<AnalogState> {
-  await checkModel(dev);
+  const { abi, firmware } = await checkModel(dev);
   const check = manifest.entries.filter((e) => e.role === "vendor" || e.role === "boot");
   const hashes = new Map<string, string>();
   if (check.length) {
@@ -370,22 +399,35 @@ export async function inspectAnalog(dev: AnalogDevice, manifest: AnalogManifest,
   }
   const vendor = manifest.entries.filter((e) => e.role === "vendor");
   const boot = manifest.entries.filter((e) => e.role === "boot");
-  const installed = vendor.length > 0 && vendor.every((e) => hashes.get(e.remote) === e.sha256);
+  const vendorOk = vendor.length > 0 && vendor.every((e) => hashes.get(e.remote) === e.sha256);
   const bootOk = boot.length > 0 && boot.every((e) => hashes.get(e.remote) === e.sha256);
   const gpsR = await dev.sh(`md5sum ${shq(cfg.gps)} 2>/dev/null`);
   const gpsMd5 = gpsR.out.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
   const gps: AnalogState["gps"] = gpsMd5 === gate.stock ? "stock" : gpsMd5 === gate.patched ? "patched" : "unknown";
   const dis = await dev.sh(`test -f ${shq(cfg.killSwitch)} && echo 1 || echo 0`);
-  const statusText = (await dev.sh(`cat ${shq(cfg.status)} 2>/dev/null`)).out.trim();
-  const status = parseStatus(statusText);
-  // pidof is blind across SELinux domains on the N3; the daemon refreshes its status file.
-  const age = await dev.sh(`test -f ${shq(cfg.status)} && echo $(( $(date +%s) - $(stat -c %Y ${shq(cfg.status)}) )) || echo 99999`);
-  const running = Number.isFinite(Number.parseInt(age.out.trim(), 10)) && Number.parseInt(age.out.trim(), 10) <= 10 && statusText.length > 0;
+  const { text: statusText, status, running, switching } = await readAnalogStatus(dev);
+  const verified = firmware === profile.firmware && abi === profile.analog.decoder.abi && gps !== "unknown";
+  const installed = verified && vendorOk && (gps !== "patched" || bootOk);
+  let installState: AnalogState["installState"] = installed ? "installed" : "unknown";
+  if (!installed && vendor.length && verified) {
+    // A complete earlier bundle can be updated. Never offer a clean install over a partial
+    // runtime, unreadable files, or a set with no known component.
+    const required = gps === "patched" ? check : vendor;
+    if (required.every((e) => hashes.has(e.remote)) && vendor.some((e) => hashes.get(e.remote) === e.sha256)) {
+      installState = "different";
+    } else if (!hashes.size && gps === "stock" && !running && !switching) {
+      const empty = await dev.sh(`test -x ${shq(cfg.vendorDir)} && ` +
+        check.map((e) => `test ! -e ${shq(e.remote)} && test ! -L ${shq(e.remote)}`).join(" && "));
+      if (empty.code === 0) installState = "missing";
+    }
+  }
   return {
+    installState,
     installed,
     permanent: installed && bootOk && gps === "patched",
     gps,
     killSwitch: dis.out.trim() === "1",
+    switching,
     running,
     version: installed ? manifest.version : null,
     status,
@@ -403,7 +445,12 @@ export async function setKillSwitch(dev: AnalogDevice, on: boolean) {
 
 export async function readAnalogStatus(dev: AnalogDevice) {
   const text = (await dev.sh(`cat ${shq(cfg.status)} 2>/dev/null`)).out.trim();
-  return { text, status: parseStatus(text) };
+  // pidof cannot see the daemon across SELinux domains. Ignore its last status once it stops.
+  // During setup or revert the daemon waits on the RF script longer than its usual heartbeat.
+  const age = await shOk(dev, `if test -d ${shq(cfg.radioLock)}; then echo switching; ` +
+    `elif test -f ${shq(cfg.status)}; then echo $(( $(date +%s) - $(stat -c %Y ${shq(cfg.status)}) )); fi`);
+  const running = !!text && /^\d+$/.test(age.trim()) && Number(age) <= 10;
+  return { text, status: parseStatus(text), running, switching: age.trim() === "switching" };
 }
 
 export async function appendAnalogCommands(dev: AnalogDevice, lines: string[]) {
@@ -432,8 +479,11 @@ export async function returnToDji(dev: AnalogDevice) {
 }
 
 interface Choice { conf: Record<string, string>; send: string[] }
-const opt = (key: string, value: string | number, line: string): Choice => ({ conf: { [key]: String(value) }, send: [line] });
-const list = (key: string, cmd: string, names: string[]) => Object.fromEntries(names.map((n, i) => [n, opt(key, i, `${cmd} ${i}`)]));
+const opt = (key: string, value: string | number, line?: string): Choice => ({ conf: { [key]: String(value) }, send: line ? [line] : [] });
+const list = (key: string, cmd: string | null, names: string[]) =>
+  Object.fromEntries(names.map((n, i) => [n, opt(key, i, cmd ? `${cmd} ${i}` : undefined)]));
+// The N3 menu and decoder exchange all five HUD fields in one command, in this order.
+const hudKeys = ["hud_side", "hud_layout", "hud_font", "hud_size", "hud_color"];
 
 /** The receiver's settings under the names the Goggles 3 mod gives them (mods/analog/mod.json `config`).
  *  A choice is the analog.conf values (the goggles' menu reads the file each time it opens) and the lines
@@ -452,6 +502,12 @@ export const analogSettings: Record<string, { label: string; options: Record<str
     "16:9": { conf: { aspect: "1", scale_mode: "0" }, send: ["set-scale 0", "set-aspect 1"] },
     Native: opt("scale_mode", 1, "set-scale 1") } },
   picture_preset: { label: "Picture preset", options: list("picture_preset", "set-preset", ["Custom", "Auto", "Sharp", "Rescue"]) },
+  hud_side: { label: "Reception HUD", options: { Right: opt("hud_side", 1), Left: opt("hud_side", 2), Off: opt("hud_side", 0) } },
+  hud_layout: { label: "HUD layout", options: list("hud_layout", null, ["Bottom bar", "Side middle (4:3)"]) },
+  hud_font: { label: "HUD font", options: list("hud_font", null, ["DJI italic", "Clean sans", "Tactical", "Retro pixel"]) },
+  hud_size: { label: "HUD size", options: list("hud_size", null, ["Small", "Medium", "Large", "Extra large"]) },
+  hud_color: { label: "HUD color", options: list("hud_color", null,
+    ["Auto signal", "Stock white", "Emerald", "Cyan", "Amber", "Night green", "Crimson", "Violet"]) },
   click_filter: { label: "Click filter", options: {
     Auto: opt("click_filter", 0, "set-clickmed auto"), "Single samples": opt("click_filter", 1, "set-clickmed 0"),
     "Median 3": opt("click_filter", 2, "set-clickmed 3"), "Median 5": opt("click_filter", 3, "set-clickmed 5") } },
@@ -460,24 +516,39 @@ export const analogSettings: Record<string, { label: string; options: Record<str
   deinterlace: { label: "Deinterlace", options: list("deinterlace", "set-deinterlace", ["Bob", "ELA", "Weave", "Adaptive"]) },
 };
 
-/** The choice each setting has in an analog.conf text; null where the file does not say (mode, channel). */
+function configValues(conf: string) {
+  return new Map(conf.split(/\r?\n/).filter(l => l.includes("=")).map(l =>
+    [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).trim()]));
+}
+
+/** The choice each setting has in analog.conf. Mode and channel come from the live receiver. */
 export function currentAnalogSettings(conf: string): Record<string, string | null> {
-  const kv = new Map(conf.split(/\r?\n/).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).trim()]));
+  const kv = configValues(conf);
   return Object.fromEntries(Object.entries(analogSettings).map(([id, s]) => [id,
     Object.entries(s.options).find(([, c]) => Object.keys(c.conf).length &&
       Object.entries(c.conf).every(([k, v]) => kv.get(k) === v))?.[0] ?? null]));
 }
 
-export async function readAnalogSettings(dev: AnalogDevice) {
-  return currentAnalogSettings((await dev.sh(`cat ${shq(cfg.config)} 2>/dev/null`)).out);
+export async function readAnalogSettings(dev: AnalogDevice, state?: Pick<AnalogState, "running" | "status">) {
+  const settings = currentAnalogSettings((await dev.sh(`cat ${shq(cfg.config)} 2>/dev/null`)).out);
+  const video = n3VideoStatus(state ?? await readAnalogStatus(dev));
+  settings.mode = video.mode;
+  settings.channel = video.channel ?? null;
+  return settings;
 }
 
 export async function setAnalogSettings(dev: AnalogDevice, changes: Record<string, string>) {
   const picked = Object.entries(changes).map(([id, name]) => {
-    const c = analogSettings[id]?.options[name];
-    if (!c) throw new Error(`Unknown N3 setting ${id}=${name}.`);
-    return c;
+    if (!Object.hasOwn(analogSettings, id) || !Object.hasOwn(analogSettings[id].options, name))
+      throw new Error(`Unknown N3 setting ${id}=${name}.`);
+    return analogSettings[id].options[name];
   });
+  const hudChanged = hudKeys.some(key => Object.hasOwn(changes, key));
+  if (hudChanged) {
+    const { firmware, abi } = await checkModel(dev);
+    if (firmware !== profile.firmware || abi !== profile.analog.decoder.abi)
+      throw new Error("Cannot verify the N3 firmware and CPU for HUD settings.");
+  }
   const file = shq(cfg.config);
   const r = await dev.sh(`cat ${file}`);
   if (r.code !== 0) throw new Error("No receiver settings on the goggles. Install and start the N3 analog receiver first.");
@@ -486,10 +557,21 @@ export async function setAnalogSettings(dev: AnalogDevice, changes: Record<strin
     const i = lines.findIndex((l) => l.startsWith(`${k}=`));
     if (i < 0) lines.push(`${k}=${v}`); else lines[i] = `${k}=${v}`;
   }
+  const send = picked.flatMap((c) => c.send);
+  if (hudChanged) {
+    const conf = configValues(`${cfg.defaultConfig}\n${lines.join("\n")}`);
+    const values = hudKeys.map(key => {
+      const value = conf.get(key);
+      if (!Object.values(analogSettings[key].options).some(choice => choice.conf[key] === value))
+        throw new Error(`Invalid N3 ${key} in the saved HUD settings.`);
+      return value;
+    });
+    send.push(`set-hud-cfg ${values.join(" ")}`);
+  }
   // Written in place: the file keeps its owner, mode and SELinux label.
   if (picked.some((c) => Object.keys(c.conf).length))
     await shOk(dev, `printf '%s\\n' ${lines.map(shq).join(" ")} > ${file}`);
-  await appendAnalogCommands(dev, picked.flatMap((c) => c.send));
+  await appendAnalogCommands(dev, send);
 }
 
 /** The last lines of each receiver log on the goggles, every line led by its file's name. */
@@ -510,17 +592,22 @@ export async function stopAnalog(dev: AnalogDevice, root: (command: string) => P
 
 export async function removeAnalog(dev: AnalogDevice, manifest: AnalogManifest,
   opts: { root: (command: string) => Promise<RootReply>; settleMs?: number; log?: (p: AnalogProgress) => void; gate?: GpsGate }) {
-  await checkModel(dev);
+  const { abi, firmware } = await checkModel(dev);
+  if (abi !== profile.analog.decoder.abi || firmware !== profile.firmware)
+    throw new Error("Cannot verify N3 firmware for removal.");
   const log = opts.log ?? (() => {});
   const gate = opts.gate ?? defaultGate();
+  const current = await dev.pull(cfg.gps);
+  const hash = current?.length ? md5Hex(current) : "";
+  if (hash !== gate.stock && hash !== gate.patched)
+    throw new Error("Cannot verify the GPS library. Receiver files and backup left in place.");
   let rw = false;
   let gpsStage: string | null = null;
   await ensureDirs(dev);
   try {
     const settle = opts.settleMs ?? 5500;
     await stopRuntime(dev, opts.root, settle);
-    const current = await dev.pull(cfg.gps).catch(() => null);
-    if (current?.length && md5Hex(current) === gate.patched) {
+    if (hash === gate.patched) {
       const stock = patchGpsDefaultSoWith(current, "remove", gate.stock, gate.patched).out;
       gpsStage = `${cfg.stageDir}/gps.default.so.stock`;
       await pushVerified(dev, gpsStage, stock, 0o644);
@@ -534,6 +621,9 @@ export async function removeAnalog(dev: AnalogDevice, manifest: AnalogManifest,
       if (gpsStage) {
         await rceRun(opts.root, `cp ${shq(gpsStage)} ${shq(cfg.gps)} && chmod 644 ${shq(cfg.gps)}`, { retrySilent: true });
       }
+      // The boot files and recovery copy must outlive the hook that uses them.
+      if (md5Hex(await dev.pull(cfg.gps)) !== gate.stock)
+        throw new Error("Could not verify the restored GPS library. Receiver files and backup left in place.");
       const remotes = [...new Set(manifest.entries.filter((e) => e.role === "vendor" || e.role === "boot").map((e) => e.remote))];
       for (let i = 0; i < remotes.length;) {
         const group: string[] = [];

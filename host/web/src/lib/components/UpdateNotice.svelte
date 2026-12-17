@@ -1,6 +1,7 @@
 <script lang="ts">
   // "A new version is ready": the switch happens only on this click, never during an operation.
   import { app } from "#web/app.svelte.ts";
+  import { n3Session } from "#web/connection.svelte.ts";
   import { updates } from "#web/update.svelte.ts";
 </script>
 
@@ -8,10 +9,13 @@
   <div class="update" role="status">
     <p>
       <strong>{updates.stale ? "TWGlass was updated in another tab." : "A new version of TWGlass is ready."}</strong>
-      {#if app.busy}Reload when “{app.busy}” is done.{:else if updates.blocked}Another TWGlass tab is busy; reload when it is done.{:else if app.dev}Reloading disconnects the goggles; connect again afterwards.{/if}
+      {#if app.busy}Reload when “{app.busy}” is done.
+      {:else if n3Session.busy}Wait for the N3 operation to finish before reloading.
+      {:else if updates.blocked}Another TWGlass tab is busy. Reload when it is done.
+      {:else if app.dev || n3Session.connected}Reloading disconnects the goggles. Connect again afterwards.{/if}
     </p>
     <div class="row">
-      <button class="primary" onclick={() => updates.reload()} disabled={!!app.busy}>Reload</button>
+      <button class="primary" onclick={() => updates.reload()} disabled={!!app.busy || n3Session.busy}>Reload</button>
       <button class="link" onclick={() => (updates.dismissed = true)}>Later</button>
     </div>
   </div>

@@ -4,6 +4,7 @@
   // host/core's (the CLI prints the same). It sits inside the status card ("Mods are running").
   import { app } from "#web/app.svelte.ts";
   import { bootStartNote, bootStartPause, lastBoot, stateUnreadable } from "#core/bootstart.ts";
+  import BootControl from "./BootControl.svelte";
   import Icon from "./Icon.svelte";
 
   const note = bootStartNote("here");
@@ -18,50 +19,25 @@
   const keep = () => app.install((s?.mods ?? []).filter((m) => m.kind !== "core").map((m) => m.id), { ram: false });
 </script>
 
-{#if ram}
-<div class="boot">
-  <div class="row between top">
-    <div class="title">
-      <span class="ico"><Icon name="power" size={22} /></span>
-      <div class="stack tight">
-        <h3>This is a try</h3>
-        <span class="small muted">It runs until the goggles restart. Install it to keep it; then it can also start at power-on.</span>
-      </div>
-    </div>
-    <button class="primary" onclick={keep} disabled={!!app.busy}><Icon name="download" size={18} /> Install to keep it</button>
-  </div>
-</div>
-{:else}
-<div class="boot" class:on={bs === "on"}>
-  <div class="row between top">
-    <div class="title">
-      <span class="ico"><Icon name="power" size={22} /></span>
-      <div class="stack tight">
-        <h3>Start at power-on</h3>
-        <span class="small muted">
-          {#if bs === "unavailable"}Not possible on firmware {app.fw?.version ?? "unknown"}: start the mods from this app after each power-on.
-          {:else if bs === "on"}On: {note.what.replace(/^The mods/, "the mods")}
-          {:else if bs === "unknown"}Unknown: the goggles don't let this connection read it ({stateUnreadable(s)}).
-          {:else if bs === "paused"}Turned itself off. It stays off until you turn it on again.
-          {:else}Off: after a power-off the goggles start as usual, without mods, until you start them here.{/if}
-        </span>
-      </div>
-    </div>
-    {#if bs !== "unavailable" && bs !== "unknown"}
-      <label class="switch">
-        <span class="sr">Start automatically at power-on</span>
-        <input type="checkbox" role="switch" id="boot-start" checked={bs === "on"} disabled={!!app.busy && !(app.finalCheck && bs === "on")}
-          onchange={(e) => {
-            // A failed USB operation leaves bs unchanged, so Svelte won't undo the browser's toggle.
-            const requested = e.currentTarget.checked;
-            e.currentTarget.checked = bs === "on";
-            void app.bootStart(requested);
-          }} />
-      </label>
+<BootControl title={ram ? "This is a try" : "Start at power-on"} checked={!ram && bs === "on"}
+  disabled={!!app.busy && !(app.finalCheck && bs === "on")}
+  toggle={ram || bs === "unavailable" || bs === "unknown" ? undefined : app.bootStart}>
+  {#snippet summary()}
+    {#if ram}It runs until the goggles restart. Install it to keep it and enable start at power-on.
+    {:else}
+      {#if bs === "unavailable"}Not possible on firmware {app.fw?.version ?? "unknown"}: start the mods from this app after each power-on.
+      {:else if bs === "on"}On: {note.what.replace(/^The mods/, "the mods")}
+      {:else if bs === "unknown"}Unknown: the goggles don't let this connection read it ({stateUnreadable(s)}).
+      {:else if bs === "paused"}Turned itself off. It stays off until you turn it on again.
+      {:else}Off: after a power-off the goggles start as usual, without mods, until you start them here.{/if}
     {/if}
-  </div>
-
-  {#if bs === "paused"}
+  {/snippet}
+  {#snippet action()}
+    {#if ram}
+      <button class="primary" onclick={keep} disabled={!!app.busy}><Icon name="download" size={18} /> Install to keep it</button>
+    {/if}
+  {/snippet}
+  {#if !ram && bs === "paused"}
     <div class="note warn">
       <Icon name="alert" />
       <strong>It turned itself off: {pause}.</strong>
@@ -70,7 +46,7 @@
     </div>
   {/if}
 
-  {#if bs !== "unavailable" && bs !== "unknown"}
+  {#if !ram && bs !== "unavailable" && bs !== "unknown"}
     {#if lb || (s?.armed && s.attempts > 0)}
       <div class="facts">
         {#if lb}
@@ -98,17 +74,9 @@
       </div>
     {/if}
   {/if}
-</div>
-{/if}
+</BootControl>
 
 <style>
-  .boot { display: grid; gap: 14px; padding-top: 18px; border-top: 1px solid var(--line); }
-  .top { align-items: flex-start; flex-wrap: nowrap; }
-  .title { display: flex; gap: 14px; align-items: flex-start; min-width: 0; }
-  .tight { gap: 4px; }
-  .ico { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--surface-2); color: var(--muted); flex: none; }
-  .on .ico { background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: var(--glow); }
-  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .facts { display: flex; flex-wrap: wrap; gap: 10px 32px; padding: 12px 14px; background: var(--surface-2); border-radius: var(--r-sm); }
   .facts > div { display: grid; gap: 4px; }
   .k { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 650; }
@@ -116,5 +84,5 @@
   .rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px 24px; font-size: 14px; }
   h4 { margin: 0 0 4px; font-size: 13.5px; font-weight: 680; }
   ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; color: var(--muted); }
-  div > .link { justify-self: start; }
+  .link { justify-self: start; }
 </style>

@@ -57,7 +57,10 @@ test("N3 requires the expected build and advancing sequence, even when a valid f
 
 test("N3: verify frequency on readback, whitelist controls and never write across a device swap", async () => {
   const dev = fake(), live = await connectReceiver(dev);
-  assert.equal(channels.length, 40);
+  assert.equal(channels.length, 68);
+  assert.equal(channels.find(c => c.name === "D4")?.mhz, 5473);
+  for (const name of ["L4", "D3", "U7", "H8", "X5"])
+    await assert.rejects(live.tune(name, "Auto", "Dual"), /Invalid/);
   assert.equal(live.initial.db, -54);
   assert.equal((await live.tune("A4", "NTSC", "Dual")).mhz, 5805);
   assert.match(dev.writes[0], /set-mode analog band A ch 4 freq 5805\nset-standard 1\nset-antenna dual/);
