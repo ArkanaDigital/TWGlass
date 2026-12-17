@@ -172,7 +172,7 @@ includes the interactive preview. See the [mod library](docs/images/screenshots/
 | [Sounds](mods/sounds) | Customize the button clicks (soft clicks, chimes, bubbles, wood, tick, or off) and the buzzer volume, for the clicks only or for every sound including warnings *(beta)*. |
 | [Aircraft List](mods/aircraft_list) | Hide aircraft you don't fly from the goggles' Select Aircraft list; pairing and switching stay as they are. |
 | [Analog FPV](mods/analog) | Analog 5.8 GHz video, received by the goggles' own radio: no receiver module, no PC *(beta)*. |
-| [HDZero FPV](mods/hdzero) | Optional CPU or Sparrow2 DSP receiver for Goggles 3 build 38460. Alpha, bench only. Live reception is unverified. |
+| [HDZero FPV](mods/hdzero) | Optional receiver for Goggles 3 build 38460. CPU tested on L4 at 540p90. Live Sparrow2 DSP reception is unverified. Alpha, bench only. |
 | [Screen Cast](mods/screencast) | Share the goggles' video with a PC over USB or a network (beta). |
 | [Network](mods/network) | Set up a Wi-Fi connection for supported mods (beta). |
 | [template](mods/template) | Minimal starter template for authoring new mods. |

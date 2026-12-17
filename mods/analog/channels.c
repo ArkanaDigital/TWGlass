@@ -42,7 +42,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "tg_ui.h"
+#include "tg_channel_grid.h"
 #include "files_lock.h"
 #include "tgc.h"
 
@@ -50,10 +50,7 @@
 #define SEARCH_WAIT_MS 40000   /* with the radio's start, and once more if that fails */
 #define CONFIRM_MS 5000
 
-/* Standard 5.8 GHz band letters (the backend may use other ranges). */
-static const char *const BANDS[11] = { "A","B","E","F","R","L","D","U","O","H","X" };
-
-typedef struct { int band, ch, freq, dbm, hit, rms, unseen; } ent_t;   /* unseen: remembered, absent from the last search */
+typedef tg_channel ent_t;
 typedef struct { int n, hits; ent_t e[SCAN_MAX]; } scan_t;
 
 typedef struct { int mode, locked, band, channel, freq, scan_bands; } conf_t;
@@ -84,9 +81,8 @@ static int kv_int(const char *text, const char *key, int dflt)
 static void conf_load(conf_t *c, const char *text)
 {
     memset(c, 0, sizeof *c);
-    c->band = -1;
     const char *b = kv_find(text, "band");
-    if (b) for (int i = 0; i < 11; i++) if (BANDS[i][0] == *b) { c->band = i; break; }
+    c->band = b ? tg_channel_band(*b) : -1;
     c->mode = kv_int(text, "mode", 0);
     c->locked = kv_int(text, "locked", 0);
     c->channel = kv_int(text, "channel", 0);
@@ -180,8 +176,7 @@ static int scan_load(scan_t *out, const char *text)
         for (char *t = strtok_r(line, " \t\r", &ls); t && nt < 10; t = strtok_r(NULL, " \t\r", &ls)) tok[nt++] = t;
         if (nt < 7 || tok[0][0] == '#' || tok[0][1] != 0) continue;
         ent_t e;
-        e.band = -1;
-        for (int i = 0; i < 11; i++) if (BANDS[i][0] == tok[0][0]) { e.band = i; break; }
+        e.band = tg_channel_band(tok[0][0]);
         e.ch = atoi(tok[1]) - 1;
         e.freq = atoi(tok[2]);
         if (e.band < 0 || e.ch < 0 || e.ch > 7 || e.freq < 4900 || e.freq > 6100) continue;
@@ -275,95 +270,6 @@ typedef struct {
     int picture;        /* a picture is on air: a search stops it */
 } view_t;
 
-/* The grid indexes only the last scan. Empty cells never issue a tune. */
-static int grid_move(const scan_t *sc, int at, int key)
-{
-    const ent_t *e = &sc->e[at];
-    const int vertical = key == TG_UI_UP || key == TG_UI_DOWN;
-    const int dir = key == TG_UI_UP || key == TG_UI_LEFT ? -1 : 1;
-    int best = at, distance = 1000;
-    for (int i = 0; i < sc->n; i++) {
-        const int db = sc->e[i].band - e->band, dc = sc->e[i].ch - e->ch;
-        if (vertical ? db * dir <= 0 : db || dc * dir <= 0) continue;
-        /* Prefer the same column on the adjacent populated band. */
-        const int cost = abs(db) * 8 + abs(dc);
-        if (cost < distance || (cost == distance && sc->e[i].ch < sc->e[best].ch)) {
-            best = i;
-            distance = cost;
-        }
-    }
-    return best;
-}
-
-static void centered(tg_ui *ui, int x, int y, const char *s, uint32_t colour)
-{
-    tg_ui_text(ui, TG_FONT_SMALL, x - tg_ui_text_width(ui, TG_FONT_SMALL, s) / 2, y, s, colour);
-}
-
-static void draw_grid(tg_ui *ui, const scan_t *sc, int at, const view_t *v)
-{
-    const uint32_t ink = 0xfff6f3ec, muted = 0xffb0bac9, focus = 0xffefc381, dark = 0xff111924;
-    const ent_t *pick = &sc->e[at];
-    char text[96];
-    uint32_t *px = tg_ui_pixels(ui);
-    memset(px, 0, TG_UI_W * TG_UI_H * sizeof *px);
-    tg_ui_rect(ui, 340, 70, 1240, 940, 32, dark);
-    tg_ui_text(ui, TG_FONT_STRONG, 388, 103, "Channel grid", ink);
-    snprintf(text, sizeof text, "%s%d    %d MHz    %d dBm    %s", BANDS[pick->band], pick->ch + 1,
-             pick->freq, pick->dbm, pick->hit ? "Video" : "No video");
-    tg_ui_text(ui, TG_FONT_SMALL, 1530 - tg_ui_text_width(ui, TG_FONT_SMALL, text), 109, text, focus);
-
-    const ent_t *cells[11][8] = { 0 };
-    int lo = pick->freq, hi = lo;
-    for (int i = 0; i < sc->n; i++) {
-        const ent_t *e = &sc->e[i];
-        cells[e->band][e->ch] = e;
-        if (e->freq < lo) lo = e->freq;
-        if (e->freq > hi) hi = e->freq;
-    }
-    for (int ch = 0; ch < 8; ch++) {
-        snprintf(text, sizeof text, "%d", ch + 1);
-        centered(ui, 501 + ch * 136, 167, text, muted);
-    }
-    int y = 210;
-    for (int band = 0; band < 11; band++) {
-        int any = 0;
-        for (int ch = 0; ch < 8; ch++) any |= cells[band][ch] != NULL;
-        if (!any) continue;
-        centered(ui, 402, y + 3, BANDS[band], ink);
-        for (int ch = 0; ch < 8; ch++) {
-            const ent_t *e = cells[band][ch];
-            int x = 501 + ch * 136;
-            tg_ui_rect(ui, x - 64, y, 128, 43, 9, e == pick ? focus : !e ? 0xff151f30 : e->hit ? 0xff185137 : 0xff263448);
-            if (!e) continue;
-            snprintf(text, sizeof text, "%d", e->freq);
-            centered(ui, x, y + 3, text, e == pick ? dark : e->hit ? ink : muted);
-            if (e->hit) tg_ui_rect(ui, x - 55, y + 17, 9, 9, 4, e == pick ? dark : TG_UI_DOT_GREEN);
-        }
-        y += 48;
-    }
-    /* A sampled spectrum, not an interpolation between channels. Draw the
-     * selection last so shared frequencies keep their horizontal position. */
-    tg_ui_text(ui, TG_FONT_SMALL, 388, 750, "Last scan    /    Green marks video", muted);
-    tg_ui_rect(ui, 390, 894, 1140, 2, 0, 0xff435065);
-    for (int i = 0; i <= sc->n; i++) {
-        const ent_t *e = i == sc->n ? pick : &sc->e[i];
-        if (i < sc->n && e == pick) continue;
-        int x = hi == lo ? 960 : 396 + (e->freq - lo) * 1128 / (hi - lo);
-        int h = 4 + (120 + e->dbm) * 96 / 120;
-        tg_ui_rect(ui, x - 5, 894 - h, 10, h, 3, e == pick ? focus : e->hit ? TG_UI_DOT_GREEN : 0xff7185a1);
-        if (e == pick) tg_ui_rect(ui, x - 6, 898, 12, 5, 2, focus);
-    }
-    snprintf(text, sizeof text, "%d MHz", lo);
-    tg_ui_text(ui, TG_FONT_SMALL, 388, 899, text, muted);
-    if (hi != lo) {
-        snprintf(text, sizeof text, "%d MHz", hi);
-        tg_ui_text(ui, TG_FONT_SMALL, 1530 - tg_ui_text_width(ui, TG_FONT_SMALL, text), 899, text, muted);
-    }
-    centered(ui, 960, 947, v->note ? v->note : "OK  tune      BACK  list", v->failed ? TG_UI_DOT_RED : ink);
-    tg_ui_present(ui);
-}
-
 static int item_of(int sel) { return sel ? sel + FIRST_CH - 1 : 0; }
 
 static void draw(tg_ui *ui, const conf_t *c, const scan_t *sc, const list_t *l, int sel, const view_t *v)
@@ -385,7 +291,7 @@ static void draw(tg_ui *ui, const conf_t *c, const scan_t *sc, const list_t *l, 
                                .kind = l->n ? TG_ITEM_HEADER : TG_ITEM_NOTE };
     for (int i = 0; i < l->n; i++) {
         const ent_t *e = &l->row[i];
-        snprintf(label[i], sizeof label[i], "%s%d  ·  %d MHz", BANDS[e->band], e->ch + 1, e->freq);
+        snprintf(label[i], sizeof label[i], "%s%d  ·  %d MHz", TG_CHANNEL_BANDS[e->band], e->ch + 1, e->freq);
         if (e->unseen) snprintf(detail[i], sizeof detail[i], "Not in the last search");
         else snprintf(detail[i], sizeof detail[i], "%s  ·  %d dBm", e->hit ? "Video" : "No video", e->dbm);
         const int mine = is_mine(c, e);
@@ -399,7 +305,7 @@ static void draw(tg_ui *ui, const conf_t *c, const scan_t *sc, const list_t *l, 
     }
     if (sc->n) snprintf(status, sizeof status, "%d with video  ·  %d found", sc->hits, sc->n);
     else status[0] = 0;
-    if (c->mode || c->locked) snprintf(channel, sizeof channel, "%s%d", BANDS[c->band], c->channel + 1);
+    if (c->mode || c->locked) snprintf(channel, sizeof channel, "%s%d", TG_CHANNEL_BANDS[c->band], c->channel + 1);
     else snprintf(channel, sizeof channel, "-");
     const tg_ui_tab tab = { .label = "Analog", .icon = TG_ICON_PICTURE, .dot = c->mode ? TG_UI_DOT_GREEN : 0 };
     const tg_ui_line live[2] = {
@@ -533,7 +439,7 @@ int main(int argc, char **argv)
     int grid = -1;
     while (!declined) {
         const int last = list.n + (list.more ? 1 : 0);   /* the rows below the search */
-        if (grid >= 0) draw_grid(ui, &sc, grid, &v);
+        if (grid >= 0) tg_grid_draw(ui, sc.e, sc.n, grid, v.note, v.failed);
         else draw(ui, &c, &sc, &list, sel, &v);
         int k = tg_ui_key(ui, -1);
         v.note = NULL;
@@ -544,7 +450,7 @@ int main(int argc, char **argv)
             if (k == TG_UI_BACK) { grid = -1; continue; }
             if (k != TG_UI_OK) {
                 if (k == TG_UI_UP || k == TG_UI_DOWN || k == TG_UI_LEFT || k == TG_UI_RIGHT)
-                    grid = grid_move(&sc, grid, k);
+                    grid = tg_grid_move(sc.e, sc.n, grid, k);
                 continue;
             }
         } else if (k == TG_UI_BACK) break;
@@ -599,10 +505,10 @@ int main(int argc, char **argv)
                 const ent_t *e = grid >= 0 ? &sc.e[grid] : &list.row[sel - 1];
                 char line[48];
                 snprintf(line, sizeof line, "set-mode analog band %s ch %d freq %d",
-                         BANDS[e->band], e->ch + 1, e->freq);
+                         TG_CHANNEL_BANDS[e->band], e->ch + 1, e->freq);
                 if (cmd_append(cmd_p, line) == 0) {
                     char band[2], ch[8], freq[16], mode[4], locked[4];
-                    band[0] = BANDS[e->band][0]; band[1] = 0;
+                    band[0] = TG_CHANNEL_BANDS[e->band][0]; band[1] = 0;
                     snprintf(ch, sizeof ch, "%d", e->ch);
                     snprintf(freq, sizeof freq, "%d", e->freq);
                     snprintf(mode, sizeof mode, "1");
@@ -612,13 +518,13 @@ int main(int argc, char **argv)
                         { "freq_mhz", freq }, { "locked", locked },
                     };
                     if (conf_write(conf_p, kv, 5) != 0) {   /* it is tuned once the list closes, but the next start won't know */
-                        tgc_log('W', "analog", "%s%d was not saved", BANDS[e->band], e->ch + 1);
+                        tgc_log('W', "analog", "%s%d was not saved", TG_CHANNEL_BANDS[e->band], e->ch + 1);
                         v.note = "Tuned, not saved";
                         v.failed = 1;
                         continue;
                     }
                     searched = 0;
-                    tgc_log('I', "analog", "locked %s%d %d MHz", BANDS[e->band], e->ch + 1, e->freq);
+                    tgc_log('I', "analog", "locked %s%d %d MHz", TG_CHANNEL_BANDS[e->band], e->ch + 1, e->freq);
                 } else {
                     v.note = "Not sent";
                     v.failed = 1;
@@ -638,7 +544,7 @@ int main(int argc, char **argv)
         char line[48];
         if (c.mode)
             snprintf(line, sizeof line, "set-mode analog band %s ch %d freq %d",
-                     BANDS[c.band], c.channel + 1, c.freq);
+                     TG_CHANNEL_BANDS[c.band], c.channel + 1, c.freq);
         else
             snprintf(line, sizeof line, "set-mode digital");
         int sent = -1;

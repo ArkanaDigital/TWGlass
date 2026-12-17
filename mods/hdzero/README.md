@@ -1,8 +1,9 @@
 # HDZero FPV for TWGlass
 
 **Alpha, bench only.** This optional receiver targets DJI Goggles 3 (`zv902`) on
-firmware `01.00.1600`, build `38460`. Live reception from an HDZero VTX, latency,
-temperature and O4 recovery on the goggles still need testing. Keep aircraft
+firmware `01.00.1600`, build `38460`. [RAM bench tests](../../docs/safety.md#hdzero-fpv-on-goggles-3)
+confirmed CPU reception at 540p90 on L4. The first supported Lowband channel
+is L4 (5473 MHz). L1 through L3 are below the receiver range. Keep aircraft
 disarmed. Scanning and viewing interrupt the DJI video and control links.
 
 ## Build
@@ -31,13 +32,27 @@ all alpha mods and currently exceeds TWGlass's 3 MiB code budget.
 
 1. Exit Analog first. In **Mods → HDZero FPV**, choose **Receiver** and **RF Band**.
    CPU with Auto probes the selected channel. Sparrow2 DSP needs **Wide** or
-   **Narrow**, or a detection from **Scan Now** in the current channel picker.
+   **Narrow**, or a detection from **Search** in the current channel picker.
    A saved scan is for reference only.
-2. Open **Apps → HDZero FPV** or **Select Aircraft → HDZERO**. Select a channel
-   and press **OK**. A scan uses the CPU receiver with either setting.
-3. **Back** cancels a scan or exits the viewer. Wait for O4 to restart and
-   verify DJI video and control before using them. If either is missing, power-cycle
+2. Open **Apps → HDZero FPV** or **Select Aircraft → HDZERO**. Choose **Search**
+   or push **Right** for the channel grid. Select a channel and press **OK**.
+   A search uses the CPU receiver with either setting.
+3. Push **Up** over live video for the quick bar. Move **Left/Right** between
+   controls and **Up/Down** to change band or channel. Press **OK** to tune
+   or **Back** to cancel. **Exit HDZero** and **Search** each need a second
+   **OK** within five seconds. The bar closes after ten seconds of inactivity.
+4. **Back** cancels a search or exits live video when the bar is closed.
+   Wait for O4 to restart and verify DJI video and control before using them.
+   If either is missing, power-cycle
    the goggles and verify again. See [safety notes](../../docs/safety.md#hdzero-fpv-on-goggles-3).
+
+Under **Mods → HDZero FPV → Picture shape**, **4:3** fills the panel height
+with side margins, as in Analog. **16:9** fills the whole screen for a wide
+camera and stretches a 4:3 image horizontally. **Native 2x** doubles 540p
+pixels to 1440 × 1072. Larger modes use the 4:3 window for this setting.
+Shape changes apply live. **Reception HUD**, **HUD position** and **HUD size**
+control the antenna and channel display independently of the HDZero OSD.
+The web panel shows link quality and decoded and submitted frame rates.
 
 The CPU path processes radio samples on the host. The DSP path runs demodulation
 on Sparrow2 and leaves video decoding and OSD rendering on the host. The stock

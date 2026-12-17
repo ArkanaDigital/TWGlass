@@ -68,6 +68,11 @@ typedef struct {
     void *(*new_obj)(const void *cls, long arg);
     void *(*copy_tile)(void *tile);
     void  (*post)(slot_t slot, void *sender);
+    void  (*set_bitmap)(void *value, void *bitmap);
+    void *(*create_bmp)(int, uint64_t, uint64_t, int);
+    void *(*lock_bmp)(void *, int, uint64_t, uint64_t, int, int);
+    void  (*unlock_bmp)(void *);
+    const void *bitmap_class;
 } ew_syms_t;
 
 static const tg_host *H;
@@ -95,6 +100,56 @@ static int launch_list(void)
     return tg_request_put(g_launch, "hdzero", line, sizeof line - 1, path, sizeof path);
 }
 
+/* The same menu bitmap layout as Analog on build 38460. Decode the NC01 app
+ * icon on the worker, leaving only the EW object creation on the UI thread. */
+enum { TILE_W = 200, TILE_H = 120 };
+static unsigned char g_icon[TILE_H][TILE_W][4];
+static int g_icon_ready;
+
+static int read_icon(const char *path)
+{
+    FILE *f = fopen(path, "re");
+    if (!f) return 0;
+    struct { char tag[4]; uint32_t w, h; } head;
+    unsigned char row[TILE_W][4];
+    int ok = fread(&head, sizeof head, 1, f) == 1 && !memcmp(head.tag, "NC01", 4)
+             && head.w && head.w <= TILE_W && head.h && head.h <= TILE_H;
+    for (unsigned y = 0; ok && y < head.h; y++) {
+        if (fread(row, 4, head.w, f) != head.w) { ok = 0; break; }
+        for (unsigned x = 0; x < head.w; x++) {
+            unsigned char *d = g_icon[(TILE_H - head.h) / 2 + y][(TILE_W - head.w) / 2 + x];
+            unsigned a = row[x][3];
+            for (int c = 0; c < 3; c++) d[c] = (unsigned char)((row[x][2 - c] * a + 127) / 255);
+            d[3] = (unsigned char)a;
+        }
+    }
+    fclose(f);
+    return ok;
+}
+
+static void tile_icon(void *value)
+{
+    if (!g_icon_ready || !g_ew.set_bitmap || !g_ew.create_bmp || !g_ew.lock_bmp ||
+        !g_ew.unlock_bmp || !g_ew.bitmap_class) return;
+    const uint64_t size = TILE_W | (uint64_t)TILE_H << 32;
+    unsigned char *raw = g_ew.create_bmp(0, size, 0, 1);
+    unsigned char *lk = raw ? g_ew.lock_bmp(raw, 0, 0, size, 0, 1) : NULL;
+    if (!lk) return;
+    unsigned char *px = *(unsigned char **)lk;
+    const int dx = *(int *)(lk + 8), dy = *(int *)(lk + 12);
+    const int ok = px && dx == 4 && dy >= TILE_W * 4;
+    if (ok) for (int y = 0; y < TILE_H; y++) memcpy(px + (long)y * dy, g_icon[y], sizeof g_icon[y]);
+    g_ew.unlock_bmp(lk);
+    unsigned char *o = ok ? g_ew.new_obj(g_ew.bitmap_class, 0) : NULL;
+    if (!o) return;
+    *(void **)(o + 40) = raw;
+    memcpy(o + 48, raw + 12, 4);
+    memcpy(o + 52, raw + 20, 4);
+    memcpy(o + 56, raw + 4, 8);
+    o[65] = 1;
+    g_ew.set_bitmap(value, o);
+}
+
 /* Built anew for every list: EW collects strings and objects that no live object refers to */
 static void *make_tile(void *ds, int n)
 {
@@ -108,6 +163,7 @@ static void *make_tile(void *ds, int n)
     void *value = g_ew.new_obj(g_ew.value_class, 0);
     char *tile = title && value ? g_ew.copy_tile(stock) : NULL;
     if (!tile) return NULL;
+    tile_icon(value);
     title = g_ew.share_str(title);
     *(void **)(tile + TILE_TITLE) = title;
     *(void **)(tile + TILE_IDENT) = title;
@@ -228,6 +284,11 @@ static void resolve(void *h, ew_syms_t *s)
     SYM(new_obj, "EwNewObjectIndirect");
     SYM(copy_tile, "MxBindableMenuItemData_CreateCopy");
     SYM(post, "EwPostSignal");
+    SYM(set_bitmap, "MxBindableMenuItemIndexedImageValue_OnSetBitmap");
+    SYM(create_bmp, "EwCreateBitmap");
+    SYM(lock_bmp, "EwLockBitmap");
+    SYM(unlock_bmp, "EwUnlockBitmap");
+    SYM(bitmap_class, "__vmt_ResourcesBitmap");
 #undef SYM
     if (s->ds_vmt) s->set_slot = (void **)((char *)s->ds_vmt + SET_GOT_FROM_VMT);
 }
@@ -243,6 +304,7 @@ static void *worker(void *arg)
             usleep(SETTLE_MS * 1000);
             ew_syms_t s;
             resolve(h, &s);
+            g_icon_ready = read_icon(TG_PATH_CURRENT TG_HDZERO_ASSETS "icon.rgba");
             hdz_aircraft_install(&s);
             return NULL;
         }

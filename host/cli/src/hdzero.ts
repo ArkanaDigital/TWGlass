@@ -38,5 +38,6 @@ export async function prepareHDZero(local: string, tmp: string): Promise<string>
     writeFileSync(file, data);
   }
   cpSync(local, dir, { recursive: true });
+  cpSync(join(local, "..", "analog", "view", "g3_analog_hud.h"), join(dir, "view", "g3_analog_hud.h"));
   return dir;
 }

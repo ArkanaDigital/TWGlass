@@ -30,7 +30,7 @@ the new layout have not been tested on physical goggles.
 ## HDZero FPV on Goggles 3
 
 [HDZero FPV](../mods/hdzero) is an opt-in bench experiment for firmware
-`01.00.1600` build `38460`. Keep aircraft disarmed. Both Scan Now and live
+`01.00.1600` build `38460`. Keep aircraft disarmed. Both Search and live
 view use the goggles' radio and interrupt O4 video and control. The HDZero
 viewer and the Analog service share an exclusive lock. Avoid running standalone
 radio tools during either session.
@@ -41,9 +41,26 @@ armed aircraft. These checks depend on the goggles' telemetry. A forced stop
 can interrupt O4 recovery. Verify video and control after exiting, and power-cycle
 the goggles if recovery fails.
 
-Only host tests, synthetic decoding and cross-builds have been run for this
-integration. RF reception, the goggles UI, thermal behavior, latency and O4
-recovery have not been verified on hardware.
+RAM sessions on one Goggles 3 (build `38460`) confirmed CPU / Auto reception
+from an HDZero VTX on L4 (5473 MHz) at 540p90. The original viewer centered
+the 720 × 536 picture at (600, 272). With HDZero 0.2.0, we opened the list,
+channel grid and live quick bar, checked the HUD and switched picture shapes
+on the same live feed. The goggles reported these video planes on the
+1920 × 1080 panel.
+
+| Picture shape | Video plane | Top left (x, y) |
+| --- | --- | --- |
+| 4:3 (default) | 1440 × 1080 | (240, 0) |
+| 16:9 | 1920 × 1080 | (0, 0) |
+| Native 2x | 1440 × 1072 | (240, 4) |
+
+In 4:3 all 40 samples over about 78 seconds reported lock. The decoder
+reported 90 frames/s and the viewer submitted about 72 frames/s. Newer
+frames replaced intermediate frames before submission. The HUD showed a
+left OLED warm warning at 46–47 °C during the bench session. We did not measure
+panel refresh rate or end-to-end latency. Live DSP reception, sustained
+thermal behavior and independent verification of O4 video and control
+after exit still need hardware tests.
 
 ## Multi-device web preview
 

@@ -21,7 +21,7 @@ static void *s_at(void *ds, int i) {
 static void s_set(void *self, int i) { (void)self; g_set_called++; g_set_index = i; }
 static void *f_str(const char *s) { return strdup(s); }
 static void *f_share(void *s) { return s; }
-static void *f_obj(const void *c, long a) { (void)c; (void)a; return calloc(1, 64); }
+static void *f_obj(const void *c, long a) { (void)c; (void)a; return calloc(1, 96); }
 static void *f_copy(void *t) { void *n = malloc(256); memcpy(n, t, 256); return n; }
 static void f_post(slot_t slot, void *sender) { (void)sender; if (slot.fn == g_dismiss_fn) g_posted++; }
 
@@ -66,6 +66,43 @@ static int requests(char *text, size_t n) {
     return count;
 }
 
+static unsigned char g_bmp[32], g_pixels[TILE_H][TILE_W + 1][4];
+static int g_unlocks, g_bitmaps;
+static void *bmp_new(int fmt, uint64_t size, uint64_t delay, int count) {
+    CHECK(fmt == 0 && (uint32_t)size == TILE_W && size >> 32 == TILE_H && !delay && count == 1);
+    return g_bmp;
+}
+static void *bmp_lock(void *raw, int frame, uint64_t pos, uint64_t size, int rd, int wr) {
+    static struct { void *p; int dx, dy; } lock = { g_pixels, 4, sizeof g_pixels[0] };
+    CHECK(raw == g_bmp && !frame && !pos && (uint32_t)size == TILE_W && !rd && wr);
+    return &lock;
+}
+static void bmp_unlock(void *lock) { CHECK(lock != NULL); g_unlocks++; }
+static void bmp_set(void *value, void *icon) {
+    CHECK(value && icon && *(void **)((char *)icon + 40) == g_bmp);
+    g_bitmaps++;
+}
+static void apps_icon_on_aircraft_tile(void) {
+    fresh();
+    ew_syms_t s = syms();
+    s.bitmap_class = (void *)2;
+    s.create_bmp = bmp_new; s.lock_bmp = bmp_lock; s.unlock_bmp = bmp_unlock; s.set_bitmap = bmp_set;
+    CHECK(hdz_aircraft_install(&s) == 1);
+    char file[128];
+    snprintf(file, sizeof file, "%s/icon.rgba", g_dir);
+    FILE *f = fopen(file, "wb");
+    if (!f) { fails++; return; }
+    const unsigned char icon[] = { 'N','C','0','1', 1,0,0,0, 1,0,0,0, 20,40,60,128 };
+    CHECK(fwrite(icon, 1, sizeof icon, f) == sizeof icon);
+    fclose(f);
+    g_icon_ready = read_icon(file);
+    unlink(file);
+    CHECK(g_icon_ready && at_fn()(NULL, STOCK) && g_unlocks == 1 && g_bitmaps == 1);
+    const unsigned char pixel[] = { 30,20,10,128 };
+    CHECK(!memcmp(g_pixels[(TILE_H-1)/2][(TILE_W-1)/2], pixel, 4));
+    CHECK(g_pixels[0][0][3] == 0);
+    g_icon_ready = 0;
+}
 static void adds_a_row_and_opens_the_list(void) {
     char text[64] = "";
     fresh();
@@ -142,6 +179,7 @@ int main(void) {
     sits_above_another_mods_row();
     leaves_the_menu_alone_without_a_tile_to_copy();
     opens_nothing_while_analog_has_the_radio();
+    apps_icon_on_aircraft_tile();
     snprintf(c, sizeof c, "rm -rf %s", g_dir);
     if (system(c) != 0) fails++;
     puts(fails ? "FAILED" : "ok");

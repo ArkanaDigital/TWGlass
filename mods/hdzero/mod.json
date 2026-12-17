@@ -3,9 +3,9 @@
   "sdk": "^1.0.0",
   "id": "hdzero",
   "name": "HDZero FPV",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "summary": "HDZero 5.8 GHz digital FPV receiver using the goggles' own Sparrow2 radio.",
-  "description": "Experimental receive-only HDZero viewer for DJI Goggles 3, firmware 01.00.1600 build 38460. Uses the internal radio in place of O4. Live video and latency on G3 are unverified. For bench testing only.",
+  "description": "Experimental receive-only HDZero viewer for DJI Goggles 3, firmware 01.00.1600 build 38460. Uses the internal radio in place of O4. CPU reception tested on one G3. Latency and DSP reception are unverified. Push up over video for the quick bar. For bench testing only.",
   "authors": [{ "name": "0x796935" }],
   "license": "AGPL-3.0-or-later",
   "links": {
@@ -26,6 +26,7 @@
     "preload": { "src": ["entry.c", "clip_poll.c", "stock_ui.c", "aircraft.c"] },
     "bins": {
       "channels": { "src": ["channels.c"], "use": ["ui"] },
+      "quickbar": { "src": ["quickbar.c"], "use": ["ui"] },
       "hdzero_view": {
         "src": ["view/*.c"],
         "libs": ["dl", "m"],
@@ -53,6 +54,14 @@
       "default": "Auto",
       "options": ["Auto", "Wide", "Narrow"],
       "help": "Use Narrow for 540p60 and Wide for 720p60, 540p90 or 1080p30. Auto on DSP uses a fresh scan."
+    },
+    "picture_shape": {
+      "type": "enum",
+      "label": "Picture shape",
+      "default": "4:3",
+      "options": ["4:3", "16:9", "Native 2x"],
+      "live": true,
+      "help": "4:3 fills the panel height. 16:9 fills the screen for a wide camera. Native 2x doubles 540p to 1440x1072. Larger modes fit the 4:3 window."
     },
     "osd": {
       "type": "bool",
@@ -82,18 +91,18 @@
     "hud_side": {
       "type": "enum",
       "label": "Reception HUD",
-      "default": "Center",
-      "options": ["Center", "Right", "Left", "Off"],
+      "default": "Right",
+      "options": ["Right", "Left", "Off", "Center"],
       "live": true,
-      "help": "Active antenna, channel, signal level, mode, and goggles battery. Center draws a slim single-row strip at the top or bottom edge (top center by default); hides under DJI menus."
+      "help": "Antennas, channel and reception quality beside the picture. Hides under menus and the quick bar."
     },
     "hud_vpos": {
       "type": "enum",
       "label": "HUD position",
-      "default": "Top",
-      "options": ["Top", "Middle", "Bottom"],
+      "default": "Auto",
+      "options": ["Auto", "Top", "Middle", "Bottom"],
       "live": true,
-      "help": "Top, Middle or Bottom when on the Left or Right side; with Center, Bottom moves the strip to the bottom edge."
+      "help": "Auto follows the Analog HUD layout. Choose Top, Middle or Bottom to move it."
     },
     "hud_size": {
       "type": "enum",
@@ -107,9 +116,9 @@
   "menu": [
     {
       "label": "HDZero FPV",
-      "subtitle": "Watch HDZero 5.8 GHz channels",
+      "subtitle": "Tune the HDZero radio, search the band",
       "run": "channels",
-      "page_label": "Channels",
+      "page_label": "Band and channel",
       "priority": 210,
       "icon": "assets/icon.rgba"
     }
@@ -117,12 +126,12 @@
   "page": { "status": true },
   "home": {
     "order": 26,
-    "glyph": "signal",
+    "glyph": "picture",
     "idle": "Off",
-    "hint": "Open HDZero FPV in Apps to pick a channel",
+    "hint": "In Select Aircraft, pick HDZERO",
     "card": true,
     "footer": "HDZero",
-    "pills": ["signal"],
+    "pills": ["picture"],
     "logs": [{ "label": "HDZero", "file": "hdzero.log" }]
   }
 }

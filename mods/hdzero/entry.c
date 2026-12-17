@@ -11,8 +11,6 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/file.h>
 #include <unistd.h>
 
@@ -26,7 +24,7 @@
 TG_MOD("hdzero");
 
 static const tg_host *g_host;
-static char g_lock[256], g_status[256];
+static char g_lock[256];
 
 static int view_running(void) {
     if (!g_lock[0]) return 0;
@@ -35,19 +33,6 @@ static int view_running(void) {
     int held = flock(fd, LOCK_SH | LOCK_NB) != 0;
     close(fd);
     return held;
-}
-
-static int read_hud_battery(void) {
-    if (!g_status[0]) return 0;
-    int fd = open(g_status, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return 0;
-    char buf[512];
-    ssize_t n = read(fd, buf, sizeof buf - 1);
-    close(fd);
-    if (n <= 0) return 0;
-    buf[n] = 0;
-    const char *p = strstr(buf, "hud_battery=");
-    return p ? atoi(p + 12) : 0;
 }
 
 static void *worker(void *arg) {
@@ -74,9 +59,7 @@ static void *worker(void *arg) {
             if (fcntl(ready, F_SETLK, &lk) == 0) held = idle;
             else if (held) { close(ready); return NULL; }
         }
-        const int on = view_running();
-        const int batt = on ? read_hud_battery() : 0;
-        hdz_stock_ui_set(on, batt);
+        hdz_stock_ui_set(view_running());
         usleep(250 * 1000);
     }
     return NULL;
@@ -92,7 +75,6 @@ int tg_mod_init(const tg_host *h) {
     char run[200] = "";
     if (h->path(TG_PATH_KIND_RUN, NULL, run, sizeof run) > 0) {
         snprintf(g_lock, sizeof g_lock, "%s/" TG_HDZERO_VIEW_LOCK, run);
-        snprintf(g_status, sizeof g_status, "%s/" TG_HDZERO_STATUS_FILE, run);
     }
     hdz_clip_poll_start(h);
     hdz_aircraft_start(h);

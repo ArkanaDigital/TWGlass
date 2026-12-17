@@ -11,6 +11,10 @@
 #define TG_HDZERO_READY_LOCK "hdzero/o4-idle.lock"
 #define TG_HDZERO_SCAN_FILE "scan-results.txt"
 #define TG_HDZERO_VIEWER "/mods/hdzero/bin/hdzero_view"
+#define TG_HDZERO_QUICKBAR "/mods/hdzero/bin/quickbar"
+#define TG_HDZERO_CHANNELS "/mods/hdzero/bin/channels"
+#define TG_HDZERO_CONFIRM_MS 5000
+#define TG_HDZERO_IDLE_MS 10000
 #define TG_HDZERO_ASSETS "/mods/hdzero/assets/"
 #define TG_HDZERO_DEFAULT_FREQ 5658
 #define TG_HDZERO_LINK_GRACE_MS 10000
