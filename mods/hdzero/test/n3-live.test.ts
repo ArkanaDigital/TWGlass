@@ -46,6 +46,11 @@ function bench(opts: { abi?: string; old?: boolean; noIQ?: boolean; busy?: boole
       }
       if (cmd.startsWith("mkdir ")) return ok();
       if (cmd.startsWith("sha256sum ")) return ok(opts.badHash ? "bad" : await sha256Hex(exe));
+      if (cmd.startsWith("chmod 700 ")) {
+        assert.ok(cmd.endsWith("/decode'"));
+        events.push("executable");
+        return ok();
+      }
       if (cmd.includes("&& touch 'stop'")) {
         events.push("stop");
         finish();
@@ -72,7 +77,7 @@ function bench(opts: { abi?: string; old?: boolean; noIQ?: boolean; busy?: boole
 test("N3 HDZero checks the presenter twice and waits for a new DJI heartbeat on the original channel", async () => {
   const { run, events } = bench();
   assert.deepEqual(await run(), { ...picture, live: true, channelMHz: target.hdzeroReplay.channelMHz, restoredChannel: "R3" });
-  assert.deepEqual(events, ["status", "free", "push", "status", "free", "live", "status", "status", "status", "status", "cleanup"]);
+  assert.deepEqual(events, ["status", "free", "push", "executable", "status", "free", "live", "status", "status", "status", "status", "cleanup"]);
 });
 
 test("N3 HDZero refuses incompatible firmware, missing IQ, a bad transfer or recording started during upload", async () => {
@@ -83,6 +88,7 @@ test("N3 HDZero refuses incompatible firmware, missing IQ, a bad transfer or rec
   assert.deepEqual(old.events, ["status"]);
   const broken = bench({ badHash: true }), busy = bench({ busy: true });
   await assert.rejects(broken.run, /verification failed/);
+  assert.ok(!broken.events.includes("executable"));
   await assert.rejects(busy.run, /recording/);
   for (const { events } of [broken, busy]) {
     assert.ok(!events.includes("live"));
@@ -114,7 +120,7 @@ test("Stop is session-local, idempotent and waits for DJI even without a decoded
   await Promise.all([stop(), stop()]);
   assert.deepEqual(await result, { live: false, restoredChannel: "R3", published: 0, gaps: 1 });
   await stop();
-  assert.deepEqual(events.slice(5), ["continuous", "stop", "cleared", "status", "status", "status", "status", "cleanup"]);
+  assert.deepEqual(events.slice(events.indexOf("continuous")), ["continuous", "stop", "cleared", "status", "status", "status", "status", "cleanup"]);
 });
 
 test("N3 starts the installed decoder without staging files or holding a USB shell", async () => {
