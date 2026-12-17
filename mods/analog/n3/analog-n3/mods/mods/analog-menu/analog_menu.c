@@ -167,6 +167,7 @@ typedef struct {
 typedef struct {
     int  link, armed, signal_db, temp_c, frames, uptime_s;
     int  recording;
+    int  hdz_standalone;
     char die[32];
     char air_model[48], air_sw[32], air_hw[32];
     char scan_mask[32]; /* hex, 88 bits: 11 bands x 8 channels */
@@ -204,7 +205,8 @@ enum {
     AM_RES_CLEAN_LOGS = 5, /* trigger safe internal log cleanup */
     AM_RES_SCAN_LOGS  = 6, /* rescan internal log size */
     AM_RES_SOUND_PREV = 7, /* live audio sample while scrolling pack/volume */
-    AM_RES_EXIT_HDZERO= 8  /* stop the live stream without touching Analog settings */
+    AM_RES_EXIT_HDZERO= 8, /* stop the live stream without touching Analog settings */
+    AM_RES_START_HDZERO=9  /* ask the installed receiver to start on L4 */
 };
 
 typedef struct {
@@ -928,6 +930,12 @@ void am_status_defaults(am_status_t *st)
     snprintf(st->scan_mask, sizeof st->scan_mask, "0");
 }
 
+static int am_status_flag(const char *text, const char *key, char value)
+{
+    const char *p = am_find_key(text, key);
+    return p && p[0] == value && (!p[1] || p[1] == '\n' || p[1] == '\r');
+}
+
 void am_status_parse(const char *text, am_status_t *st)
 {
     am_status_t n;
@@ -949,6 +957,10 @@ void am_status_parse(const char *text, am_status_t *st)
     am_get_int(text, "frames", &n.frames);
     am_get_int(text, "uptime_s", &n.uptime_s);
     am_get_int(text, "recording", &n.recording);
+    /* An incomplete snapshot must not turn missing fields into idle zeros. */
+    n.hdz_standalone = am_status_flag(text, "hdz_standalone", '1') &&
+                       am_status_flag(text, "link", '0') && am_status_flag(text, "armed", '0') &&
+                       am_status_flag(text, "recording", '0');
     am_get_str(text, "die", n.die, sizeof n.die);
     am_get_str(text, "air_model", n.air_model, sizeof n.air_model);
     am_get_str(text, "air_sw", n.air_sw, sizeof n.air_sw);
@@ -1012,7 +1024,7 @@ enum {
     /* System & Logs */
     R_CLEAN_LOGS, R_STATS, R_DIAG, R_SD_SAFE_INFO, R_ABOUT, R_QUICK, R_SIGNAL, R_FPS, R_TEMP,
     R_BANDWIDTH, R_PRESET, R_CLICK, R_HOLD, R_TEMPORAL,
-    R_OPEN_ANALOG, R_OPEN_HUD, R_OPEN_AUDIO, R_OPEN_DISPLAY, R_OPEN_WARNINGS
+    R_OPEN_ANALOG, R_OPEN_HUD, R_OPEN_AUDIO, R_OPEN_DISPLAY, R_OPEN_WARNINGS, R_START_HDZERO
 };
 
 /* Row kinds:
@@ -1054,7 +1066,7 @@ static const int AM_CAT_ROWS[AM_CAT_COUNT][25] = {
     { R_THEME, R_NIGHT_STOCK, R_MENU_SIDE, R_HOME_BG, R_IDLE_BG, R_BRIGHT, -1 },
     { R_DJI_WARNS, R_HIDE_CAL, -1 },
     { R_QUICK, R_SIGNAL, R_FPS, R_TEMP, R_DVR_REC, R_MODE, -1 },
-    { R_OPEN_ANALOG, R_OPEN_HUD, R_OPEN_AUDIO, R_OPEN_DISPLAY, R_OPEN_WARNINGS, -1 },
+    { R_OPEN_ANALOG, R_OPEN_HUD, R_OPEN_AUDIO, R_OPEN_DISPLAY, R_OPEN_WARNINGS, R_START_HDZERO, -1 },
     { R_STATS, R_DIAG, R_CLEAN_LOGS, -1 },
     { R_STARTUP, R_MENU_SIDE, R_THEME, R_SD_SAFE_INFO, R_ABOUT, -1 }
 };
@@ -1082,6 +1094,19 @@ static const int *am_cat_rows(int cat, int *count)
     return rows;
 }
 
+static int am_can_start_hdzero(const am_settings_t *s, const am_status_t *st)
+{
+    return !s->mode && st->hdz_standalone && !st->armed && !st->recording && !st->link &&
+           !strcmp(st->die, "Stock-O4-Digital");
+}
+
+static const int *am_visible_rows(int cat, const am_settings_t *s, const am_status_t *st, int *count)
+{
+    const int *rows = am_cat_rows(cat, count);
+    if (cat == AM_CAT_MODS && !am_can_start_hdzero(s, st)) --*count;
+    return rows;
+}
+
 typedef struct {
     const char *label;
     int kind;
@@ -1093,6 +1118,7 @@ static am_row_meta_t am_row_meta(int id, const am_settings_t *s, const am_status
     switch (id) {
     case R_OPEN_ANALOG: case R_OPEN_HUD: case R_OPEN_AUDIO: case R_OPEN_DISPLAY: case R_OPEN_WARNINGS:
         return (am_row_meta_t){ AM_CAT_NAMES[id - R_OPEN_ANALOG], AM_RK_ACTION, 0 };
+    case R_START_HDZERO:  return (am_row_meta_t){ "HDZero FPV", AM_RK_ACTION, 0 };
     case R_SIGNAL:        return (am_row_meta_t){ "Signal", AM_RK_INFO, 0 };
     case R_TEMP:          return (am_row_meta_t){ "Chip temperature", AM_RK_INFO, 0 };
     case R_FPS:           return (am_row_meta_t){ "Frame rate", AM_RK_INFO, 0 };
@@ -2114,7 +2140,7 @@ static int am_draw_rows(uint32_t *fb, int stride, const am_theme_t *t, const am_
     int sub_focused = ui->depth == AM_DEPTH_SUB;
     int base_alpha = am_clampi(t->bg_alpha + s->brightness, 150, 250);
     int count;
-    const int *rows = am_cat_rows(ui->cat, &count);
+    const int *rows = am_visible_rows(ui->cat, s, st, &count);
     int sel = am_clampi(ui->sub_row[ui->cat], 0, count-1);
     int first = am_clampi(sel - AM_SUB_VIS/2, 0, count > AM_SUB_VIS ? count - AM_SUB_VIS : 0);
     int scroll = previous >= 0 && first != am_clampi(previous - AM_SUB_VIS/2, 0,
@@ -2154,11 +2180,13 @@ static int am_draw_rows(uint32_t *fb, int stride, const am_theme_t *t, const am_
             static const char *const subtitle[] = {
                 "Band, picture and recording", "Signal display and placement",
                 "Volume, feedback and sound pack", "Theme, opacity and wallpapers",
-                "DJI tones and calibration notice"
+                "DJI tones and calibration notice", "L4 · 540p60 Narrow · CPU"
             };
             am_label(fb,stride,left,cy-17,m.label,3,label,sub.w-115);
-            am_label(fb,stride,left,cy+19,subtitle[i],2,solid ? data : t->quiet,sub.w-115);
-            am_center(fb,stride,right-8,cy,s->menu_side ? "‹" : "›",3,label);
+            const char *hint = id == R_START_HDZERO && ui->confirm_until ?
+                               "DJI video and control will stop" : subtitle[i];
+            am_label(fb,stride,left,cy+19,hint,2,solid ? data : t->quiet,sub.w-115);
+            if (id != R_START_HDZERO) am_center(fb,stride,right-8,cy,s->menu_side ? "‹" : "›",3,label);
             continue;
         }
         if (id == R_QUICK) {
@@ -2683,6 +2711,7 @@ static int am_confirm(am_ui_t *ui, int id, long ms)
         return 1;
     }
     am_toast(ui, ui->hdzero ? "Press OK again to exit HDZero" :
+                 id == R_START_HDZERO ? "Bench only. Disarmed? OK to start" :
                  id == R_MODE ? "Press OK again to exit Analog" :
                  id == R_SEARCH ? "Search interrupts video. Press OK again" :
                  "Press OK again to clear internal logs");
@@ -2725,6 +2754,8 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
     int was_quick = ui->quick;
     am_expire(ui, now_ms);
     if (was_quick && !ui->quick) return ui->direct ? AM_RES_CLOSE : AM_RES_NONE;
+    if (ui->confirm_until && ui->confirm_id == R_START_HDZERO && !am_can_start_hdzero(s, st))
+        return AM_RES_CLOSE;
     if (key != TG_KEY_OK_CODE) {
         ui->confirm_until = 0;
         ui->toast[0] = 0;
@@ -2754,7 +2785,7 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
             else return AM_RES_NONE;
         } else {
             int n;
-            const int *list = am_cat_rows(ui->cat, &n);
+            const int *list = am_visible_rows(ui->cat, s, st, &n);
             int row = list[am_clampi(ui->sub_row[ui->cat], 0, n-1)];
             int kind = am_row_meta(row, s, st).kind;
             if (kind == AM_RK_TOGGLE) {
@@ -2766,6 +2797,7 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
                 key = key == TG_KEY_RIGHT_CODE ? TG_KEY_DOWN_CODE : TG_KEY_UP_CODE;
             } else if (kind != AM_RK_SLIDER && !(am_inline_choice(row) && kind == AM_RK_CHOICE)) {
                 if (!inward) key = TG_KEY_BACK_CODE;
+                else if (row == R_START_HDZERO) return AM_RES_NONE;
                 else if (ui->cat == AM_CAT_MODS || kind == AM_RK_CHOICE || row == R_QUICK || row == R_CH_GRID || row == R_STATS)
                     key = TG_KEY_OK_CODE;
                 else return AM_RES_NONE;
@@ -2902,7 +2934,7 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
     }
 
     int count = 0;
-    const int *rows = am_cat_rows(ui->cat, &count);
+    const int *rows = am_visible_rows(ui->cat, s, st, &count);
     int sel = am_clampi(ui->sub_row[ui->cat], 0, count - 1);
     int id = quick_id >= 0 ? quick_id : rows[sel];
 
@@ -2989,6 +3021,8 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
             case R_QUICK:
                 am_open_channels(ui, s, s->mode, now_ms);
                 return AM_RES_NONE;
+            case R_START_HDZERO:
+                return am_confirm(ui, id, now_ms) ? AM_RES_START_HDZERO : AM_RES_NONE;
             case R_MODE:
                 if (st->armed) {
                     ui->confirm_until = 0;
@@ -3609,13 +3643,15 @@ static void am_handle_result(int r)
 {
     /* A web start/stop can race the one-second status refresh. Never send
      * a command or persist a channel from the previous receiver. */
-    if (r == AM_RES_EXIT_HDZERO || r == AM_RES_APPLY || r == AM_RES_APPLY_CLOSE) {
+    if (r == AM_RES_START_HDZERO || r == AM_RES_EXIT_HDZERO || r == AM_RES_APPLY || r == AM_RES_APPLY_CLOSE) {
         am_status_t st = {0};
         am_read_status(&st);
         if (g_ui.hdzero != am_hdzero(&st)) {
             unlink(AM_FLAG_ON);
             return;
         }
+        if (r == AM_RES_START_HDZERO && am_can_start_hdzero(&g_set, &st) && !am_live_analog_active())
+            am_append_cmd("hdzero-start");
         if (r == AM_RES_EXIT_HDZERO && !st.armed) am_append_cmd("set-mode digital");
     }
     if (r == AM_RES_SOUND_PREV) {
@@ -3627,7 +3663,7 @@ static void am_handle_result(int r)
         int k = g_ui.tick_kind - 1; /* 0 move, 1 confirm, 2 back */
         g_sound_tick(k);
     }
-    if (r == AM_RES_CLOSE || r == AM_RES_EXIT_HDZERO) {
+    if (r == AM_RES_CLOSE || r == AM_RES_EXIT_HDZERO || r == AM_RES_START_HDZERO) {
         unlink(AM_FLAG_ON);
         am_log("back -> close");
     } else if (r == AM_RES_THEME_PREV) {
@@ -4003,7 +4039,8 @@ static void *am_worker(void *arg)
             pthread_mutex_unlock(&g_state_mtx);
             am_read_status(&next_st);
             pthread_mutex_lock(&g_state_mtx);
-            if (next_st.link != g_st.link || next_st.armed != g_st.armed ||
+            if (am_can_start_hdzero(&g_set, &next_st) != am_can_start_hdzero(&g_set, &g_st) ||
+                next_st.link != g_st.link || next_st.armed != g_st.armed ||
                 next_st.recording != g_st.recording || next_st.signal_db != g_st.signal_db ||
                 next_st.temp_c != g_st.temp_c || strcmp(next_st.scan_mask, g_st.scan_mask) != 0 ||
                 (g_ui.cat == AM_CAT_HOME && (next_st.fps != g_st.fps || next_st.has_perf != g_st.has_perf)) ||
@@ -4023,7 +4060,8 @@ static void *am_worker(void *arg)
                 g_menu_rev++;
             }
             /* The newly tuned channel can arrive after the first video frame. */
-            if (g_ui.hdzero != am_hdzero(&next_st)) {
+            if (g_ui.hdzero != am_hdzero(&next_st) ||
+                (g_ui.confirm_until && g_ui.confirm_id == R_START_HDZERO && !am_can_start_hdzero(&g_set, &next_st))) {
                 unlink(AM_FLAG_ON);
                 on = g_on = 0;
             } else if ((g_ui.scan_running || g_ui.channel_panel) && next_st.link &&
@@ -4092,7 +4130,8 @@ static void *am_worker(void *arg)
                     g_menu_rev++;
                     pthread_mutex_unlock(&g_state_mtx);
                     am_handle_result(r);
-                    if (r == AM_RES_CLOSE || r == AM_RES_APPLY_CLOSE || r == AM_RES_EXIT_HDZERO) {
+                    if (r == AM_RES_CLOSE || r == AM_RES_APPLY_CLOSE ||
+                        r == AM_RES_EXIT_HDZERO || r == AM_RES_START_HDZERO) {
                         on = g_on = 0;
                         break;
                     }

@@ -141,6 +141,11 @@ async function rceRun(root: (command: string) => Promise<RootReply>, command: st
 
 async function stopRuntime(dev: AnalogDevice, root: (command: string) => Promise<RootReply>, settleMs = 5500) {
   const st = await dev.sh(`cat ${shq(cfg.status)} 2>/dev/null`).catch(() => ({ out: "" }));
+  if (/^die=Sparrow2-HDZero-RX$/m.test(st.out)) {
+    const current = await readAnalogStatus(dev);
+    if (current.switching || (current.running && current.status.die === "Sparrow2-HDZero-RX"))
+      throw new Error("Exit HDZero and wait for DJI mode before changing the receiver.");
+  }
   if (!st.out.includes("version=")) return;
   if (/(^|\n)link=1(\n|$)/.test(st.out)) {
     await dev.sh(`printf 'set-mode digital\\n' >> ${shq(cfg.commands)}`).catch(() => {});

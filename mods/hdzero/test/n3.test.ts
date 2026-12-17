@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { hdZeroArchive, n3HDZeroSources } from "../../../host/cli/src/hdzero.ts";
@@ -22,13 +22,17 @@ function compiler() {
   if (spawnSync("cc", ["-x", "c", "-fsyntax-only", "-"], { input }).status === 0) return ["cc"];
 }
 
-async function buildDecoder(tmp: string, [cc, ...flags]: string[], short = false) {
+async function buildDecoder(tmp: string, [cc, ...flags]: string[], mode: "normal" | "short" | "standalone" = "normal") {
   const bin = join(tmp, "decode"), video = join(tmp, "shm");
-  const fifo = join(tmp, "iqp"), commands = join(tmp, "analog.cmd");
+  // The standalone receiver must work even when neither controller path can be created.
+  const control = mode === "standalone" ? join(tmp, "missing") : tmp;
+  const fifo = join(control, "iqp"), commands = join(control, "analog.cmd");
+  const short = mode === "short";
   const src = await n3HDZeroSources(fileURLToPath(new URL("..", import.meta.url)), tmp);
   const local = src.filter(s => !/^-DN3_(ANALOG_VIDEO|IQP_FIFO|COMMANDS|SETUP_MS)=/.test(s) &&
     !(short && s.startsWith("-DN3_BENCH_MS=")));
   if (short) local.push("-DN3_BENCH_MS=300");
+  if (mode === "standalone") local.push(`-DN3_RECEIVER_EXE=${JSON.stringify(bin)}`, join(tmp, "hdzero/test/n3-live.c"));
   execFileSync(cc, [...flags, "-O2", "-std=gnu11", ...local, "-DN3_SETUP_MS=1000",
     `-DN3_IQP_FIFO=${JSON.stringify(fifo)}`, `-DN3_COMMANDS=${JSON.stringify(commands)}`,
     `-DN3_ANALOG_VIDEO=${JSON.stringify(video)}`, "-pthread", "-lm", "-o", bin]);
@@ -77,7 +81,7 @@ linuxC.test("N3 HDZero replays a symbol frame and rejects invalid recordings wit
   const tmp = tmpDir("tg-hdz-n3-");
   try {
     const [cc, ...flags] = tool;
-    const { bin, video, fifo, commands, startLive } = await buildDecoder(tmp, tool, true);
+    const { bin, video, fifo, commands, startLive } = await buildDecoder(tmp, tool, "short");
     const input = join(tmp, "recording");
     const preview = join(tmp, "preview.nv12");
     function run(data: Buffer, status: number, args = ["wide", "s2sym", "27000000"]) {
@@ -276,6 +280,41 @@ linuxC.test("N3 HDZero replays a symbol frame and rejects invalid recordings wit
 });
 
 const synthetic = process.env.HDZ_TEST_540P60;
+linuxC.test("N3 standalone receiver re-execs the decoder over a private pipe and reaps it on EOF or failure", {
+  skip: existsSync(hdZeroArchive) ? false : "needs the receiver archive cached by an HDZero build",
+}, async t => {
+  const tool = compiler();
+  if (!tool) return t.skip("needs clang or cc with __builtin_shufflevector");
+  const tmp = tmpDir("tg-hdz-onboard-");
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const { bin, video, fifo, commands } = await buildDecoder(tmp, tool, "standalone");
+  function run(input: string, expected: number, timeout = 3000) {
+    const r = spawnSync(bin, [input], { cwd: tmp, encoding: "utf8", timeout });
+    assert.equal(r.status, expected, r.stderr || String(r.error));
+    for (const path of [video, fifo, commands, join(tmp, targets.zv300.hdzeroReplay.stopFile)]) {
+      assert.equal(existsSync(path), false, path);
+    }
+    return r;
+  }
+  assert.match(run("--empty", 1).stderr, /no local IQ stream/);
+  assert.equal(JSON.parse(run("--malformed", 1).stdout).packets, 0);
+  assert.equal(JSON.parse(run("--stall", 1).stdout).packets, 1);
+  const silent = JSON.parse(run("--silent", 2).stdout);
+  assert.deepEqual([silent.packets, silent.frames, silent.published, silent.locked], [1, 0, 0, false]);
+
+  await t.test("publishes 540p60 beyond ten seconds and releases the presenter on writer close", {
+    skip: synthetic ? false : "set HDZ_TEST_540P60 to a generated 15.36 MS/s CS16 test card (at least 205 ms)",
+  }, () => {
+    assert.ok(synthetic && existsSync(synthetic), "missing synthetic test card");
+    const live = JSON.parse(run(resolve(synthetic), 0, 18_000).stdout);
+    assert.equal(live.mode, "540p60");
+    assert.ok(live.decode_ms > 8000 && live.packets >= 36 * 384);
+    assert.ok(live.gaps >= 35 && live.frames >= 200);
+    assert.equal(live.published, live.frames);
+    assert.equal(live.stopped, undefined);
+  });
+});
+
 linuxC.test("N3 HDZero publishes synthetic 540p60 through the live FIFO across a packet gap", {
   skip: synthetic ? false : "set HDZ_TEST_540P60 to a generated 15.36 MS/s CS16 test card (at least 205 ms)",
 }, async t => {
@@ -358,7 +397,7 @@ linuxC.test("N3 streams Sparrow2 symbols across counter wrap, loss and explicit 
   if (!tool) return t.skip("needs clang or cc with __builtin_shufflevector");
   const tmp = tmpDir("tg-hdz-s2-");
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
-  const { bin, video } = await buildDecoder(tmp, tool, true);
+  const { bin, video } = await buildDecoder(tmp, tool, "short");
   const wide = ["wide", "s2sym", "27000000", "-", "-", "--panel"];
   const narrow = ["narrow", "s2sym", "17000000", "-", "-", "--panel"];
   function stream(input: Buffer, status: number, args = wide) {

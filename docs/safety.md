@@ -361,21 +361,30 @@ operation nor glass-to-glass latency has been validated on the N3.
 
 ### N3 HDZero continuous receiver
 
-The beta web app offers a separate N3 receiver with HDZero bench support.
-Installing it uses the Analog installer and preserves the boot preference.
-The web app and CLI check idle status and display availability, stage
-the verified decoder temporarily and check the return to DJI on the
-original channel. The hardware observations below cover short runs only.
+The optional HDZero receiver includes its CPU decoder in the N3 receiver
+executable. Its installer file list matches Analog. On **Left → Mods →
+HDZero FPV**, two **OK** presses confirm a disarmed bench session. The
+receiver starts its own decoder with a private pipe. Only this child owns
+the HDZero picture. The web app can send the same request, then disconnect.
+**Back → OK → OK** or the web **Stop HDZero** command ends the stream.
+The receiver closes the pipe, waits for the child and requests DJI mode.
+It stops on two seconds without transfer progress. The decoder stops
+after 250 ms without input and clears stale pictures even if IQ continues.
 
-**Continuous mode needs hardware verification.** Keep USB connected during
-the [N3 bench session](../mods/hdzero/README.md#n3-live-receiver-bench-test)
-and through the restore check. Stop with **Stop HDZero**, **Back → OK → OK**
-on N3, or Ctrl+C in the continuous CLI session. The receiver stops after
-two seconds without progress. The decoder stops after 250 ms without
-input. If samples continue but pictures stop, it releases the stale
-picture after 250 ms. The eight-second CLI diagnostic remains available.
+**Hardware verification pending.** Check motion with USB disconnected and
+verify DJI video and control on exit. The prior hardware runs below cover
+short USB tests only. The [USB diagnostics](../mods/hdzero/README.md#n3-live-receiver-bench-test)
+still stage a temporary decoder, need USB through the restore check and
+verify the original channel.
 
-A Linux host test repeated a 540p60 test card with one sequence gap per
+A Linux test substituted a synthetic IQ44 sender for the radio and ran the
+standalone decoder through its private pipe. A new 540p60 frame reached
+SHM3 after 10.5 seconds. Closing the sender released the presenter and
+the parent collected the child. The test also covers empty, malformed,
+stalled and silent input. An ARM64 emulator verified that the Android
+binary rejects an empty pipe.
+
+A separate Linux host test repeated a 540p60 test card with one sequence gap per
 rewind. In a longer run the sender waited for a new SHM3 frame after
 125 seconds before requesting Stop. The decoder submitted 5,004 pictures
 from 160,135 packets with 417 deliberate gaps. The sender paced each pass

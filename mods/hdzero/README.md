@@ -6,7 +6,7 @@ confirmed CPU and DSP reception at 540p90 on L4. We also confirmed 540p60
 Narrow on the installed CPU receiver. The first supported Lowband channel
 is L4 (5473 MHz). L1 through L3 are below the receiver range. Keep aircraft
 disarmed. Scanning and viewing interrupt the DJI video and control links.
-For Goggles N3, see the separate [USB bench receiver](#n3-live-receiver-bench-test).
+For Goggles N3, see the separate [standalone bench receiver](#n3-live-receiver-bench-test).
 
 ## Build
 
@@ -160,7 +160,10 @@ for throughput and the limits of the current Analog radio path.
 See [N3 HDZero handover and bench checklist](../../docs/hdzero-n3-backlog.md).
 In the web app select **Goggles N3 → Connect → Mods**. Select **Include HDZero
 with Analog FPV** and choose **Install Analog + HDZero** or **Add HDZero**.
-This replaces the shared receiver. The decoder runs only on request over USB.
+This replaces the shared receiver. The combined build includes the decoder
+inside the receiver executable and uses the same installer file list.
+Finish the install and start the mods before unplugging USB. For the menu
+to be available after a reboot, check **Start at power-on**.
 To switch back, clear the checkbox and choose **Keep Analog only**.
 
 **Bench only.** This interrupts DJI video and control. Verify disarm yourself
@@ -169,11 +172,18 @@ pictures from a live transmitter still need N3 hardware tests.
 
 1. Leave the N3 idle in DJI mode. Set the transmitter to **L4 (5473 MHz),
    540p60 Narrow**. Live reception uses the CPU. The Analog DSP handles FM.
-2. Choose **Start HDZero**. Keep the USB session open. There is no fixed
-   eight-second limit on this session.
-3. Choose **Stop HDZero** or press **Back → OK → OK** on the goggles.
-   Press **Back** again to cancel the dialog. Wait for the app to verify
-   DJI mode and the original channel before disconnecting USB.
+2. From the DJI wallpaper, press **Left → Mods → HDZero FPV**. Press **OK**
+   twice after checking disarm. The receiver runs until you exit or the
+   stream fails. It has no computer or external USB dependency.
+   **Start HDZero** in the web app sends the same request. Its acknowledgement
+   confirms a session, not a picture. Check the goggles for moving video.
+3. Press **Back → OK → OK** on the goggles or choose **Stop HDZero** in the
+   web app. A second **Back** cancels the dialog. Verify DJI video and control
+   before relying on them.
+
+**USB test** in the app and both CLI live diagnostics below still use a
+temporary decoder. Keep USB connected until they finish checking the
+original DJI channel.
 
 With the NDK and ARM embedded GCC available, build both sides offline with
 `./tg dev n3-hdzero --receiver`. This produces the decoder and a separate

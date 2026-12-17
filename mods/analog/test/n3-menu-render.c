@@ -94,7 +94,7 @@ static void check_moves(void) {
     static uint32_t full[AM_FRAME_W * AM_FRAME_H];
     for (int cat = 0; cat < AM_CAT_COUNT; ++cat) {
         int n;
-        am_cat_rows(cat, &n);
+        am_visible_rows(cat, &settings, &status, &n);
         for (int side = 0; side < 2; ++side) {
             settings.menu_side = side;
             am_ui_t ui = { .cat = cat, .depth = AM_DEPTH_SUB };
@@ -184,7 +184,17 @@ int main(int argc, char **argv) {
             return fwrite(frame, sizeof frame, 1, stdout) != 1;
         }
     }
-    if (verify) check_moves();
+    if (verify) {
+        check_moves();
+        settings.mode = 0;
+        am_status_parse("die=Stock-O4-Digital\nhdz_standalone=1\nlink=0\narmed=0\nrecording=0\n", &status);
+        am_ui_t start = scene("mods");
+        start.sub_row[start.cat] = row(AM_CAT_MODS, R_START_HDZERO);
+        check(start);
+        assert(am_input(&start, &settings, &status, TG_KEY_OK_CODE, am_now_ms(), 1) == AM_RES_NONE);
+        assert(start.confirm_until && am_text_w(start.toast, 2) <= AM_SUB_W - 56);
+        check(start);
+    }
     if (benchmark) {
         bench("move", scene("analog"));
         bench("scroll", scene("analog"));

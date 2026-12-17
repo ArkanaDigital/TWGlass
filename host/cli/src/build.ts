@@ -124,7 +124,7 @@ export async function buildN3HDZero(root: string, receiver = false) {
       "-Wl,--build-id=none", ...args, "-lm", "-o", dst]);
     run(tc.strip, ["--strip-all", dst]);
     checkElf(tc.readelf, dst, basename(dst));
-    if (receiver) buildN3Analog(root, ndk, join(dirname(dst), "hdzero-receiver"), true);
+    if (receiver) buildN3Analog(root, ndk, join(dirname(dst), "hdzero-receiver"), args);
     return dst;
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -221,7 +221,7 @@ const sha256Of = (data: Uint8Array) => createHash("sha256").update(data).digest(
 
 /** Build the N3 Analog (analog-n3) runtime for the N3 web installer. Nothing here enters a G3
  * or G2 bundle: it is served under the site's bundle/n3-analog/ to the N3 page only. */
-export function buildN3Analog(root: string, ndk: string, dstDir: string, benchIQ = false): N3AnalogManifest {
+export function buildN3Analog(root: string, ndk: string, dstDir: string, decoder?: string[]): N3AnalogManifest {
   const src = join(root, "mods/analog/n3/analog-n3");
   const tmp = join(root, "out/build/n3-analog");
   const arm = findArmGcc();
@@ -232,7 +232,7 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, benchIQ
   const cfg = targets.zv300.analog.n3Analog;
   const replay = targets.zv300.hdzeroReplay;
   // Leave normal N3 Analog builds untouched. The IQ source is for a bench receiver only.
-  const iqp = benchIQ ? [
+  const iqp = decoder ? [
     "-DN3_HDZERO_IQP", "-I", join(root, "mods/hdzero/n3"),
     `-DN3_IQP_FIFO=${JSON.stringify(replay.fifo)}`, `-DN3_CHANNEL_MHZ=${replay.channelMHz}`,
     `-DN3_SETUP_MS=${replay.setupMs}`, `-DN3_BENCH_MS=${targets.zv300.analog.decoder.panel.benchMs}`,
@@ -279,10 +279,17 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, benchIQ
   };
   const daemon = freestanding("s2_sdr_daemon", [
     ...iqp,
-    "-mcpu=cortex-a53", "-mno-outline-atomics", "-O3", "-Wall", "-Wextra", "-fno-stack-protector", "-ffreestanding",
-    "-fno-builtin", "-nostdlib", "-static", "-Wl,--build-id=none", "-Wl,-z,noseparate-code", "-Wl,-z,max-page-size=4096",
+    "-mcpu=cortex-a53", "-mno-outline-atomics", "-O3", "-Wall", "-Wextra",
+    // The optional receiver reuses its own ELF for the decoder child. The
+    // stock Analog target stays freestanding and has no decoder dependency.
+    ...(decoder ? ["-fstack-protector-strong"] : ["-fno-stack-protector", "-ffreestanding", "-fno-builtin", "-nostdlib"]), "-static", "-Wl,--build-id=none",
+    "-Wl,-z,noseparate-code", "-Wl,-z,max-page-size=4096",
     join(src, "sdr/s2_sdr_daemon.c"), join(src, "sdr/cvbs/cvbs.c"), join(src, "sdr/cvbs/cvbs_sync.c"),
     join(src, "sdr/cvbs/cvbs_line.c"), join(src, "sdr/cvbs/cvbs_field.c"),
+    ...(decoder ? [
+      "-ffp-contract=fast", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", "-s",
+      "-DN3_RECEIVER_EXE=" + JSON.stringify(cfg.vendorDir + "/s2_sdr_daemon"), ...decoder, "-lm",
+    ] : []),
   ]);
   const usb3 = freestanding("s2_usb3_ctl", [
     "-mcpu=cortex-a53", "-O2", "-Wall", "-Wextra", "-fno-stack-protector", "-nostdlib", "-nostdinc", "-fno-builtin",

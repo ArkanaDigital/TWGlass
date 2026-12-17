@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sha256Hex } from "#core/bundle.ts";
 import { targets } from "#core/targets.ts";
-import { runN3HDZeroLive } from "../web/n3.ts";
+import { runN3HDZeroLive, startN3HDZero } from "../web/n3.ts";
 
 const target = targets.zv300;
 const exe = Uint8Array.of(1, 2, 3);
@@ -15,7 +15,7 @@ function bench(opts: { abi?: string; old?: boolean; noIQ?: boolean; busy?: boole
   const events: string[] = [];
   let finish!: () => void;
   const stopped = new Promise<void>(resolve => { finish = resolve; });
-  let uploaded = false, reads = 0;
+  let uploaded = false, reads = 0, local = false;
   const dev = {
     async push(path: string, data: Uint8Array, mode?: number) {
       assert.ok(path.startsWith(target.analog.decoder.prefix) && path.endsWith("/decode"));
@@ -33,11 +33,17 @@ function bench(opts: { abi?: string; old?: boolean; noIQ?: boolean; busy?: boole
         // First the wrong channel, then two identical heartbeats back on R3.
         const i = reads++;
         events.push("status");
-        return ok((opts.old ? "" : "hdz_continuous=1\n") + `hdz_iqp=${opts.noIQ ? 0 : 1}\ndie=Stock-O4-Digital\nlink=0\narmed=0\nrecording=${+(uploaded && !!opts.busy)}\n` +
+        if (local) return ok("hdz_onboard=1\ndie=Sparrow2-HDZero-RX\n");
+        return ok((opts.old ? "" : "hdz_continuous=1\nhdz_standalone=1\n") + `hdz_iqp=${opts.noIQ ? 0 : 1}\ndie=Stock-O4-Digital\nlink=0\narmed=0\nrecording=${+(uploaded && !!opts.busy)}\n` +
           `tuned_band=4\ntuned_ch=${i === 2 ? 1 : 3}\nuptime_s=${i === 4 ? 3 : i}\n`);
       }
       if (cmd.startsWith("if test -d ")) return ok("0");
       if (cmd.startsWith("for f in ")) { events.push("free"); return ok(); }
+      if (cmd.startsWith("test -f ") && cmd.includes("'hdzero-start' >> ")) {
+        events.push("start");
+        local = true;
+        return ok();
+      }
       if (cmd.startsWith("mkdir ")) return ok();
       if (cmd.startsWith("sha256sum ")) return ok(opts.badHash ? "bad" : await sha256Hex(exe));
       if (cmd.includes("&& touch 'stop'")) {
@@ -60,7 +66,7 @@ function bench(opts: { abi?: string; old?: boolean; noIQ?: boolean; busy?: boole
   };
   const continuous = (onStop: (stop: (() => Promise<void>) | undefined) => void) =>
     runN3HDZeroLive(dev, exe, { onStop });
-  return { run: () => runN3HDZeroLive(dev, exe), continuous, events };
+  return { run: () => runN3HDZeroLive(dev, exe), start: () => startN3HDZero(dev), continuous, events };
 }
 
 test("N3 HDZero checks the presenter twice and waits for a new DJI heartbeat on the original channel", async () => {
@@ -109,4 +115,12 @@ test("Stop is session-local, idempotent and waits for DJI even without a decoded
   assert.deepEqual(await result, { live: false, restoredChannel: "R3", published: 0, gaps: 1 });
   await stop();
   assert.deepEqual(events.slice(5), ["continuous", "stop", "cleared", "status", "status", "status", "status", "cleanup"]);
+});
+
+test("N3 starts the installed decoder without staging files or holding a USB shell", async () => {
+  const current = bench(), old = bench({ old: true });
+  await current.start();
+  assert.deepEqual(current.events, ["status", "free", "start", "status"]);
+  await assert.rejects(old.start, /Update the N3/);
+  assert.deepEqual(old.events, ["status"]);
 });

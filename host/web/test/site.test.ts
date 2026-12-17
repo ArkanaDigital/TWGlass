@@ -70,6 +70,10 @@ test("built site: N3 Analog and the HDZero bench receiver have separate verified
   };
   const analog = receiver(n3Analog);
   const bench = validateHDZeroManifest(receiver(hdzeroReplay), analog);
+  const standalone = read(hdzeroReplay.bundle + "/s2_sdr_daemon");
+  assert.ok(standalone.includes("--hdzero-input"));
+  assert.ok(standalone.includes("hdzero-start"));
+  assert.ok(!read(n3Analog.bundle + "/s2_sdr_daemon").includes("--hdzero-input"));
   assert.ok(!("decoder" in analog));
   assert.ok(!existsSync(join(SITE, n3Analog.bundle, "hdzero-decode")));
   assert.ok("decoder" in bench);

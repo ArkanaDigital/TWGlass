@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* Time a recording before replay, or consume IQP from stdin or the N3 daemon. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
 #include <math.h>
@@ -400,11 +404,65 @@ static FILE *open_live(struct stat *created) {
     return NULL;
 }
 
+#ifdef N3_RECEIVER_EXE
+#include <spawn.h>
+#include <sys/wait.h>
+
+// Re-exec the installed receiver with a private, one-way IQ pipe. Nothing
+// from the command journal becomes an argument or executable path.
+int hdz_start_decoder(int *pid) {
+    int fds[2];
+    if (pipe2(fds, O_CLOEXEC)) return -1;
+    posix_spawn_file_actions_t actions;
+    int rc = posix_spawn_file_actions_init(&actions);
+    if (!rc) {
+        char *const args[] = { N3_RECEIVER_EXE, "--hdzero-input", NULL };
+        char *const env[] = { NULL };
+        rc = fds[0] == STDIN_FILENO || fcntl(fds[1], F_SETFL, O_NONBLOCK) < 0 ||
+             posix_spawn_file_actions_adddup2(&actions, fds[0], STDIN_FILENO) ||
+             posix_spawn(pid, args[0], &actions, NULL, args, env);
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    close(fds[0]);
+    if (!rc) return fds[1];
+    close(fds[1]);
+    return -1;
+}
+
+// EOF is the normal stop signal. Never block DJI recovery on a stuck child.
+int hdz_finish_decoder(int pid) {
+    int status;
+    for (unsigned i = 0; i < 2 * N3_IDLE_MS; i += 10) {
+        int rc = waitpid(pid, &status, WNOHANG);
+        if (rc == pid) return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+        if (rc < 0 && errno != EINTR) return -1;
+        if (i == N3_IDLE_MS) kill(pid, SIGTERM);
+        usleep(10000);
+    }
+    kill(pid, SIGKILL);
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    return -1;
+}
+
+extern int c_main(int argc, char **argv);
+#endif
+
 int main(int argc, char **argv) {
+#ifdef N3_RECEIVER_EXE
+    if (argc != 2 || strcmp(argv[1], "--hdzero-input")) return c_main(argc, argv);
+    struct stat st;
+    struct pollfd source = { .fd = STDIN_FILENO, .events = POLLIN };
+    if (fstat(STDIN_FILENO, &st) || !S_ISFIFO(st.st_mode) ||
+        poll(&source, 1, N3_SETUP_MS) <= 0 || !(source.revents & POLLIN))
+        return fail("no local IQ stream");
+    const int onboard = 1;
+#else
+    const int onboard = 0;
+#endif
     continuous = argc == 3 && !strcmp(argv[1], "--live") && !strcmp(argv[2], "--continuous");
     int live = continuous || (argc == 2 && !strcmp(argv[1], "--live"));
     char *live_args[] = { argv[0], "narrow", "iqp", "15360000", "-", "-", "--panel", NULL };
-    if (live) {
+    if (live || onboard) {
         argc = sizeof live_args / sizeof live_args[0] - 1;
         argv = live_args;
     }
@@ -466,10 +524,10 @@ int main(int argc, char **argv) {
     // DJI's services keep the N3's four cores busy. At nice 0 the decoder fell
     // behind the sample clock in some sessions and never caught up (bench
     // 2026-12-17); the threads started below inherit the level Analog uses.
-    if (live) setpriority(PRIO_PROCESS, 0, -15);
+    if (live || onboard) setpriority(PRIO_PROCESS, 0, -15);
     decoder_start(&r.worker);
     double start = now_ms();
-    if (stream && !continuous && fmt == IQP) r.deadline = hdz_mono_us() + N3_BENCH_MS * 1000u;
+    if (stream && !continuous && !onboard && fmt == IQP) r.deadline = hdz_mono_us() + N3_BENCH_MS * 1000u;
     int invalid = replay(in, bytes, fmt, rate, band, &r, &status);
     double elapsed = now_ms() - start;
     // Closing the presenter clears last_picture. A frame from before a loss

@@ -56,6 +56,7 @@ typedef unsigned long      size_t;
 static int g_hdz_fifo = -1;
 static int g_hdz_drop;
 static u32 g_hdz_capacity, g_hdz_offset;
+static int g_hdz_onboard;
 static u32 g_hdz_why[4], g_hdz_skipped; /* gap causes the radio reports per epoch; packets a full pipe cost */
 static s64 g_hdz_wrote;                 /* what the pipe write that ended the stream returned */
 static u32 g_hdz_used;                  /* bytes waiting in the pipe at that write */
@@ -1745,8 +1746,11 @@ static void write_analog_status_now(int link, s32 signal_db, u32 frames, u32 upt
     p = buf_str(p, "recording="); p = buf_u64(p, (u64)(__atomic_load_n(&g_dvr_recording, __ATOMIC_ACQUIRE) ? 1 : 0)); p = buf_str(p, "\n");
     const char *die = rf_hk ? "Sparrow2-Analog-RX\n" : "Stock-O4-Digital\n";
 #ifdef N3_HDZERO_IQP
-    p = buf_str(p, "hdz_iqp=1\nhdz_continuous=1\n");
-    if (__atomic_load_n(&g_hdz_fifo, __ATOMIC_ACQUIRE) >= 0) die = "Sparrow2-HDZero-RX\n";
+    p = buf_str(p, "hdz_iqp=1\nhdz_continuous=1\nhdz_standalone=1\n");
+    if (__atomic_load_n(&g_hdz_fifo, __ATOMIC_ACQUIRE) >= 0) {
+        die = "Sparrow2-HDZero-RX\n";
+        if (__atomic_load_n(&g_hdz_onboard, __ATOMIC_RELAXED)) p = buf_str(p, "hdz_onboard=1\n");
+    }
 #endif
     p = buf_str(p, "die=");       p = buf_str(p, die);
     p = buf_str(p, "air_model=Sparrow2-Internal-SDR\n");
@@ -4865,10 +4869,12 @@ static void hdz_log(const char *stage, u64 a, s64 b)
     out_str(line);
 }
 
-static void hdz_live(sdr_cmd_cursor *cursor, u64 t_start, u32 frames, int continuous)
+extern int hdz_start_decoder(int *pid);
+extern int hdz_finish_decoder(int pid);
+
+static void hdz_live(sdr_cmd_cursor *cursor, u64 t_start, u32 frames, int continuous, int onboard)
 {
-    int fifo = hdz_fifo_open();
-    if (fifo < 0) { hdz_log("no reader fifo", 0, fifo); return; }
+    int child = -1;
     int journal = (int)sys_open(PATH_ANALOG_CMD, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0);
     struct hdz_stat st;
     const u32 nf = mhz_to_nf(N3_CHANNEL_MHZ);
@@ -4876,14 +4882,21 @@ static void hdz_live(sdr_cmd_cursor *cursor, u64 t_start, u32 frames, int contin
         __atomic_load_n(&g_dvr_recording, __ATOMIC_ACQUIRE) || __atomic_load_n(&g_dvr_want, __ATOMIC_ACQUIRE) ||
         __atomic_load_n(&g_bb_active, __ATOMIC_ACQUIRE) || !__atomic_load_n(&g_bb_paused, __ATOMIC_ACQUIRE) ||
         sc6(SYS_newfstatat, (u64)AT_FDCWD, (u64)PATH_SHM_BIN, (u64)&st, AT_SYMLINK_NOFOLLOW, 0, 0) != -2 ||
+        (onboard && sc6(SYS_newfstatat, (u64)AT_FDCWD, (u64)N3_IQP_FIFO, (u64)&st, AT_SYMLINK_NOFOLLOW, 0, 0) != -2) ||
         sys_lseek(journal, 0, SEEK_END) != cursor->offset) {
         hdz_log("receiver not idle, journal fd", (u64)(journal >= 0), g_shm ? 1 : 0);
         if (journal >= 0) sys_close(journal);
-        sys_close(fifo);
         return;
     }
-    // No other daemon command can run until the sole USB owner gives the radio
-    // back. Keep the Analog tuning, worker, DVR and SHM3 writer untouched.
+    int fifo = onboard ? hdz_start_decoder(&child) : hdz_fifo_open();
+    if (fifo < 0) {
+        hdz_log("reader unavailable, onboard", onboard, fifo);
+        sys_close(journal);
+        return;
+    }
+    // Both the USB diagnostic and the local decoder use the same radio
+    // ownership, transfer and recovery path. Never change the Analog tuning.
+    __atomic_store_n(&g_hdz_onboard, onboard, __ATOMIC_RELAXED);
     __atomic_store_n(&g_hdz_fifo, fifo, __ATOMIC_RELEASE);
     write_analog_status(0, -110, frames, (u32)((now_us() - t_start) / 1000000ULL));
     int fd = -1;
@@ -4938,6 +4951,7 @@ static void hdz_live(sdr_cmd_cursor *cursor, u64 t_start, u32 frames, int contin
     hdz_log("packets skipped for a full pipe", g_hdz_skipped, 0);
 restore:
     sys_close(fifo);
+    if (child > 0) hdz_log("local decoder exit", 0, hdz_finish_decoder(child));
     // Reap any pipelined request. The decoder, not the Analog daemon, owns
     // the video mapping and will unmap it on EOF or on its own deadline.
     if (fd >= 0) close_sparrow2_bulk10(fd);
@@ -5130,9 +5144,9 @@ int c_main(int argc, char **argv)
                         char saved = *nl;
                         *nl = 0;
 #ifdef N3_HDZERO_IQP
-                        if (streq(line, "hdzero-live") || streq(line, "hdzero-continuous")) {
+                        if (streq(line, "hdzero-live") || streq(line, "hdzero-continuous") || streq(line, "hdzero-start")) {
                             if (cur_mode == 0 && fd < 0 && line == cbuf && saved && !nl[1])
-                                hdz_live(&cmd_cur, t_start, frames, streq(line, "hdzero-continuous"));
+                                hdz_live(&cmd_cur, t_start, frames, !streq(line, "hdzero-live"), streq(line, "hdzero-start"));
                         } else
 #endif
                         if (starts_with(line, "set-mode analog")) {
@@ -6306,6 +6320,7 @@ int c_main(int argc, char **argv)
     }
 }
 
+#ifndef N3_RECEIVER_EXE
 __attribute__((naked)) void _start(void)
 {
     __asm__ volatile(
@@ -6316,3 +6331,4 @@ __attribute__((naked)) void _start(void)
         "svc #0\n"
     );
 }
+#endif

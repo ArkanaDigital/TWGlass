@@ -3,11 +3,14 @@
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include "iq_pack.h"
@@ -29,19 +32,15 @@ static int published_after(const char *video, uint64_t deadline) {
     return n == sizeof stamp && stamp > deadline;
 }
 
-int main(int argc, char **argv) {
+static void send_card(const char *card, int writer, const char *video, const char *stop_file) {
     enum { PAIRS = HDZ_PAIRS, HALF = 192 };
     uint32_t samples[PAIRS], antennas[2 * PAIRS] = {0}, packet[4 + PAIRS / 4];
     _Static_assert(sizeof packet == 8192 && HDZ_HEADER_BYTES == 16, "radio transfer size");
-    assert(argc == 3 || argc == 5);
-    int continuous = argc == 5, stopped = 0;
-    int input = open(argv[1], O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-    int writer = open(argv[2], O_WRONLY | O_NOFOLLOW | O_NONBLOCK);
+    int continuous = video != NULL, stopped = 0;
+    int input = open(card, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     struct stat st;
     assert(input >= 0 && !fstat(input, &st) && S_ISREG(st.st_mode));
     assert(writer >= 0 && !fstat(writer, &st) && S_ISFIFO(st.st_mode));
-    // Open like the daemon, then let the decoder set the pace on slow CI hosts.
-    assert(fcntl(writer, F_SETFL, 0) == 0);
     unsigned low = IQP_SHIFT_MAX_IQ44, high = 0;
     if (continuous) signal(SIGPIPE, SIG_IGN);
     uint64_t start = now_us();
@@ -56,8 +55,9 @@ int main(int argc, char **argv) {
             }
             uint64_t due = start + sent * 300000ull / (2 * HALF), now = now_us();
             if (now < due) usleep(due - now);
-            if (!stopped && sent >= 36 * (2 * HALF) && published_after(argv[3], start + 10500000)) {
-                int stop = open(argv[4], O_CREAT | O_WRONLY | O_EXCL, 0600);
+            if (!stopped && sent >= 36 * (2 * HALF) && published_after(video, start + 10500000)) {
+                if (!stop_file) break; // Standalone stops solely by closing its private pipe.
+                int stop = open(stop_file, O_CREAT | O_WRONLY | O_EXCL, 0600);
                 assert(stop >= 0 && !close(stop));
                 stopped = 1; // Keep feeding the FIFO until the controller closes it.
             }
@@ -82,7 +82,47 @@ int main(int argc, char **argv) {
         }
         ++sent;
     }
-    if (continuous) printf("%u\n", sent);
-    else printf("%zu IQP bytes, shift %u..%u\n", 2 * HALF * sizeof packet, low, high);
-    return close(writer) || close(input);
+    if (stop_file) printf("%u\n", sent);
+    else if (!continuous) printf("%zu IQP bytes, shift %u..%u\n", 2 * HALF * sizeof packet, low, high);
+    assert(close(input) == 0);
 }
+
+#ifdef N3_RECEIVER_EXE
+int hdz_start_decoder(int *pid);
+int hdz_finish_decoder(int pid);
+
+// Only the daemon entry point is synthetic. The installed receiver's normal
+// main, spawn actions, --hdzero-input reader and child reaping all run here.
+int c_main(int argc, char **argv) {
+    assert(argc == 2);
+    int pid = -1, writer = hdz_start_decoder(&pid);
+    assert(pid > 0 && writer >= 0);
+    assert((fcntl(writer, F_GETFD) & FD_CLOEXEC) && (fcntl(writer, F_GETFL) & O_NONBLOCK));
+    assert(fcntl(writer, F_SETFL, 0) == 0); // Let the decoder set the pace on slow CI hosts.
+    if (argv[1][0] != '-') {
+        send_card(argv[1], writer, N3_ANALOG_VIDEO, NULL);
+    } else if (strcmp(argv[1], "--empty")) {
+        uint32_t packet[HDZ_PACKET_BYTES / 4] = {0};
+        hdz_radio_header(packet, 0, 0);
+        if (!strcmp(argv[1], "--malformed")) packet[0] = 0;
+        assert(write(writer, packet, sizeof packet) == sizeof packet);
+        if (!strcmp(argv[1], "--stall")) {
+            // A reader that never times out would keep the producer blocked.
+            struct pollfd out = { .fd = writer };
+            assert(poll(&out, 1, 2000) == 1 && (out.revents & POLLERR));
+        }
+    }
+    assert(close(writer) == 0);
+    int rc = hdz_finish_decoder(pid);
+    assert(waitpid(pid, NULL, WNOHANG) == -1 && errno == ECHILD);
+    return rc;
+}
+#else
+int main(int argc, char **argv) {
+    assert(argc == 3 || argc == 5);
+    int writer = open(argv[2], O_WRONLY | O_NOFOLLOW | O_NONBLOCK);
+    assert(writer >= 0 && fcntl(writer, F_SETFL, 0) == 0);
+    send_card(argv[1], writer, argc == 5 ? argv[3] : NULL, argc == 5 ? argv[4] : NULL);
+    return close(writer);
+}
+#endif

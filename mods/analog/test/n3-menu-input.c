@@ -179,6 +179,51 @@ static void hdzero(void) {
     }
 }
 
+static void hdzero_start(void) {
+    const char *idle = "die=Stock-O4-Digital\nhdz_standalone=1\nlink=0\narmed=0\nrecording=0\n";
+    const char *blocked[] = {
+        "die=Stock-O4-Digital\nhdz_continuous=1\nlink=0\narmed=0\nrecording=0\n",
+        "die=Stock-O4-Digital\nhdz_standalone=10\nlink=0\narmed=0\nrecording=0\n",
+        "die=Stock-O4-Digital\nhdz_standalone=1\nlink=0\narmed=0\n",
+        "die=Stock-O4-Digital\nhdz_standalone=1\nlink=0\narmed=0\nrecording=1\n",
+        "die=Stock-O4-Digital\nhdz_standalone=1\nlink=1\narmed=0\nrecording=0\n",
+        "die=Stock-O4-Digital\nhdz_standalone=1\nlink=0\narmed=1\nrecording=0\n",
+        "die=Sparrow2-Analog-RX\nhdz_standalone=1\nlink=0\narmed=0\nrecording=0\n",
+        ""
+    };
+    focus(AM_CAT_ANALOG, R_QUICK);
+    am_status_parse(idle, &status);
+    assert(!am_can_start_hdzero(&settings, &status)); // Analog still owns the screen.
+    settings.mode = 0;
+    am_settings_t saved = settings;
+    int n;
+    for (size_t i = 0; i < sizeof blocked / sizeof *blocked; ++i) {
+        am_status_parse(blocked[i], &status);
+        const int *rows = am_visible_rows(AM_CAT_MODS, &settings, &status, &n);
+        assert(rows[n-1] == R_OPEN_WARNINGS);
+    }
+    am_status_parse(idle, &status);
+    am_open_session(&ui, &settings, &status, TG_KEY_LEFT_CODE, ms);
+    KEY(DOWN); KEY(OK); KEY(UP); // Mods, then wrap to the final row.
+    const int *rows = am_visible_rows(AM_CAT_MODS, &settings, &status, &n);
+    assert(ui.cat == AM_CAT_MODS && ui.sub_row[ui.cat] == n-1 && rows[n-1] == R_START_HDZERO);
+    int inward = settings.menu_side ? TG_KEY_LEFT_CODE : TG_KEY_RIGHT_CODE;
+    assert(press(inward) == AM_RES_NONE && !ui.confirm_until);
+    assert(KEY(OK) == AM_RES_NONE && strstr(ui.toast, "Bench") && strstr(ui.toast, "Disarmed"));
+    assert(!am_accept_key(&ui, TG_KEY_OK_CODE, 2));
+    assert(press(inward) == AM_RES_NONE && !ui.confirm_until);
+    assert(KEY(OK) == AM_RES_NONE && ui.confirm_until);
+    ms = ui.confirm_until;
+    assert(KEY(OK) == AM_RES_NONE && ui.confirm_until);
+    status.recording = 1;
+    assert(KEY(OK) == AM_RES_CLOSE);
+    am_status_parse(idle, &status);
+    am_open_session(&ui, &settings, &status, TG_KEY_LEFT_CODE, ms);
+    KEY(DOWN); KEY(OK);
+    assert(KEY(OK) == AM_RES_NONE && KEY(OK) == AM_RES_START_HDZERO);
+    assert(!ui.action[0] && !ui.dirty && !ui.backend_dirty && !memcmp(&settings, &saved, sizeof saved));
+}
+
 static void confirmations(void) {
     focus(AM_CAT_ANALOG, R_QUICK);
     KEY(OK); KEY(LEFT); KEY(LEFT);
@@ -307,7 +352,7 @@ static void picture(void) {
 
 int main(void) {
     ms = am_now_ms();
-    navigation(0); navigation(1); channels(); shortcuts(); hdzero(); confirmations();
+    navigation(0); navigation(1); channels(); shortcuts(); hdzero(); hdzero_start(); confirmations();
     snapshots(); picture();
     focus(AM_CAT_HUD, R_HUD_SIZE);
     assert(KEY(RIGHT) == AM_RES_APPLY && settings.hud_size == G3H_SIZE_LARGE);

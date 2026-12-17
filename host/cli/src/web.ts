@@ -131,7 +131,7 @@ register("web", {
     if (ndk) {
       buildN3Decoder(ROOT, ndk, n3);
       buildN3Analog(ROOT, ndk, n3Analog);
-      // Only the bench receiver understands IQP. Keep its decoder outside the installable entries.
+      // The receiver includes the on-device decoder. The USB diagnostic uses its own temporary copy.
       const exe = await buildN3HDZero(ROOT, true);
       cpSync(join(dirname(exe), "hdzero-receiver"), n3HDZero, { recursive: true });
       const path = join(WEB, "static", hdzeroReplay.manifest);

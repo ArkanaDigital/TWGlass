@@ -4,7 +4,7 @@ import { sha256Hex } from "#core/bundle.ts";
 import { shOk, shq, sleep } from "#core/device.ts";
 import { targets } from "#core/targets.ts";
 import { checkModel } from "../../analog/web/n3.ts";
-import { readAnalogStatus, tunedChannel, validateAnalogManifest, type AnalogDevice, type AnalogManifest } from "../../analog/web/n3analog.ts";
+import { appendAnalogCommands, readAnalogStatus, tunedChannel, validateAnalogManifest, type AnalogDevice, type AnalogManifest } from "../../analog/web/n3analog.ts";
 
 const target = targets.zv300;
 type Receiver = Awaited<ReturnType<typeof readAnalogStatus>>;
@@ -29,12 +29,14 @@ export function idle({ running, switching, status }: Receiver) {
   return running && !switching && status.die === "Stock-O4-Digital" && status.link === 0 && status.armed === 0;
 }
 
-async function liveReady(dev: AnalogDevice, continuous: boolean) {
+async function liveReady(dev: AnalogDevice, continuous: boolean, onboard = false) {
   const state = await readAnalogStatus(dev);
   if (!/^hdz_iqp=1$/m.test(state.text))
     throw new Error("The installed N3 receiver does not advertise HDZero IQP support.");
   if (continuous && !/^hdz_continuous=1$/m.test(state.text))
     throw new Error("Update the N3 HDZero receiver to use continuous video.");
+  if (onboard && !/^hdz_standalone=1$/m.test(state.text))
+    throw new Error("Update the N3 receiver to run HDZero without USB.");
   const channel = tunedChannel(state.status);
   if (!idle(state) || state.status.recording !== 0 || !channel || state.status.uptime_s == null)
     throw new Error("Live HDZero needs an idle DJI receiver, a known channel and no recording in progress.");
@@ -43,6 +45,21 @@ async function liveReady(dev: AnalogDevice, continuous: boolean) {
     `if test -e "$f" || test -L "$f"; then echo "$f"; fi; done`);
   if (taken.trim()) throw new Error(`Live HDZero needs a free presenter and stream: ${taken.trim().split(/\s+/).join(", ")} exists on the goggles.`);
   return channel;
+}
+
+// A single local request leaves the radio and decoder under the goggles'
+// control. A status acknowledgement confirms ownership, not a video lock.
+export async function startN3HDZero(dev: AnalogDevice) {
+  await liveReady(dev, true, true);
+  await appendAnalogCommands(dev, ["hdzero-start"]);
+  const deadline = performance.now() + target.adb.readyMs;
+  do {
+    await sleep(target.adb.retryMs);
+    const state = await readAnalogStatus(dev);
+    if (state.status.die === "Sparrow2-HDZero-RX" && /^hdz_onboard=1$/m.test(state.text) &&
+        (state.running || state.switching)) return;
+  } while (performance.now() < deadline);
+  throw new Error("N3 did not confirm a local HDZero session. Check the goggles before trying again.");
 }
 
 type LiveStats = {
