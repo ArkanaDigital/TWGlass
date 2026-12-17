@@ -15,13 +15,13 @@ export function radioInputs(text: string) {
 }
 
 type View = "preview" | "screen" | "display";
-export type G2Command = readonly ["radio" | "screen-test" | "pattern" | View]
+export type G2Command = readonly ["radio" | "screen-test" | "pattern" | "console" | View]
   | readonly [View, "--pigeon", "auto"] | readonly [View, "--pigeon", "auto", "--7m68"]
   | readonly [View, "--tune", string];
 
 function allowed(args: readonly string[]) {
   const [mode, option, value, low] = args;
-  if (mode === "radio" || mode === "screen-test" || mode === "pattern") return args.length === 1;
+  if (mode === "radio" || mode === "screen-test" || mode === "pattern" || mode === "console") return args.length === 1;
   if (mode !== "preview" && mode !== "screen" && mode !== "display") return false;
   if (args.length === 1) return true;
   if (option === "--pigeon") return value === "auto" && (args.length === 3 || (args.length === 4 && low === "--7m68"));

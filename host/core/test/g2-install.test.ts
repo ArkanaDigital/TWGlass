@@ -73,7 +73,7 @@ test("G2 rejects stale payloads and invalid receiver arguments before USB access
   await assert.rejects(g2.install(binary.subarray(1)), /checksum/);
   const [min, max] = pigeon.frequencyMHz;
   for (const args of [
-    [], ["bench"], ["radio", "--7m68"], ["screen-test", "--pigeon", "auto"], ["preview", "--7m68"],
+    [], ["bench"], ["console", "--tune", "5804"], ["radio", "--7m68"], ["screen-test", "--pigeon", "auto"], ["preview", "--7m68"],
     ["screen", "--pigeon", "/dev/null"], ["preview", "--pigeon", "auto", "--tune", "5804"],
     ["screen", "--tune", String(min - 1)], ["preview", "--tune", String(max + 1)],
     ["preview", "--tune", "5804;echo"], ["screen", "--tune", "5804", "--7m68"],
@@ -153,7 +153,7 @@ test("G2 verifies commands at execution, supports BusyBox and keeps an active re
   assert.equal(statSync(file).mode & 0o777, 0o700);
   assert.equal((await g2.status()).installed, true);
   for (const args of [
-    ["radio"], ["screen-test"], ["pattern"], ["preview"], ["display"], ["display", "--pigeon", "auto"],
+    ["radio"], ["screen-test"], ["pattern"], ["console"], ["preview"], ["display"], ["display", "--pigeon", "auto"],
     ["display", "--pigeon", "auto", "--7m68"], ["preview", "--pigeon", "auto"],
     ["preview", "--pigeon", "auto", "--7m68"], ["preview", "--tune", String(pigeon.frequencyMHz[0])],
   ] as const) assert.deepEqual(await dev.sh(await g2.command(args)), { code: 0, out: args.join(" ") + "\n" });

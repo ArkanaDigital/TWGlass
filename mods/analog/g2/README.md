@@ -30,14 +30,16 @@ verifies the SHA-256 of the unit's own `normal.img`, `cp.img`, `info.img` and
 `bootarea.img` before patching and refuses any other image set. Nothing is
 patched or written before those checks pass.
 
-1. Open **Goggles 2 → Analog → Connect for analog**.
-2. **Install & test receiver** verifies the build manifest, the ARM64 receiver
+1. Open **Goggles 2 → TWGlass → Connect**.
+2. **Install TWGlass** verifies the build manifest and the ARM64 receiver
    (published in `/data/local/tmp/twglass-g2-<receiver-sha>`), runs its
    synthetic decoder test and installs the Pigeon helpers and display mods in
    `/data/local/tmp/twglass-g2-pigeon-<manifest-prefix>/`.
 3. **Test display** starts the display mods, submits an independent moving
    white bar for eight seconds and restores the stock UI. Confirm that both
    eyes show movement and the normal screen returns, then tick the checkbox.
+   Choose **Open console** for the [menu alone](#twglass-console) or continue
+   to step 4 for live video.
 4. Paste the public o-gs **`TBIE-2020-02`** key (32 hex characters; it is not
    embedded in TWGlass and stays in the tab), choose a receive frequency
    (5470–5969 MHz) and rate (15.36 MS/s colour or 7.68 MS/s mono), then
@@ -48,12 +50,31 @@ patched or written before those checks pass.
 5. **Stop** stops the producer and receiver, restores the stock Pigeon radio
    through `dji.sdrs_agent_service` and the GPIO reset, and restarts the stock
    `dji_glasses` UI. Wait for the stopped message before **Disconnect** or
-   **Remove receiver**. A channel change needs Stop then Start again (the
+   **More → Remove TWGlass**. A channel change needs Stop then Start again (the
    channel is pinned in the patched image and loaded with LK; OpenDJI measured
-   about 30 seconds per reload). **Recovery → Restore stock radio and screen**
+   about 30 seconds per reload). **More → Recovery → Restore stock radio and screen**
    is available if a previous session was interrupted. A forced tab close,
    cable pull or power loss can leave the patched radio running until a
    power-cycle, which also returns the radio to stock.
+
+### TWGlass console
+
+**Open console** shows the G3-style drawer on the G2 display without starting
+the radio or asking for a key. Use the USB controls in the browser. With a
+button focused, the arrow keys move, Enter selects and Esc goes back.
+When the drawer is closed, Left opens it, Up opens the quick bar and OK
+opens the channel grid. **End console** returns to the stock display.
+
+- **Home** shows video status. **Mods → Analog FPV** has the 65-channel
+  grid, quick bar and HUD position and size. Channel picks are previews.
+  **Scanner preview** uses simulated samples only in the standalone console.
+- During **Start analog**, the same drawer provides **Steady black level**
+  and **Sync flywheel**. The HUD shows sync, format, colour lock and input
+  rate. Dashes mark unavailable antenna, channel, signal and CPU readings.
+- **Logs** lists recent session events. **System** dims the menu.
+  Settings last for this session. There is no boot entry or touchpad input.
+
+The console has been tested on the host only.
 
 ### What the native radio writes
 

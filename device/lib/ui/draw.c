@@ -36,10 +36,16 @@ static int load_font(ui_font *f, const char *path) {
     uint8_t *b = malloc((size_t)n);
     if (!b || fread(b, 1, (size_t)n, fp) != (size_t)n) { fclose(fp); free(b); return -1; }
     fclose(fp);
-    int count = b[10] | b[11] << 8;
-    if (memcmp(b, "TGF1", 4) || count > (n - 16) / 20) { free(b); return -1; }
+    if (ui_font_init(f, b, (size_t)n)) { free(b); return -1; }
     f->blob = b;
-    f->size = (size_t)n;
+    return 0;
+}
+
+int ui_font_init(ui_font *f, const uint8_t *b, size_t n) {
+    if (n < 16 || memcmp(b, "TGF1", 4)) return -1;
+    unsigned count = b[10] | b[11] << 8;
+    if (count > (n - 16) / 20) return -1;
+    f->size = n - 16 - count * 20;
     f->line_h = b[6] | b[7] << 8;
     f->count = count;
     f->table = b + 16;
@@ -74,8 +80,7 @@ static int glyph(const ui_font *f, uint32_t cp, glyph_t *g) {
             g->yo = (int16_t)(e[10] | e[11] << 8);
             g->adv = (uint16_t)(e[12] | e[13] << 8);
             g->off = e[16] | e[17] << 8 | e[18] << 16 | (uint32_t)e[19] << 24;
-            size_t size = f->size - (size_t)(f->data - f->blob);
-            if (g->off > size || (size_t)g->w * g->h > size - g->off) return -1;
+            if (g->off > f->size || (size_t)g->w * g->h > f->size - g->off) return -1;
             return 0;
         }
         cp = '?';

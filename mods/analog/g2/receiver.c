@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* G2 bench receiver. Pigeon supplies FM increments on a preselected channel. */
 #include "canvas.h"
+#ifdef G2_CONSOLE
+#include "console.h"
+#endif
 #include "pigeon.h"
 #include "tuner.h"
 #include "nv12.h"
@@ -27,7 +30,7 @@
 #endif
 
 #ifdef G2_NOTICE
-static const char notice[] __attribute__((used)) = G2_NOTICE;
+static const char notice[] __attribute__((used, retain)) = G2_NOTICE;
 #endif
 #ifdef G2_SDL
 #include "display.h"
@@ -65,6 +68,9 @@ static int accepts(unsigned rate) {
 
 static void reset(unsigned rate, int color) {
     fm_cvbs_init(&video, rate, color);
+#ifdef G2_CONSOLE
+    g2_console_apply(&video);
+#endif
     if (standard != CVBS_STD_AUTO) {
         video.force_std = video.detected_std = standard;
         if (standard == CVBS_STD_PAL) {
@@ -173,6 +179,48 @@ static int web_stop(void) {
     struct pollfd p = { .fd = STDIN_FILENO, .events = POLLIN };
     return poll(&p, 1, 0) > 0 && p.revents;
 }
+
+#ifdef G2_CONSOLE
+/* Only the receiver's own stdin accepts these keys. A closed stream,
+ * Stop (byte 1) or an unrecognised byte still ends the session. */
+static int menu_input(int timeout) {
+    struct pollfd p = { .fd = STDIN_FILENO, .events = POLLIN };
+    int ready = poll(&p, 1, timeout);
+    if (ready <= 0) return ready && errno != EINTR ? -1 : 0;
+    unsigned char keys[32];
+    ssize_t n = read(p.fd, keys, sizeof keys);
+    if (n <= 0) return -1;
+    for (ssize_t i = 0; i < n; i++) {
+        switch (keys[i]) {
+        case 'U': g2_console_key(TG_UI_UP); break;
+        case 'D': g2_console_key(TG_UI_DOWN); break;
+        case 'L': g2_console_key(TG_UI_LEFT); break;
+        case 'R': g2_console_key(TG_UI_RIGHT); break;
+        case 'O': g2_console_key(TG_UI_OK); break;
+        case 'B': g2_console_key(TG_UI_BACK); break;
+        default: return -1;
+        }
+    }
+    return 1;
+}
+
+/* The standalone console shares the canvas and the normal stop handshake.
+ * It opens no radio input and has no dependency on video sync. */
+static int console_mode(void) {
+    if (canvas_open(0) < 0) return 4;
+    int rc = g2_console_open(1) ? 4 : 0;
+    if (!rc) canvas_publish(NULL);
+    while (!rc && !stopping) {
+        if (preview(0)) { rc = 6; break; }
+        int changed = menu_input(G2_PREVIEW_MS);
+        if (changed < 0) break;
+        if (changed || g2_console_tick(now_ms())) canvas_publish(NULL);
+    }
+    g2_console_close();
+    canvas_close();
+    return rc;
+}
+#endif
 
 #ifdef G2_SCREEN
 static int screen_test(void) {
@@ -312,7 +360,19 @@ static int receive(int fd, const struct v4l2_sdr_format *fmt, unsigned rate, enu
     struct pollfd p = { .fd = fd, .events = POLLIN };
     reset(rate, color);
     while (!stopping && (live || count < rate)) {
-        if (web && (usb || fd != STDIN_FILENO) && web_stop()) return 0;
+        if (web && (usb || fd != STDIN_FILENO)) {
+#ifdef G2_CONSOLE
+            if (out == DISPLAY) {
+                int changed = menu_input(0);
+                if (changed < 0) return 0;
+                if (changed) {
+                    g2_console_apply(&video);
+                    if (!visible) canvas_publish(NULL);
+                }
+            } else
+#endif
+            if (web_stop()) return 0;
+        }
 #ifdef G2_SDL
         if (out == VIEW && display_quit()) return 0;
 #endif
@@ -454,6 +514,9 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "view")) out = VIEW;
 #endif
     else if (background || !strcmp(argv[1], "panel")) out = PANEL;
+#ifdef G2_CONSOLE
+    else if (argc == 2 && !strcmp(argv[1], "console")) out = DISPLAY;
+#endif
     else if (!probe && strcmp(argv[1], "check")) return usage();
 
     const char *path = NULL;
@@ -491,6 +554,9 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
+#endif
+#ifdef G2_CONSOLE
+    if (!strcmp(argv[1], "console")) return finish_web(console_mode());
 #endif
     int fd = STDIN_FILENO, ack = -1;
     unsigned rate = low ? G2_LUMA_RATE : G2_FM_RATE;
@@ -533,6 +599,12 @@ int main(int argc, char **argv) {
         else if (frequency && (g2_tuner_read(fd, &tuner) || g2_tune(fd, &tuner, frequency))) rc = 7;
     }
     if ((out == PANEL || out == DISPLAY) && (ipc = canvas_open(frequency)) < 0) rc = 4;
+#ifdef G2_CONSOLE
+    if (!rc && out == DISPLAY) {
+        if (g2_console_open(0)) rc = 4;
+        else canvas_publish(NULL); /* Show the HUD while waiting for the first field. */
+    }
+#endif
     /* Consume a previous session's stop only after acquiring both locks
      * and before the launcher can request a stop for this session. */
     if (!rc && background && (stop_requested() < 0 || status_file(1, 0, 0, 1) ||
@@ -545,6 +617,9 @@ int main(int argc, char **argv) {
         rc = receive(fd, path || replay ? NULL : &fmt, rate, out, path != NULL);
         if (background && status_file(0, 0, 0, 1)) rc = 6;
     }
+#ifdef G2_CONSOLE
+    if (out == DISPLAY) g2_console_close();
+#endif
     if (out == PANEL || out == DISPLAY) canvas_close();
 #ifdef G2_SCREEN
     if (out == SCREEN) rc = screen_close(rc);

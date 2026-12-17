@@ -95,6 +95,17 @@ function checkElf(readelf: string, dst: string, name: string) {
   if (/TEXTREL/.test(dyn)) throw new Error(`${name} has text relocations`);
 }
 
+// Reuse G3's drawing code without its device services or input drivers.
+export function g2ConsoleFlags(root: string) {
+  const ui = join(root, "device/lib/ui");
+  return [
+    "-DG2_CONSOLE", "-I" + ui, "-I" + join(root, "device/sdk"),
+    `-DG2_FONT_DIR=${JSON.stringify(join(ui, "font").replaceAll("\\", "/"))}`,
+    "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
+    join(ui, "draw.c"), ...["console", "channels", "hud", "fonts"].map(name => join(root, `mods/analog/g2/${name}.c`)),
+  ];
+}
+
 // A separate bench executable. No G2 file belongs in a G3 or N3 install.
 export function buildG2Analog(root: string, viewer: boolean, android = false) {
   if (viewer && android) throw new Error("The SDL2 viewer needs a Linux build.");
@@ -104,7 +115,7 @@ export function buildG2Analog(root: string, viewer: boolean, android = false) {
   const dir = join(root, "mods/analog");
   const dst = join(root, "out/g2", android ? "pigeon_sdr_daemon" : viewer ? "twglass-g2-view" : "twglass-g2-check");
   const notices = [join(dir, "view/LICENSE.OpenDJI")];
-  if (android) notices.push(join(root, "host/web/static/OpenN3Display-MIT.txt"));
+  if (android) notices.push(join(root, "host/web/static/OpenN3Display-MIT.txt"), join(root, "device/lib/ui/font/OFL.txt"));
   mkdirSync(dirname(dst), { recursive: true });
   const flags = viewer ? execFileSync("pkg-config", ["--cflags", "--libs", "sdl2"], { encoding: "utf8" })
     .trim().split(/\s+/) : tc ? [tc.target, "-fPIE", "-pie", "-fstack-protector-strong",
@@ -113,7 +124,7 @@ export function buildG2Analog(root: string, viewer: boolean, android = false) {
     ...g2AnalogFlags(),
     `-DG2_NOTICE=${JSON.stringify(notices.map(path => readFileSync(path, "utf8")).join("\n"))}`,
     join(dir, "g2/receiver.c"), join(dir, "g2/pigeon.c"), join(dir, "g2/canvas.c"), join(dir, "view/fm_cvbs_demod.c"),
-    ...(android ? [...g2ScreenFlags(), join(dir, "g2/screen.c"), join(dir, "n3/panel.c"), "-ldl"] : []),
+    ...(android ? [...g2ConsoleFlags(root), ...g2ScreenFlags(), join(dir, "g2/screen.c"), join(dir, "n3/panel.c"), "-ldl"] : []),
     ...(viewer ? ["-DG2_SDL", join(dir, "g2/display.c")] : []), ...flags, "-lm", "-o", dst]);
   if (tc) {
     run(tc.strip, ["--strip-all", dst]);

@@ -22,7 +22,7 @@ or push the joystick left from the home screen. [Preview the menu and reception 
 |---|---|---|
 | Goggles 3 | TWGlass installer and on-device mods | Firmware `01.00.1600` |
 | [Goggles N3](docs/images/screenshots/n3.png) · beta | Firmware check, USB debugging, internal analog receiver, [TWGlass console](mods/analog/n3/README.md), boot auto-start, standalone decoder and USB preview | Build `29024` (`01.00.0900`). Live analog video reported on one N3. The updated menu and filters have had host tests only. |
-| [Goggles 2](docs/images/screenshots/g2.png) · experimental | Root ADB, PC Display over stock DJI Virtual Flight, [native internal analog receiver](mods/analog/g2/README.md) | USB debugging from the site or `tg adb` writes the marker the boot reads (V01.05 only; DJI's updater then does not see the goggles). PC Display: desktop Chrome or Edge, H.264 encoding, USB data cable. Analog: Android build `19109`, stock radio image `10.00.81.84`, public o-gs TBIE key; host-tested only. |
+| [Goggles 2](docs/images/screenshots/g2.png) · experimental | Root ADB, PC Display over stock DJI Virtual Flight, [TWGlass console and native analog receiver](mods/analog/g2/README.md) | USB debugging from the site or `tg adb` writes the marker the boot reads (V01.05 only; DJI's updater then does not see the goggles). PC Display needs desktop Chrome or Edge, H.264 encoding and a USB data cable. The console requires Android build `19109`. Analog also needs stock radio image `10.00.81.84` and the public o-gs TBIE key. Host tests only. |
 
 On a stock N3 open **Firmware and USB debugging**. **Enable USB debugging** switches it
 to root ADB until power-off. `tg adb --persist` keeps it after every boot and `tg adb --remove` undoes that.
@@ -80,12 +80,17 @@ Under **OpenN3Display or the N3 Analog receiver running?**, **Connect receiver**
 **Apply** requests the selected channel, video standard and antenna for that session.
 **Snapshot** reads a single frame into the page. Disconnecting leaves the receiver running.
 
-On Goggles 2 open **More → DJI Virtual Flight**. On a Mac use USB-A to USB-C.
+Choose **Goggles 2 → PC Display** in the app and open **More → DJI Virtual Flight** on the goggles.
+On a Mac use USB-A to USB-C.
 Choose **Connect display → Test picture**. If the moving bar is visible, choose **Stop video → Share screen**.
 The 720p stream has no audio or head tracking. Both new paths have [simulation coverage only](docs/safety.md#multi-device-web-preview).
 
-Open **Goggles 2 → Analog** in an NDK build to install the [native receiver](mods/analog/g2/README.md),
-Pigeon helpers and display mods. TWGlass patches the unit's own stock images in the page, loads
+In an NDK build choose **Goggles 2 → TWGlass → Connect → Install TWGlass**.
+Run **Test display** and confirm the result. **Open console** starts the
+[in-goggles menu](mods/analog/g2/README.md#twglass-console) with USB controls, a channel
+grid and a scanner demo. This works without starting the radio.
+
+For **Start analog**, TWGlass patches the unit's own stock images in the page, loads
 them through volatile LK mode 0, starts the receive-only radio producer and restores stock on Stop.
 It requires Android build `19109`, stock radio image `10.00.81.84` and the public o-gs TBIE key
 (not embedded); an active Pigeon stream or platform SDR remains a bench input. Physical-unit

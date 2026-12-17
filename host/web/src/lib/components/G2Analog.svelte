@@ -19,8 +19,9 @@
   import { decodedField, previewFields } from "#mods/analog/web/decoder.ts";
   import { holdBusyLock } from "#web/app.svelte.ts";
   import { VERSION } from "#web/site.ts";
-  import { WebAdbDevice } from "#web/webadb.ts";
+  import { WebAdbDevice, type G2Press } from "#web/webadb.ts";
   import DeviceStatus from "./DeviceStatus.svelte";
+  import G2Remote from "./G2Remote.svelte";
   import Icon from "./Icon.svelte";
   import ModHeader from "./ModHeader.svelte";
   import OverviewTabs from "./OverviewTabs.svelte";
@@ -31,7 +32,8 @@
   const bundleDir = assetPath(pigeon.bundle);
   const manifestPath = assetPath(targets.zv900.analog.pigeonNative.manifest);
 
-  let device = $state.raw<Awaited<ReturnType<typeof WebAdbDevice.pickReceiver>>>();
+  type Receiver = Awaited<ReturnType<typeof WebAdbDevice.pickReceiver>>;
+  let device = $state.raw<Receiver>();
   let manifest = $state.raw<G2BundleManifest>();
   let native = $state.raw<ReturnType<typeof g2BundleInstaller>>();
   let installed = $state(false), build = $state(""), busy = $state(false);
@@ -42,6 +44,8 @@
   let route = $state<G2DisplayRoute>("sdr-view");
   let lockTables = $state(false);
   let live = $state.raw<AbortController>();
+  let consoleOnly = $state(false);
+  let remote = $state<G2Press>();
   let running = $state(false), stopping = $state(false);
   let activeStop: (() => Promise<void>) | undefined;
   let stock = $state.raw<G2StockImages>();
@@ -53,6 +57,8 @@
   const panelBuild = $derived(build === receiver.panel.incremental);
 
   export function status() { return { connected: !!device, busy, running }; }
+
+  function attachRemote(press?: G2Press) { remote = press; }
 
   function reveal(node: HTMLElement) {
     node.scrollIntoView({ block: "center" });
@@ -86,7 +92,8 @@
       error = (e as Error).message;
     }).finally(() => {
       live = undefined;
-      running = stopping = false;
+      remote = undefined;
+      running = stopping = consoleOnly = false;
       busy = false;
       if (ended) void disconnect();
     });
@@ -148,29 +155,57 @@
     message = "Installing Pigeon helpers and display mods…";
     await native.install((path) => loadEntry(path), (s) => { message = s; });
     installed = true;
-    message = "Receiver verified. Native helpers and display mods installed.";
+    message = "TWGlass installed. Test the display to open the console or start analog.";
   }
 
-  async function testDisplay() {
+  async function withDisplay(show: (dev: Receiver) => Promise<void>) {
     if (!device || !manifest || !native) throw new Error("Connect Goggles 2 first.");
-    if (!installed) throw new Error("Install the receiver first.");
-    tested = visible = false;
-    const ctx = nativeContext(device, manifest, native.stageDir, (s) => { message = s; });
+    if (!installed) throw new Error("Install TWGlass first.");
+    if (!panelBuild) throw new Error(`TWGlass needs Android build ${receiver.panel.incremental}.`);
+    const dev = device;
+    const ctx = nativeContext(dev, manifest, native.stageDir, (s) => { message = s; });
     let started = false;
     try {
       message = "Starting the display mods…";
       await startG2Display(ctx, route);
       started = true;
       await sleep(3500);
-      message = "Look for a moving white bar in both eyes…";
-      const r = await device.sh(await g2Installer(device, sha).command(["pattern"]));
-      if (r.code !== 0) throw new Error("The display test failed. Use menu recovery or check the goggles display.");
-      tested = true;
-      message = "Display test ended. Check that the normal screen returned.";
+      if (!ended && !stopping) await show(dev);
     } finally {
-      if (started) await stopG2Display(ctx).catch(() => {});
-      await cleanupG2State(ctx).catch(() => {});
+      try { if (started) await stopG2Display(ctx); }
+      finally { await cleanupG2State(ctx); }
     }
+  }
+
+  async function testDisplay() {
+    tested = visible = false;
+    await withDisplay(async dev => {
+      message = "Look for a moving white bar in both eyes…";
+      const r = await dev.sh(await g2Installer(dev, sha).command(["pattern"]));
+      if (r.code !== 0) throw new Error("The display test failed. Use menu recovery or check the goggles display.");
+    });
+    tested = true;
+    message = "Display test ended. Check that the normal screen returned.";
+  }
+
+  async function startConsole() {
+    if (!tested || !visible) throw new Error("Test and confirm the display first.");
+    consoleOnly = true;
+    const controller = live = new AbortController();
+    await withDisplay(async dev => {
+      message = "Opening the TWGlass console…";
+      const cmd = await g2Installer(dev, sha).command(["console"]);
+      if (controller.signal.aborted) return;
+      const stream = dev.stream(cmd, controller.signal, receiver.stopMs, attachRemote);
+      for await (const field of previewFields(stream, "G2")) {
+        if (field) throw new Error("Unexpected video from the TWGlass console.");
+        if (!controller.signal.aborted && !running) {
+          running = true;
+          message = "The console is running in the goggles. The radio is unchanged.";
+        }
+      }
+    });
+    message = "Console closed. Check that the normal screen returned.";
   }
 
   async function restoreStock() {
@@ -226,7 +261,7 @@
       if (typeof VideoFrame === "undefined")
         throw new Error("Use Chrome or Edge with WebCodecs to preview live video.");
       message = "Starting the receiver…";
-      iterator = previewFields(dev.stream(command, controller.signal, receiver.stopMs), "G2")[Symbol.asyncIterator]();
+      iterator = previewFields(dev.stream(command, controller.signal, receiver.stopMs, attachRemote), "G2")[Symbol.asyncIterator]();
       // Start the host reader before the on-die producer: it must own the
       // Pigeon bulk interface and have its URBs posted before ep2 writes begin.
       let next = await iterator.next();
@@ -294,6 +329,7 @@
   }
 
   async function requestStop() {
+    if (!live || stopping) return;
     stopping = true;
     message = "Stopping…";
     if (activeStop) await activeStop();
@@ -321,17 +357,22 @@
 {#if !device}
   <ol class="how">
     <li>Connect the goggles with a USB data cable.</li>
-    <li>Check Android build <strong>{receiver.panel.incremental}</strong> and stock radio <strong>10.00.81.84</strong>.</li>
-    <li>Authorize USB debugging, then choose <strong>Connect for analog</strong>.</li>
+    <li>Check Android build <strong>{receiver.panel.incremental}</strong> and authorize USB debugging (root ADB).</li>
+    <li>Choose <strong>Connect</strong> for the TWGlass menu and Analog FPV.</li>
   </ol>
   <button class="primary big" disabled={busy} onclick={() => run(connect)}>
-    <Icon name="plug" /> {busy ? "Checking goggles…" : "Connect for analog"}
+    <Icon name="plug" /> {busy ? "Connecting…" : "Connect"}
   </button>
   {@render feedback()}
   <div class="help">
     <details>
+      <summary>What runs on the goggles?</summary>
+      <p class="small muted">TWGlass draws Home, Mods, Logs and System on the goggles. Use this tab to navigate by USB. The console works without an analog signal.</p>
+      <p class="small muted">For USB debugging requirements and warnings, see PC Display → Standalone tools.</p>
+    </details>
+    <details>
       <summary>What do I need for Analog FPV?</summary>
-      <p class="small muted">Use Chrome or Edge on a computer. TWGlass includes the receiver and display tools. No separate OpenDJI install is needed. Bench use only.</p>
+      <p class="small muted">Use Chrome or Edge on a computer. Analog video requires stock radio image 10.00.81.84. TWGlass includes the receiver and display tools. No separate OpenDJI install is needed. Bench use only.</p>
     </details>
     <details>
       <summary>Manual download</summary>
@@ -343,13 +384,13 @@
   <div class="stack">
     <DeviceStatus phase={running ? "running" : live ? "starting" : "ready"} {busy} adb {disconnect}>
       {#snippet summary()}
-        {#if live}Keep USB connected until Stop finishes and the normal screen returns.
+        {#if live}Keep USB connected until the session ends and the normal screen returns.
         {:else}Analog FPV is for bench use only. Keep the aircraft disarmed.{/if}
       {/snippet}
       {#snippet actions()}
         {#if live}
           <button use:reveal disabled={stopping} onclick={() => { void requestStop(); }}>
-            <Icon name="stop" size={18} /> {stopping ? "Stopping…" : "Stop"}
+            <Icon name="stop" size={18} /> {stopping ? "Stopping…" : consoleOnly ? "End console" : "Stop"}
           </button>
         {/if}
       {/snippet}
@@ -360,7 +401,7 @@
       {/snippet}
     </DeviceStatus>
     {#if !panelBuild}
-      <p class="note bad" role="alert">Analog FPV requires Android build {receiver.panel.incremental}. These goggles report {build}.</p>
+      <p class="note bad" role="alert">TWGlass requires Android build {receiver.panel.incremental}. These goggles report {build}.</p>
     {/if}
     {#if !live}
       {@render feedback()}
@@ -381,34 +422,36 @@
       </div>
       <div class="card danger-zone">
         <h3>Uninstall</h3>
-        <p class="muted">Restore the stock radio and screen, then remove this build’s receiver, helpers and display mods.</p>
+        <p class="muted">Restore the stock radio and screen, then remove this build’s console, receiver, helpers and display mods.</p>
         <div class="row">
           {#if confirmRemove}
             <button class="danger" disabled={busy} onclick={() => run(remove)}>Confirm removal</button>
             <button class="ghost" disabled={busy} onclick={() => confirmRemove = false}>Cancel</button>
           {:else}
-            <button class="danger" disabled={busy} onclick={() => confirmRemove = true}><Icon name="trash" size={18} /> Remove receiver</button>
+            <button class="danger" disabled={busy} onclick={() => confirmRemove = true}><Icon name="trash" size={18} /> Remove TWGlass</button>
           {/if}
         </div>
       </div>
     {:else}
       <div class="card mod">
-        <ModHeader name="Analog FPV" version={manifest?.version ?? ""} summary="Tune in this tab. Watch video here and in the goggles.">
+        <ModHeader name={consoleOnly ? "TWGlass console" : live ? "Analog FPV" : "TWGlass for Goggles 2"}
+          version={manifest?.version ?? ""} summary={live ? undefined : "Open the menu in your goggles with or without analog video."}>
           <span class="pill" class:ok={installed} class:idle={!installed}>{installed ? "Installed" : "Not installed"}</span>
         </ModHeader>
         {#if !installed}
-          <p>Install and test the receiver, then install the radio helpers and display mods in temporary storage.</p>
+          <p>Install the TWGlass menu, analog receiver and display tools in temporary storage on the goggles. Keep USB connected to use the menu controls.</p>
           <p class="small muted">Starting analog temporarily changes the radio. TWGlass reads the stock images from your goggles and keeps a copy in this tab until you disconnect.</p>
           <div><button class="primary" disabled={busy || !panelBuild} onclick={() => run(install)}>
-            <Icon name="download" size={18} /> Install &amp; test receiver
+            <Icon name="download" size={18} /> Install TWGlass
           </button></div>
         {:else if live}
-          <p role="status">{stopping ? "Stopping…" : message || "Waiting for video…"}</p>
-          <canvas bind:this={picture} aria-label="Goggles 2 analog preview"></canvas>
+          <p role="status">{stopping ? "Stopping…" : message || "Starting…"}</p>
+          {#if running && remote && !stopping}<G2Remote press={remote} />{/if}
+          {#if !consoleOnly}<canvas bind:this={picture} aria-label="Goggles 2 analog preview"></canvas>{/if}
         {:else}
           <div class="settings">
             <section class="stack">
-              <h3>Display test</h3>
+              <h3>TWGlass console</h3>
               <label class="control">Display path
                 <select bind:value={route} disabled={busy} onchange={() => { tested = visible = false; message = ""; }}>
                   <option value="sdr-view">Fullscreen</option>
@@ -422,9 +465,14 @@
               {#if tested}
                 <label class="check"><input type="checkbox" disabled={busy} bind:checked={visible} onchange={() => message = ""} /> I saw the moving bar in both eyes and the normal screen returned.</label>
               {/if}
+              <div><button class:primary={visible} disabled={busy || !visible || !panelBuild} onclick={() => run(startConsole)}>
+                <Icon name="goggles" size={18} /> Open console
+              </button></div>
+              <p class="small muted">Use the menu without starting the radio. No TBIE key is needed.</p>
             </section>
             <section class="stack">
-              <h3>Internal Pigeon radio</h3>
+              <h3>Analog FPV</h3>
+              <p class="small muted">Requires stock Pigeon radio image 10.00.81.84.</p>
               <div class="fields">
                 <label class="control">Receive frequency (MHz)
                   <input type="number" min={PIGEON_FREQ_MIN} max={PIGEON_FREQ_MAX} step="1" bind:value={frequency} disabled={busy} />

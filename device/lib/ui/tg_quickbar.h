@@ -81,9 +81,10 @@ static void tile(tg_ui *ui, int i, int focused, const char *caption, const char 
     }
 }
 
-static void quickbar_draw(tg_ui *ui, int focus, const char *action_note, const char *apply_note,
-                          const char *exit_caption, char letter, int channel, int mhz, int pending,
-                          int link, int video, int level, int db, const char *standard)
+static void quickbar_paint(tg_ui *ui, int focus, const char *action_note, const char *apply_note,
+                           const char *exit_caption, char letter, int channel, int mhz, int pending,
+                           int link, int video, int level, int db, const char *standard,
+                           const char *exit_value, const char *search_value, const char *pending_caption)
 {
     uint32_t *px = tg_ui_pixels(ui);
     for (int y = BAR_Y; y < BAR_Y + BAR_H; y++) memset(px + (size_t)y * TG_UI_W + BAR_X, 0, BAR_W * 4);
@@ -92,21 +93,21 @@ static void quickbar_draw(tg_ui *ui, int focus, const char *action_note, const c
     const int sep = tile_x(T_FREQ) - SEP / 2 - GAP / 2;
     tg_ui_rect(ui, sep - 1, BAR_Y + PAD + 18, 2, TILE_H - 36, 1, C_BAR_EDGE);
 
-    char band[4], ch[4], fr[8];
+    char band[4], ch[12], fr[12];
     snprintf(band, sizeof band, "%c", letter);
     snprintf(ch, sizeof ch, "%d", channel);
     snprintf(fr, sizeof fr, "%d", mhz);
     const char *exit_note = focus == T_EXIT ? action_note : NULL;
     const char *search_note = focus == T_SEARCH ? action_note : NULL;
-    tile(ui, T_EXIT, focus == T_EXIT, exit_caption, exit_note ? exit_note : "DJI", NULL,
+    tile(ui, T_EXIT, focus == T_EXIT, exit_caption, exit_note ? exit_note : exit_value, NULL,
          exit_note ? C_PENDING : C_VALUE, 0, 0, 0);
-    tile(ui, T_SEARCH, focus == T_SEARCH, "SEARCH", search_note ? search_note : "Scan", NULL,
+    tile(ui, T_SEARCH, focus == T_SEARCH, "SEARCH", search_note ? search_note : search_value, NULL,
          search_note ? C_PENDING : C_VALUE, 0, 0, 0);
     tile(ui, T_BAND, focus == T_BAND, "BAND", band, NULL, pending ? C_PENDING : C_VALUE, focus == T_BAND, 0, 0);
     tile(ui, T_CHANNEL, focus == T_CHANNEL, "CHANNEL", ch, NULL, pending ? C_PENDING : C_VALUE, focus == T_CHANNEL, 0, 0);
     /* what OK would tune, or what the last OK did */
     if (apply_note) tile(ui, T_FREQ, 0, "FREQUENCY", apply_note, NULL, C_PENDING, 0, 0, 0);
-    else tile(ui, T_FREQ, 0, pending ? "OK TO TUNE" : "FREQUENCY", fr, "MHz", pending ? C_PENDING : C_VALUE, 0, 0, 0);
+    else tile(ui, T_FREQ, 0, pending ? pending_caption : "FREQUENCY", fr, "MHz", pending ? C_PENDING : C_VALUE, 0, 0, 0);
     /* the signal: its level, and green with a picture, amber with a carrier only */
     char sig[16], cap[32];
     const uint32_t col = video ? C_GOOD : link ? C_PENDING : C_DIM;
@@ -115,6 +116,14 @@ static void quickbar_draw(tg_ui *ui, int focus, const char *action_note, const c
     snprintf(cap, sizeof cap, link && standard[0] ? "SIGNAL · %s" : "SIGNAL", standard);
     tile(ui, T_SIGNAL, 0, cap, sig, link ? "dB" : NULL, link ? C_VALUE : C_DIM, 0, 56, 0);
     bars(ui, tile_x(T_SIGNAL) + 16, BAR_Y + PAD + TILE_H - BARS_LIFT, level, col);
+}
+
+static inline void quickbar_draw(tg_ui *ui, int focus, const char *action_note, const char *apply_note,
+                                 const char *exit_caption, char letter, int channel, int mhz, int pending,
+                                 int link, int video, int level, int db, const char *standard)
+{
+    quickbar_paint(ui, focus, action_note, apply_note, exit_caption, letter, channel, mhz, pending,
+                   link, video, level, db, standard, "DJI", "Scan", "OK TO TUNE");
 }
 
 #endif

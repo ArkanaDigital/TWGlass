@@ -16,7 +16,8 @@
   const marker = targets.zv900.root.marker;
   const receiverSha = import.meta.env.VITE_TG_G2_SHA256;
   const manifestSha = import.meta.env.VITE_TG_G2_MANIFEST_SHA256;
-  let analog = $state(false);
+  const hasConsole = !!(receiverSha && manifestSha);
+  let twglass = $state(hasConsole);
   let session = $state<{ status(): { connected: boolean; busy: boolean; running: boolean } }>();
   const receiver = $derived(session?.status());
   let link = $state.raw<Awaited<ReturnType<typeof connectFlight>>>();
@@ -115,17 +116,17 @@
   }
 </script>
 
-  {#if receiverSha && manifestSha && !connected()}
+  {#if hasConsole && !connected()}
     <div class="tools" role="group" aria-label="Goggles 2 tools">
-      <button aria-pressed={!analog} disabled={locked()} onclick={() => analog = false}>
-        <Icon name="monitor" size={18} /> PC Display
+      <button aria-pressed={twglass} disabled={locked()} onclick={() => { rootArm = false; twglass = true; }}>
+        <Icon name="goggles" size={18} /> TWGlass
       </button>
-      <button aria-pressed={analog} disabled={locked()} onclick={() => { rootArm = false; analog = true; }}>
-        <Icon name="image" size={18} /> Analog
+      <button aria-pressed={!twglass} disabled={locked()} onclick={() => twglass = false}>
+        <Icon name="monitor" size={18} /> PC Display
       </button>
     </div>
   {/if}
-  {#if analog}
+  {#if twglass}
     <G2Analog bind:this={session} sha={receiverSha} manifestSh={manifestSha} />
   {:else if link}
     <div class="stack">
@@ -189,7 +190,7 @@
     {#if rootMsg}<p role="status">{rootMsg}</p>{/if}
     {#if rootError}<p class="note bad" role="alert">{rootError}</p>{/if}
   {/if}
-  {#if !analog && error}<p class="note bad" role="alert">{error}</p>{/if}
+  {#if !twglass && error}<p class="note bad" role="alert">{error}</p>{/if}
 
 <style>
   .tools { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

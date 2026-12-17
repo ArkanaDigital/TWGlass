@@ -13,6 +13,9 @@ import { connected } from "#core/selinux.ts";
 
 const filters = [{ vendorId: contract.usb.vid }];
 
+/** Logical buttons understood by the G2 receiver, independent of physical input devices. */
+export type G2Press = (button: "U" | "D" | "L" | "R" | "O" | "B") => void;
+
 function manager() {
   const m = AdbDaemonWebUsbDeviceManager.BROWSER;
   if (!m) throw new Error("WebUSB is not available in this browser (use Chrome or Edge)");
@@ -134,32 +137,42 @@ export class WebAdbDevice implements Device {
       push: (path: string, data: Uint8Array, mode?: number) => dev.push(path, data, mode),
       pull: (path: string) => dev.pull(path),
       root,
-      async *stream(cmd: string, signal: AbortSignal, stopMs = 0) {
+      async *stream(cmd: string, signal: AbortSignal, stopMs = 0, attachRemote?: (press?: G2Press) => void) {
         if (signal.aborted) return;
         const proc = await adb.subprocess.noneProtocol.spawn(cmd);
         const reader = proc.output.getReader();
+        // One writer keeps Stop behind any button already in flight.
+        const writer = stopMs || attachRemote ? proc.stdin.getWriter() : undefined;
+        let active = true;
         let deadline: ReturnType<typeof setTimeout> | undefined;
-        const cancel = () => { void reader.cancel().catch(() => {}); };
+        const cancel = () => { if (active) void reader.cancel().catch(() => {}); };
+        const press: G2Press = button => {
+          if (active && !signal.aborted && button.length === 1 && "UDLROB".includes(button))
+            void writer?.write(Uint8Array.of(button.charCodeAt(0))).catch(cancel);
+        };
         // The G2 reader releases VIDEO0 and restores the RF tuner before
         // acknowledging Stop. Keep the output open to read that result.
         const stop = () => {
           if (!stopMs) return cancel();
           deadline = setTimeout(cancel, stopMs);
-          const writer = proc.stdin.getWriter();
-          void writer.write(Uint8Array.of(1)).catch(cancel).finally(() => writer.releaseLock());
+          void writer?.write(Uint8Array.of(1)).catch(cancel);
         };
         signal.addEventListener("abort", stop, { once: true });
         try {
           if (signal.aborted) stop();
+          else attachRemote?.(press);
           while (stopMs || !signal.aborted) {
             const { done, value } = await reader.read();
             if (done || (!stopMs && signal.aborted)) break;
             yield value;
           }
         } finally {
+          active = false;
           clearTimeout(deadline);
           signal.removeEventListener("abort", stop);
+          writer?.releaseLock();
           reader.releaseLock();
+          attachRemote?.(undefined);
           await proc.kill();
         }
       },

@@ -3,6 +3,10 @@
  * (LAP87, MIT, see ../view/LICENSE.OpenDJI). The reader keeps its mapping
  * for the life of the UI, so never replace or truncate an existing canvas. */
 #include "canvas.h"
+#ifdef G2_CONSOLE
+#include "console.h"
+#include <time.h>
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
@@ -105,6 +109,9 @@ static void draw(const fm_cvbs_demod_t *field) {
 
 void canvas_publish(const fm_cvbs_demod_t *field) {
     if (!screen) return;
+#ifdef G2_CONSOLE
+    static int overlay;
+#endif
     header *h = &screen->hdr;
     uint32_t odd = __atomic_load_n(&h->seq, __ATOMIC_RELAXED) | 1u;
     __atomic_store_n(&h->seq, odd, __ATOMIC_RELAXED);
@@ -112,6 +119,15 @@ void canvas_publish(const fm_cvbs_demod_t *field) {
     if (field && (field->out_h == 240 || field->out_h == 288)) {
         h->signal_db = (int32_t)field->est_snr_db;
         h->hsync_score = field->color_locked ? 100 : 80;
+#ifdef G2_CONSOLE
+        /* The video overwrites only the centre. Clear the previous drawer
+         * in both side bars before blending this frame, even on close. */
+        if (overlay) {
+            for (int y = 0; y < HEIGHT; y++)
+                for (int x = 0; x < LEFT; x++)
+                    screen->pixels[y][x] = screen->pixels[y][WIDTH - 1 - x] = 0xff000000u;
+        }
+#endif
         draw(field);
     } else {
         /* Digital mode makes the reader ignore the new frame. Publish black
@@ -127,6 +143,11 @@ void canvas_publish(const fm_cvbs_demod_t *field) {
         for (int y = 0; y < HEIGHT; y++)
             for (int x = 0; x < WIDTH; x++) screen->pixels[y][x] = 0xff000000u;
     }
+#ifdef G2_CONSOLE
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    overlay = g2_console_draw(&screen->pixels[0][0], field, (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+#endif
     __atomic_store_n(&h->seq, odd + 1, __ATOMIC_RELEASE);
 }
 

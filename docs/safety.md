@@ -175,6 +175,13 @@ synthetic test signal at all three rates before publication. Install and
 removal use locks; commands verify their files at execution. No system service,
 boot entry, `/system` or `/vendor` partition is changed by the installer.
 
+**Open console** uses the display session after the visual check. It takes
+menu keys over USB and opens no radio input. The grid and quick bar preview
+channels without retuning. Simulated scanner results stay in the standalone
+demo. Unavailable readings appear as dashes. The drawer, HUD and stop
+sequence have host coverage only. Physical checks remain on the
+[G2 backlog](analog-g2-backlog.md).
+
 **Native Pigeon radio.** The user supplies the public o-gs `TBIE-2020-02`
 key; TWGlass does not embed or persist it. Before any write the app pulls the
 unit's own `normal.img`, `cp.img`, `info.img` and checks their SHA-256 (and the

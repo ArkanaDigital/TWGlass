@@ -29,6 +29,16 @@ OpenDJI installation or desktop process should be required for reception.
   guards, simulated bringup/restore, producer chunks, display route copy,
   bundle install/remove, receiver display/pattern canvas.
 
+## G2 console
+
+- [x] Host checks for the G3 drawer layout, USB controls, channel grid,
+  quick bar, scanner demo, HUD and session-only picture controls.
+- [ ] Check text and icons in both eyes, panel alignment, responsiveness
+  during video, signal loss and return to the stock display on exit.
+- [ ] Map and verify the G2 touchpad. Current navigation uses USB.
+- [ ] Validate sources for signal, antenna, channel and CPU temperature
+  before displaying measurements. Verify live scanning and tuning separately.
+
 ## P0 · Inputs needed from the owner
 
 - [ ] **Identify the test unit.** Record the model, Android incremental build,

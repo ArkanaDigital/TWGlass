@@ -74,6 +74,11 @@ test("built site: Goggles 2 offers the verified native bundle", { skip: skipNdk 
   const data = read(`${targets.zv900.analog.pigeon.bundle}/${receiver.path}`);
   assert.equal(data.readUInt32BE(), 0x7f454c46);
   assert.equal(data.readUInt16LE(18), 183); // EM_AARCH64
+  for (const font of ["body", "strong", "small", "title", "mono"])
+    assert.ok(data.includes(readFileSync(join(import.meta.dirname, "../../../device/lib/ui/font", font + ".tgf"))),
+      `G2 console includes the G3 ${font} atlas`);
+  assert.ok(data.includes("SIL OPEN FONT LICENSE"));
+  assert.ok(data.includes("Steady black level"));
   const hook = manifest.entries.find(e => e.path === "pigeon_rta7_hook.bin");
   assert.ok(hook && hook.size <= 0x1000, "hook fits RTOS_HOOK_MAX_BYTES");
   const hookElf = read(`${targets.zv900.analog.pigeon.bundle}/pigeon_iq_tx`);

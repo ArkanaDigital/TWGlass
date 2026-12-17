@@ -13,15 +13,15 @@ static void tg_grid_centered(tg_ui *ui, int x, int y, const char *s, uint32_t co
     tg_ui_text(ui, TG_FONT_SMALL, x - tg_ui_text_width(ui, TG_FONT_SMALL, s) / 2, y, s, colour);
 }
 
-static void tg_grid_draw(tg_ui *ui, const tg_channel *rows, int n, int at, const char *note, int failed)
+/* Embedded views own the canvas clear and presentation. */
+static void tg_grid_paint(tg_ui *ui, const tg_channel *rows, int n, int at,
+                          const char *title, const char *legend, const char *note, int failed)
 {
     const uint32_t ink = 0xfff6f3ec, muted = 0xffb0bac9, focus = 0xffefc381, dark = 0xff111924;
     const tg_channel *pick = &rows[at];
     char text[96];
-    uint32_t *px = tg_ui_pixels(ui);
-    memset(px, 0, TG_UI_W * TG_UI_H * sizeof *px);
     tg_ui_rect(ui, 340, 70, 1240, 940, 32, dark);
-    tg_ui_text(ui, TG_FONT_STRONG, 388, 103, "Channel grid", ink);
+    tg_ui_text(ui, TG_FONT_STRONG, 388, 103, title, ink);
     if (pick->unseen)
         snprintf(text, sizeof text, "%s%d    %d MHz", TG_CHANNEL_BANDS[pick->band], pick->ch + 1, pick->freq);
     else
@@ -62,7 +62,8 @@ static void tg_grid_draw(tg_ui *ui, const tg_channel *rows, int n, int at, const
     }
     /* A sampled spectrum, not an interpolation between channels. Draw the
      * selection last so shared frequencies keep their horizontal position. */
-    tg_ui_text(ui, TG_FONT_SMALL, 388, 750, scanned ? "Last scan    /    Green marks video" : "Search from the list to see signal levels", muted);
+    if (!legend) legend = scanned ? "Last scan    /    Green marks video" : "Search from the list to see signal levels";
+    tg_ui_text(ui, TG_FONT_SMALL, 388, 750, legend, muted);
     tg_ui_rect(ui, 390, 894, 1140, 2, 0, 0xff435065);
     for (int i = 0; i <= n; i++) {
         const tg_channel *e = i == n ? pick : &rows[i];
@@ -79,6 +80,13 @@ static void tg_grid_draw(tg_ui *ui, const tg_channel *rows, int n, int at, const
         tg_ui_text(ui, TG_FONT_SMALL, 1530 - tg_ui_text_width(ui, TG_FONT_SMALL, text), 899, text, muted);
     }
     tg_grid_centered(ui, 960, 947, note ? note : "OK  tune      BACK  list", failed ? TG_UI_DOT_RED : ink);
+}
+
+static inline void tg_grid_draw(tg_ui *ui, const tg_channel *rows, int n, int at, const char *note, int failed)
+{
+    uint32_t *px = tg_ui_pixels(ui);
+    memset(px, 0, TG_UI_W * TG_UI_H * sizeof *px);
+    tg_grid_paint(ui, rows, n, at, "Channel grid", NULL, note, failed);
     tg_ui_present(ui);
 }
 

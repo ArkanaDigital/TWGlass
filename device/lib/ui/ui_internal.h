@@ -11,8 +11,8 @@
 #include "tg_ui.h"
 
 typedef struct {
-    uint8_t *blob;
-    size_t size;
+    uint8_t *blob;  /* owned file buffer, NULL for a linked atlas */
+    size_t size;    /* bytes of glyph data after the table */
     int line_h, count;
     const uint8_t *table, *data;
 } ui_font;
@@ -80,6 +80,7 @@ void ui_state_detail(tg_ui *ui, const char *title, const char *text, int first, 
 void ui_state_modal_end(tg_ui *ui);
 void ui_state_flush(tg_ui *ui);
 void ui_state_poll(tg_ui *ui);
+int ui_font_init(ui_font *f, const uint8_t *bytes, size_t size);
 int ui_fonts_load(tg_ui *ui, const char *dir);
 void ui_fonts_free(tg_ui *ui);
 
