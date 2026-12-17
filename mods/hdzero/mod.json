@@ -22,7 +22,7 @@
     "adds HDZero FPV to Apps and HDZERO to Select Aircraft",
     "attempts to restore the DJI radio on exit"
   ],
-  "assets": ["NOTICE", "assets/icon.rgba", "assets/dsp_boot.bin", "assets/dsp_rpc.bin"],
+  "assets": ["NOTICE", "assets/icon.rgba", "assets/tile.rgba", "assets/dsp_boot.bin", "assets/dsp_rpc.bin"],
   "build": {
     "preload": { "src": ["entry.c", "clip_poll.c", "stock_ui.c", "aircraft.c", "record.c"] },
     "bins": {

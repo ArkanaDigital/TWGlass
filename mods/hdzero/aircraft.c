@@ -100,9 +100,10 @@ static int launch_list(void)
     return tg_request_put(g_launch, "hdzero", line, sizeof line - 1, path, sizeof path);
 }
 
-/* The same menu bitmap layout as Analog on build 38460. Decode the NC01 app
- * icon on the worker, leaving only the EW object creation on the UI thread. */
+/* Like Analog, load a dedicated 200x120 Select Aircraft tile on the worker.
+ * EW expects premultiplied BGRA, while the NC01 asset holds straight RGBA. */
 enum { TILE_W = 200, TILE_H = 120 };
+#define AIRCRAFT_TILE "tile.rgba"
 static unsigned char g_icon[TILE_H][TILE_W][4];
 static int g_icon_ready;
 
@@ -304,7 +305,7 @@ static void *worker(void *arg)
             usleep(SETTLE_MS * 1000);
             ew_syms_t s;
             resolve(h, &s);
-            g_icon_ready = read_icon(TG_PATH_CURRENT TG_HDZERO_ASSETS "icon.rgba");
+            g_icon_ready = read_icon(TG_PATH_CURRENT TG_HDZERO_ASSETS AIRCRAFT_TILE);
             hdz_aircraft_install(&s);
             return NULL;
         }

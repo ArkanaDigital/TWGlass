@@ -1,7 +1,7 @@
 // HDZero menu, receiver choice and preflight checks on a Linux host.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpDir } from "../../../host/leftovers.ts";
@@ -20,8 +20,12 @@ before(() => {
 });
 after(() => rmSync(BIN, { recursive: true, force: true }));
 
-test("the HDZERO row is added below the stock rows and another mod's, and a press opens the channel list", () => {
-  const r = spawnSync(join(BIN, "aircraft_test"), { encoding: "utf8", timeout: 60_000 });
+test("HDZERO adds a dedicated aircraft tile below the other rows and opens the channel list", () => {
+  const cwd = join(DIR, "..");
+  const manifest = JSON.parse(readFileSync(join(cwd, "mod.json"), "utf8"));
+  assert.ok(manifest.assets.includes("assets/tile.rgba"));
+  assert.equal(manifest.menu[0].icon, "assets/icon.rgba");
+  const r = spawnSync(join(BIN, "aircraft_test"), { cwd, encoding: "utf8", timeout: 60_000 });
   assert.equal(r.status, 0, `the C test failed:\n${r.stdout ?? ""}${r.stderr ?? ""}`);
 });
 

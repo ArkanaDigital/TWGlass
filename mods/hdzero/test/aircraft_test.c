@@ -82,7 +82,7 @@ static void bmp_set(void *value, void *icon) {
     CHECK(value && icon && *(void **)((char *)icon + 40) == g_bmp);
     g_bitmaps++;
 }
-static void apps_icon_on_aircraft_tile(void) {
+static void aircraft_tile_bitmap(void) {
     fresh();
     ew_syms_t s = syms();
     s.bitmap_class = (void *)2;
@@ -101,6 +101,19 @@ static void apps_icon_on_aircraft_tile(void) {
     const unsigned char pixel[] = { 30,20,10,128 };
     CHECK(!memcmp(g_pixels[(TILE_H-1)/2][(TILE_W-1)/2], pixel, 4));
     CHECK(g_pixels[0][0][3] == 0);
+
+    /* The shipped camera and transmitter extend beyond the central 104px Apps icon. */
+    g_icon_ready = read_icon("assets/" AIRCRAFT_TILE);
+    CHECK(g_icon_ready && at_fn()(NULL, STOCK) && g_unlocks == 2 && g_bitmaps == 2);
+    unsigned left = 0, right = 0;
+    for (unsigned y = 0; y < TILE_H; y++) {
+        for (unsigned x = 0; x < 48; x++) {
+            left += g_pixels[y][x][3] > 200;
+            right += g_pixels[y][TILE_W-1-x][3] > 200;
+        }
+        CHECK(!g_pixels[y][0][3] && !g_pixels[y][TILE_W-1][3]);
+    }
+    CHECK(left > 500 && right > 500);
     g_icon_ready = 0;
 }
 static void adds_a_row_and_opens_the_list(void) {
@@ -179,7 +192,7 @@ int main(void) {
     sits_above_another_mods_row();
     leaves_the_menu_alone_without_a_tile_to_copy();
     opens_nothing_while_analog_has_the_radio();
-    apps_icon_on_aircraft_tile();
+    aircraft_tile_bitmap();
     snprintf(c, sizeof c, "rm -rf %s", g_dir);
     if (system(c) != 0) fails++;
     puts(fails ? "FAILED" : "ok");

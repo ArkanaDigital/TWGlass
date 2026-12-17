@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120" width="200" height="120">
+  <!-- HDZero in Select Aircraft. Render at 4x, then downsample to the native 200 x 120 NC01 tile. -->
+  <defs>
+    <linearGradient id="case" x2=".7" y2="1">
+      <stop stop-color="#89929e"/><stop offset=".32" stop-color="#56606b"/>
+      <stop offset="1" stop-color="#242931"/>
+    </linearGradient>
+    <linearGradient id="edge" x2=".6" y2="1">
+      <stop stop-color="#e1e8ed"/><stop offset=".45" stop-color="#939da8"/>
+      <stop offset="1" stop-color="#4e5966"/>
+    </linearGradient>
+    <linearGradient id="rib" x2="0" y2="1">
+      <stop stop-color="#a2acb7"/><stop offset=".44" stop-color="#4f5965"/>
+      <stop offset=".87" stop-color="#232932"/><stop offset="1" stop-color="#13171c"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".7" y2="1">
+      <stop stop-color="#dde4e9"/><stop offset=".4" stop-color="#5a626d"/>
+      <stop offset=".72" stop-color="#191f26"/><stop offset="1" stop-color="#858e98"/>
+    </linearGradient>
+    <radialGradient id="glass" cx=".39" cy=".29" r=".76">
+      <stop stop-color="#98d2ff"/><stop offset=".31" stop-color="#37658e"/>
+      <stop offset=".63" stop-color="#161d39"/><stop offset=".82" stop-color="#223253"/>
+      <stop offset="1" stop-color="#080c14"/>
+    </radialGradient>
+    <g id="mount">
+      <circle r="3" fill="#171b21" stroke="#a2abb5" stroke-width="1.1"/>
+      <circle r="1.5" fill="#080b0e"/>
+    </g>
+    <rect id="fin" x="117" width="42" height="4" rx="1" fill="url(#rib)"/>
+  </defs>
+
+  <!-- Coax and low-profile dipole -->
+  <path d="M158 43q0-12-11-14t-11-11" fill="none" stroke="#141920" stroke-width="5"/>
+  <path d="M157 43q0-11-11-13t-11-11" fill="none" stroke="#858e9a" stroke-width="1.2"/>
+  <rect x="99" y="13" width="75" height="9" rx="4.5" fill="url(#rib)" stroke="#171c23"/>
+  <rect x="129" y="11" width="15" height="13" rx="3" fill="url(#case)" stroke="#171c23"/>
+  <path d="M106 14v7m61-7v7" stroke="#9ae8ff" stroke-width="2"/>
+
+  <!-- Camera ribbon -->
+  <g fill="none">
+    <path d="M72 72c12 22 21 22 34 0" stroke="#11161e" stroke-width="10"/>
+    <path d="M72 71c12 22 21 22 34 0" stroke="#566371" stroke-width="6"/>
+    <path d="M73 70c11 21 21 21 32 0" stroke="#b5c6d5" stroke-width="1.6"/>
+  </g>
+
+  <!-- Digital video transmitter, milled heat sink and exposed mounting holes -->
+  <rect x="100" y="39" width="77" height="68" rx="8" fill="#101319" stroke="#111419" stroke-width="2"/>
+  <rect x="100" y="37" width="77" height="66" rx="8" fill="url(#case)" stroke="url(#edge)" stroke-width="1.6"/>
+  <rect x="111" y="40" width="54" height="60" rx="3" fill="#171c23" stroke="#818b98"/>
+  <use href="#mount" x="106" y="44"/><use href="#mount" x="171" y="44"/>
+  <use href="#mount" x="106" y="96"/><use href="#mount" x="171" y="96"/>
+  <use href="#fin" y="42"/><use href="#fin" y="48"/><use href="#fin" y="54"/>
+  <use href="#fin" y="82"/><use href="#fin" y="88"/><use href="#fin" y="94"/>
+  <path d="M120 60v20m0-10h14m0-10v20M141 62h7a8 8 0 0 1 0 16h-7z"
+        stroke="#dcf6ff" stroke-width="4.5" stroke-linejoin="round" fill="none"/>
+  <path d="M103 60h5m-5 6h5m-5 6h5" stroke="#e3c686" stroke-width="3"/>
+  <circle cx="171" cy="84" r="2.5" fill="#87eaff"/>
+
+  <!-- Camera with a two-step lens barrel and blue anti-reflection coating -->
+  <rect x="18" y="36" width="60" height="65" rx="10" fill="#171c23" stroke="#11161c" stroke-width="2"/>
+  <rect x="15" y="35" width="57" height="62" rx="8" fill="url(#case)" stroke="url(#edge)" stroke-width="1.6"/>
+  <use href="#mount" x="22" y="42"/><use href="#mount" x="65" y="42"/>
+  <use href="#mount" x="22" y="90"/><use href="#mount" x="65" y="90"/>
+  <circle cx="44" cy="67" r="26" fill="#11151b"/>
+  <circle cx="43" cy="65" r="24" fill="url(#rim)"/>
+  <circle cx="43" cy="65" r="20.5" fill="#10161e" stroke="#7ddffb" stroke-width="2"/>
+  <circle cx="43" cy="65" r="16" fill="url(#glass)" stroke="#55667c"/>
+  <circle cx="43" cy="65" r="9" fill="#090e19" opacity=".75"/>
+  <ellipse cx="36" cy="57" rx="6.3" ry="3.4" transform="rotate(-36 36 57)" fill="#effbff" opacity=".9"/>
+  <path d="M46 77q6-1 9-8" fill="none" stroke="#86bff5" stroke-width="2" stroke-linecap="round" opacity=".8"/>
+</svg>
