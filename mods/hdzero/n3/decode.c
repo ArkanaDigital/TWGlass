@@ -49,7 +49,7 @@ typedef struct {
     picture_pipe_t *pictures;
     uint8_t *preview;
     hdz_mode_t first;
-    unsigned frames, published, resets, packets, gaps, discarded, partial;
+    unsigned frames, published, resets, packets, gaps, discarded, partial, shifts;
     uint64_t replaced;
     size_t pairs;
     hdz_n3_display_t display;
@@ -363,6 +363,7 @@ static int replay_iq(FILE *in, size_t remaining, format_t fmt, unsigned rate, hd
                 break;
             }
             remaining -= sizeof h;
+            r->shifts |= 1u << h.shift;
             int gap = h.lost || (h.fmt & IQP_FMT_PAUSE) ||
                       (pairs && (h.seq != next || IQP_FMT_ANT(h.fmt) != antenna));
             gaps += gap;
@@ -813,6 +814,11 @@ int main(int argc, char **argv) {
         struct timespec cpu = {0};
         clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cpu);
         thread_cost(READER, own_tid());
+        // shift: the lowest and highest packet scale. A packet's largest raw
+        // sample was at most 10 << shift. carrier_hz: the offset the tracker found.
+        printf(",\"carrier_hz\":%.0f,\"snr_db\":%.1f,\"shift\":[%d,%d]",
+               isfinite(status.carrier_hz) ? status.carrier_hz : 0, isfinite(status.snr_db) ? status.snr_db : 0,
+               r.shifts ? __builtin_ctz(r.shifts) : 0, r.shifts ? 31 - __builtin_clz(r.shifts) : 0);
         printf(",\"cpu_ms\":%" PRIu64 ",\"over_budget\":%u,\"thread_ms\":{",
                (uint64_t)cpu.tv_sec * 1000u + (uint64_t)cpu.tv_nsec / 1000000u, over_budget);
         for (int i = 0; i < ROLES; ++i)

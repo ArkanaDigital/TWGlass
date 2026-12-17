@@ -148,7 +148,10 @@ not that it needs more of them. In a live session the four sample threads
 run SCHED_FIFO 2 within the Analog decoder's CPU budget and the picture
 thread stays at nice -15: short of CPU, the N3 shows fewer pictures
 instead of losing samples. `over_budget` counts the seconds in which a
-sample thread used up that budget and finished at nice -15. With `--panel` each complete frame goes straight to the idle
+sample thread used up that budget and finished at nice -15. `shift` gives
+the lowest and highest scale of the radio's packets: a packet's largest raw
+sample was at most `10 << shift`. `carrier_hz` and `snr_db` are the
+tracker's carrier offset and signal-to-noise ratio at the end of the run. With `--panel` each complete frame goes straight to the idle
 presenter, without replay or artificial pacing. The normal N3 Analog build
 does not advertise a continuous IQ source.
 
