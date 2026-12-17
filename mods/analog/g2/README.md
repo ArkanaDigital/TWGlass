@@ -1,7 +1,7 @@
 # Goggles 2 internal analog bench
 
-Experimental Linux tools for DJI Goggles 2 (ZV900). No G2 firmware has been
-verified for internal analog reception. Keep these tools on the bench. They
+Experimental Linux tools for DJI Goggles 2 (ZV900). TWGlass has not verified
+internal analog reception on any G2 firmware. Keep these tools on the bench. They
 run separately from the web installer, G3 runtime, N3 decoder and PC Display.
 
 ## Feasibility
@@ -18,10 +18,25 @@ development and separately describes an external capture card. Neither provides
 a public G2 radio interface that TWGlass can use here. No OpenG2 code is used
 in this receiver.
 
-The [OpenDJI](https://github.com/LAP87/OpenDJI) FM/CVBS decoder already in TWGlass
-can process complex samples independently of the radio. A G2 still needs a driver
-that supplies continuous I/Q from its own antenna, enough CPU throughput and a
-supported way to present fields on the panel. A digital H.264 input such as
+[OpenDJI's G2 bench guide](https://github.com/LAP87/OpenDJI/blob/main/docs/g2-analog.md)
+reports a first NTSC colour picture on the G2 panels from the goggles' own radio
+on 2026-12-13, with the code public since 2026-12-14
+([pull request](https://github.com/LAP87/OpenDJI/pull/68)). The report covers one
+unit whose radio image is versioned 10.00.81.84, which matches no public
+firmware package. It runs a modified copy of the radio's stock image from RAM,
+and a restore step returns the stock radio. Its stated limits are a channel change of about 30 s,
+4 to 10 frames per second in the first run and periodic noise bands whose fix
+is not yet tested on hardware. TWGlass has not reproduced it and knows of no
+independent confirmation (checked 2026-12-17).
+
+That route differs from the one these tools test. There the radio's own
+processor does the FM step and passes phase samples over its internal USB link
+to a program on the goggles. No V4L2 SDR node is involved, so `probe` and
+`check` do not cover it. The [OpenDJI](https://github.com/LAP87/OpenDJI) FM/CVBS
+decoder already in TWGlass takes complex samples. Using that route here would
+need a phase-sample input for the decoder, a reader for that link, enough CPU
+throughput and a supported way to present fields on the panel. The radio image
+derives from DJI's firmware. A digital H.264 input such as
 Virtual Flight cannot supply the radio samples.
 
 ## Build and test on Linux
