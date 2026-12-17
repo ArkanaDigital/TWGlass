@@ -421,7 +421,9 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
     });
     return g2Enable(d, session, root, opts);
   }
-  const fw = firmwareInfo(identity.firmware ?? null);
+  // contract/firmware.json is Goggles 3's matrix: another model's tested firmware is its target's
+  const fw3 = firmwareInfo(identity.firmware ?? null);
+  const fw: FirmwareInfo = fw3.version && model && (targets[model] as { firmware?: string }).firmware === fw3.version ? { ...fw3, status: "supported" } : fw3;
   log(`firmware ${fw.version ?? "unknown"} (${fw.status})`);
   let ok = false;
   try { ok = await opts.confirmFirmware(fw); }

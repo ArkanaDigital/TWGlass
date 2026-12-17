@@ -8,8 +8,9 @@
   import { antennas, channels, connectReceiver, firmwareVersions, modes, type Reception } from "#mods/analog/web/n3.ts";
   import { n3Decoder } from "#mods/analog/web/n3install.ts";
   import {
-    inspectAnalog, installAnalog, n3AnalogConfig, removeAnalog, returnToDji, setKillSwitch,
-    tuneAnalog, validateAnalogManifest, type AnalogManifest, type AnalogState,
+    analogSettings, inspectAnalog, installAnalog, installMode, n3AnalogConfig, readAnalogLogs, readAnalogSettings, removeAnalog,
+    returnToDji, setAnalogSettings, setKillSwitch, startAnalog, stopAnalog, validateAnalogManifest,
+    type AnalogManifest, type AnalogState,
   } from "#mods/analog/web/n3analog.ts";
   import { recording } from "#mods/analog/web/decoder.ts";
   import Icon from "./Icon.svelte";
@@ -27,12 +28,15 @@
   let analogManifest = $state.raw<AnalogManifest>();
   let analogState = $state.raw<AnalogState>();
   let analogProgress = $state("");
+  let settings = $state.raw<Record<string, string | null>>({});
+  let logs = $state("");
   let controller = $state.raw<Awaited<ReturnType<typeof connectReceiver>>>();
   let reading = $state.raw<Reception>();
   let channel = $state("");
   let standard = $state<keyof typeof modes>("Auto");
   let antenna = $state<keyof typeof antennas>("Auto");
   let busy = $state(false), error = $state(""), message = $state("");
+  const bootOn = $derived(!!analogState?.permanent && !analogState.killSwitch);
   let picture = $state<HTMLCanvasElement>();
   let captured = $state(false);
   let timer: ReturnType<typeof setTimeout>;
@@ -46,6 +50,8 @@
     analogManifest = undefined;
     analogState = undefined;
     analogProgress = "";
+    settings = {};
+    logs = "";
   }
 
   function disconnect() {
@@ -72,6 +78,7 @@
       if (ended || receiver !== dev) return;
       analogManifest = manifest;
       analogState = await inspectAnalog(dev, manifest);
+      settings = await readAnalogSettings(dev);
       scheduleAnalog();
     } catch { /* older builds or no N3 analog bundle: the section stays hidden */ }
   }
@@ -104,40 +111,46 @@
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
 
-  async function analogAction(kind: "ram" | "permanent" | "return" | "kill" | "remove" | "tune") {
+  // Install and the power-on switch do what ./tg install and ./tg boot on|off do (host/cli/src/n3.ts).
+  async function analogAction(kind: "install" | "boot" | "return" | "remove" | "tune" | "set" | "start" | "stop" | "logs", changes: Record<string, string> = {}) {
     const dev = receiver, manifest = analogManifest;
     if (!dev || !manifest) return;
     error = message = analogProgress = "";
     busy = true;
     try {
-      if (kind === "ram" || kind === "permanent") {
-        if (!dev.root) throw new Error("The N3 log-export interface is unavailable; close other programs using the goggles and reconnect.");
-        if (kind === "permanent" && !confirm("Patch /vendor/lib64/gps.default.so for boot auto-start? A backup of your stock file will be downloaded and kept on the goggles. /system is not touched.")) return;
-        message = "Installing N3 Analog receiver…";
-        await installAnalog(dev, manifest, {
-          mode: kind,
-          root: dev.root,
-          backup: kind === "permanent" ? downloadBackup : undefined,
-          log: (p) => { analogProgress = `${p.step}/${p.total} · ${p.detail}`; },
-          fetchBytes: async (entry) => {
-            const res = await fetch((asset as (p: string) => string)(`${n3AnalogConfig.bundle}/${entry.path}`), { cache: "no-store" });
-            if (!res.ok) throw new Error(`N3 analog file unavailable: ${entry.path}`);
-            return new Uint8Array(await res.arrayBuffer());
-          },
-        });
+      if (kind === "install" || kind === "boot") {
+        const on = kind === "boot" && !bootOn;
+        const state = analogState ?? await inspectAnalog(dev, manifest);
+        const mode = kind === "install" ? installMode(state) : on && !state.permanent ? "permanent" : null;
+        if (mode) {
+          const root = dev.root;
+          if (!root) throw new Error("The N3 log-export interface is unavailable; close other programs using the goggles and reconnect.");
+          if (mode === "permanent" && state.gps !== "patched" && !confirm("Patch /vendor/lib64/gps.default.so so the receiver starts at power-on? A backup of your stock file will be downloaded and kept on the goggles. /system is not touched.")) return;
+          message = "Installing N3 Analog receiver…";
+          await installAnalog(dev, manifest, {
+            mode,
+            root,
+            backup: mode === "permanent" ? downloadBackup : undefined,
+            log: (p) => { analogProgress = `${p.step}/${p.total} · ${p.detail}`; },
+            fetchBytes: async (entry) => {
+              const res = await fetch((asset as (p: string) => string)(`${n3AnalogConfig.bundle}/${entry.path}`), { cache: "no-store" });
+              if (!res.ok) throw new Error(`N3 analog file unavailable: ${entry.path}`);
+              return new Uint8Array(await res.arrayBuffer());
+            },
+          });
+        }
+        if (kind === "boot") await setKillSwitch(dev, !on);
         analogState = await inspectAnalog(dev, manifest);
-        message = kind === "permanent"
-          ? "N3 Analog installed with boot auto-start. Use the goggles menu to pick a channel; Return to DJI O4 or the boot kill switch ends it."
-          : "N3 Analog installed for this session (RAM mode). A power-cycle restores the stock boot and radio; use boot auto-start to keep it.";
+        const boot = analogState.permanent && !analogState.killSwitch;
+        message = kind === "install"
+          ? `N3 Analog installed and started. Start at power-on ${boot ? "stays on" : "is off: turn it on to have the receiver start with the goggles"}.`
+          : boot ? "Start at power-on is on: the receiver starts with the goggles from the next power-on."
+          : "Start at power-on is off: the receiver stays installed, the next power-on is DJI's own.";
       } else if (kind === "return") {
         await returnToDji(dev);
         await new Promise((r) => setTimeout(r, 800));
         analogState = await inspectAnalog(dev, manifest);
         message = "Returned the N3 radio to DJI O4.";
-      } else if (kind === "kill") {
-        await setKillSwitch(dev, !analogState?.killSwitch);
-        analogState = await inspectAnalog(dev, manifest);
-        message = analogState.killSwitch ? "Boot kill switch on: the next boot stays stock DJI O4." : "Boot kill switch off: boot auto-start is active again.";
       } else if (kind === "remove") {
         if (!dev.root) throw new Error("The N3 log-export interface is unavailable.");
         if (!confirm("Remove the N3 Analog receiver and restore the stock gps.default.so? The modded UI is closed.")) return;
@@ -148,11 +161,23 @@
         analogState = await inspectAnalog(dev, manifest);
         message = "N3 Analog removed. The stock radio boot hook is restored; power-cycle if the screen did not come back.";
       } else if (kind === "tune") {
-        const target = await tuneAnalog(dev, channel, standard, antenna);
+        await setAnalogSettings(dev, { channel });
         await new Promise((r) => setTimeout(r, 900));
         analogState = await inspectAnalog(dev, manifest);
-        message = `Tuned ${target.name} (${target.mhz} MHz). Signal lock appears after the radio tunes.`;
+        message = `Tuned ${channel}. The picture locks within a few seconds; the first analog start takes about 45 s.`;
+      } else if (kind === "set") {
+        await setAnalogSettings(dev, changes);
+        message = "Setting applied. The goggles' menu shows it the next time it opens.";
+      } else if (kind === "start" || kind === "stop") {
+        if (!dev.root) throw new Error("The N3 log-export interface is unavailable.");
+        await (kind === "start" ? startAnalog(dev, dev.root) : stopAnalog(dev, dev.root));
+        await new Promise((r) => setTimeout(r, 1500));
+        analogState = await inspectAnalog(dev, manifest);
+        message = kind === "start" ? "Receiver started." : "Receiver stopped: DJI's own UI until it is started again or the next boot.";
+      } else if (kind === "logs") {
+        logs = await readAnalogLogs(dev, 40);
       }
+      if (kind !== "logs" && kind !== "remove") settings = await readAnalogSettings(dev);
     } catch (e) {
       error = (e as Error).message;
     } finally {
@@ -332,16 +357,27 @@
       <div class="row between">
         <strong>N3 Analog receiver · v{analogManifest.version}</strong>
         <span class="pill" class:ok={!!analogState?.installed} class:idle={!analogState?.installed}>
-          {analogState?.permanent ? "Boot auto-start" : analogState?.installed ? "RAM session" : "Not installed"}
+          {analogState?.installed ? "Installed" : "Not installed"}
         </span>
       </div>
       {#if analogState}
         <p class="small muted">
           Boot patch: {analogState.gps} · {analogState.running ? "receiver running" : "receiver stopped"}
           {#if analogState.status.link}{`· ${analogState.status.signal_db ?? "—"} dB · ${analogState.status.ant_active ?? "—"}`}{/if}
-          {#if analogState.killSwitch}· boot kill switch ON{/if}
         </p>
         {#if analogState.installed}
+          <div class="row between">
+            <div>
+              <strong>Start at power-on</strong>
+              <p class="small muted">{bootOn ? "On: the receiver starts with the goggles." : "Off: after a power-off the goggles start as usual, without the receiver, until you start it here."}</p>
+            </div>
+            <label class="switch">
+              <span class="sr">Start automatically at power-on</span>
+              <!-- a failed USB operation leaves bootOn unchanged, so the browser's own toggle is undone here -->
+              <input type="checkbox" role="switch" checked={bootOn} disabled={busy}
+                onchange={(e) => { e.currentTarget.checked = bootOn; void analogAction("boot"); }} />
+            </label>
+          </div>
           <div class="fields">
             <label>Channel
               <select bind:value={channel} disabled={busy}>
@@ -349,41 +385,34 @@
                 {#each channels as c}<option value={c.name}>{c.name} · {c.mhz} MHz</option>{/each}
               </select>
             </label>
-            <label>Standard
-              <select bind:value={standard} disabled={busy}>
-                {#each Object.keys(modes) as m}<option>{m}</option>{/each}
-              </select>
-            </label>
-            <label>Antenna
-              <select bind:value={antenna} disabled={busy}>
-                {#each Object.keys(antennas) as a}<option>{a}</option>{/each}
-              </select>
-            </label>
+            {#each Object.entries(analogSettings).filter(([id]) => id !== "mode" && id !== "channel") as [id, s] (id)}
+              <label>{s.label}
+                <select value={settings[id] ?? ""} disabled={busy} onchange={(e) => analogAction("set", { [id]: e.currentTarget.value })}>
+                  {#if !settings[id]}<option value="" disabled>Unknown</option>{/if}
+                  {#each Object.keys(s.options) as o}<option>{o}</option>{/each}
+                </select>
+              </label>
+            {/each}
           </div>
+          <p class="small muted">A setting applies when you pick it. Bandwidth restarts the radio (about 45 s).</p>
           <div class="row">
             <button class="primary" disabled={busy || !channel} onclick={() => analogAction("tune")}>Tune</button>
             <button disabled={busy} onclick={() => analogAction("return")}>Return to DJI O4</button>
-            {#if !analogState.permanent}
-              <button disabled={busy} onclick={() => analogAction("permanent")}>Add boot auto-start</button>
-            {/if}
-            {#if analogState.permanent || analogState.gps === "patched"}
-              <button disabled={busy} onclick={() => analogAction("kill")}>
-                {analogState.killSwitch ? "Disable boot kill switch" : "Enable boot kill switch"}
-              </button>
-            {/if}
+            <button disabled={busy} onclick={() => analogAction(analogState?.running ? "stop" : "start")}>{analogState.running ? "Stop receiver" : "Start receiver"}</button>
+            <button disabled={busy} onclick={() => analogAction("logs")}>Logs</button>
             <button disabled={busy} onclick={() => analogAction("remove")}>Remove</button>
           </div>
           <p class="small muted">Press OK or hold Up for about a second. Choose Home → Start Analog. Over the picture, open Band and channel for the quick bar. Back cancels. To return to DJI O4, select Exit Analog and press OK twice.</p>
         {:else}
           <div class="row">
-            <button class="primary" disabled={busy} onclick={() => analogAction("ram")}>Install receiver (RAM)</button>
-            <button disabled={busy} onclick={() => analogAction("permanent")}>Install + boot auto-start</button>
+            <button class="primary" disabled={busy} onclick={() => analogAction("install")}>Install</button>
           </div>
         {/if}
       {:else}
         <p class="small muted">Reading receiver state…</p>
       {/if}
       {#if analogProgress}<p class="small muted">{analogProgress}</p>{/if}
+      {#if logs}<pre class="small">{logs}</pre>{/if}
       <p class="small muted">Receiver runtime from TamairNV/analog-n3 (GPL-3.0-or-later): volatile Sparrow2 RAM hooks, CP DUAL 2+3 antenna combining, CVBS decoder, in-goggles menu and display. Flat files are written to /vendor; boot auto-start additionally patches /vendor/lib64/gps.default.so after downloading and saving a stock backup. /system is never written.</p>
     </div>
   {/if}
@@ -503,5 +532,6 @@
   .analog-card { border: 1px solid var(--line); border-radius: var(--r-sm); padding: 14px; display: grid; gap: 10px; }
   .analog-card .row.between { justify-content: space-between; align-items: center; }
   .analog-card .small { margin: 0; }
+  pre { max-height: 18rem; overflow: auto; white-space: pre-wrap; }
   canvas { width: 100%; height: auto; aspect-ratio: 4/3; border-radius: var(--r-sm); }
 </style>
