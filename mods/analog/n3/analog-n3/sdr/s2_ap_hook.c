@@ -177,7 +177,9 @@ static uint32_t g_diag[8 + 16 * 16] __attribute__((section(".bss.odji_diag")));
 static volatile uint32_t g_fm_cost[8] __attribute__((used));
 static uint8_t  g_stream_buf[65536] __attribute__((unused)); /* 64 KiB TX packing buffer in former LK SRAM */
 #define FM_FIELD_MAX_BYTES 327680u   /* 320 KiB = 21.33 ms @ 15.36 MSPS = full 288-line PAL / 240-line NTSC field */
-static uint8_t  g_fm_field[FM_FIELD_MAX_BYTES];
+/* Word aligned: a 2-byte static placed ahead of it left the epoch headers and USB writes off a word
+ * boundary, and the radio dropped off the bus at the first stream (N3 bench build, 2026-12-17). */
+static uint8_t  g_fm_field[FM_FIELD_MAX_BYTES] __attribute__((aligned(4)));
 
 /* Async ping-pong USB 3.0 TX ring (32 x 8 KiB = 256 KiB aliased inside g_fm_field -> ZERO extra BSS!).
  * 8 KiB slots (0.533 ms @ 15.36 MSPS, exact 4 x 2048 B CherryUSB packets) align cleanly with the
@@ -192,8 +194,13 @@ _Static_assert(TX_SLOT_BYTES == HDZ_PACKET_BYTES, "IQP must fit one USB slot");
 #define HDZ_RX_FLAG (1u << 31) /* internal only, never passed through from FM */
 static uint16_t hdz_seq;
 static uint32_t hdz_last_yield;
+/* Why the IQ stream had gaps since the last epoch header, one saturating byte each:
+ * dump control rewritten, ring polled a lap late, receiver paused, ring overrun. */
+static uint32_t hdz_why;
+#define HDZ_WHY(n) do { if (((hdz_why >> (8u * (n))) & 0xffu) != 0xffu) hdz_why += 1u << (8u * (n)); } while (0)
 #else
 #define HDZ_RX_FLAG 0u
+#define HDZ_WHY(n) ((void)0)
 #endif
 static uint32_t          g_tx_len[TX_RING_SLOTS];
 static volatile uint32_t g_tx_wr = 0u;
@@ -2715,10 +2722,10 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
         uint32_t *hp = (uint32_t *)(g_fm_field + ((tx_slot_seq & TX_RING_MASK) * TX_SLOT_BYTES));
         hp[0] = ODJI_MAGIC;
         hp[1] = response;
-        hp[2] = iqp ? 0u : st_w;
+        hp[2] = st_w;
         hp[3] = total_out_bytes;
 #ifdef N3_HDZERO_IQP
-        if (iqp) hp[3] = HDZ_WIRE_TOTAL;
+        if (iqp) { hp[2] = warm_ok ? hdz_why : 0u; hp[3] = HDZ_WIRE_TOTAL; hdz_why = 0u; }
 #endif
         g_tx_len[tx_slot_seq & TX_RING_MASK] = sizeof(struct odji_rsp);
         g_tx_err = 0;
@@ -2788,6 +2795,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
 #ifdef N3_HDZERO_IQP
     if (iqp) {
         if (!warm_ok || overruns) ++hdz_seq;
+        if (warm_ok && overruns) HDZ_WHY(3u); /* the next request came a ring lap late */
         /* Include the header wait in the lap check. An epoch is shorter than
          * the watchdog yield interval, so keep that clock across epochs. */
         if (warm_ok) {
@@ -2806,6 +2814,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
             uint32_t ctl_now = REG32(L1C_RXDFE_DUMP_CTL + 0x00u);
             if (ctl_now != expected_ctl) {
                 gap = 1;
+                HDZ_WHY(0u);
                 g_diag[1]++;
                 g_diag[2] = ctl_now;
                 REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = expected_ctl;
@@ -2813,7 +2822,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
             uint32_t wr = REG32(base + 0x5cu);
             {
                 const uint32_t pc = DWT_CYCCNT_REG;
-                if (pc - last_poll_c > lap_cyc) { g_lk_laps++; gap = 1; }
+                if (pc - last_poll_c > lap_cyc) { g_lk_laps++; gap = 1; HDZ_WHY(1u); }
                 last_poll_c = pc;
             }
             if (wr >= ring_base && wr < ring_base + ring_len) {
@@ -2830,7 +2839,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
                     if (adv_c > 1000u * 624u) {   /* > 1 ms without DMA progress: a seize ended */
                         if (off_env_ok && off_env > off) {
                             const uint32_t miss_s = (uint32_t)(off_env - off) >> samp_shift;
-                            if (miss_s > 512u) gap = 1; /* beyond normal DMA burst jitter */
+                            if (miss_s > 512u) { gap = 1; HDZ_WHY(2u); } /* beyond normal DMA burst jitter */
                             uint32_t miss_out = half_rate ? (miss_s >> 1) : (full_rate ? miss_s : ((miss_s / 3u) << 1));
                             /* The seize is a fixed 6.000 ms of the sample clock (djAI measured 92096..92140
                              * output samples, limited by the poll): snap to it, the decoder needs the line
@@ -2889,6 +2898,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
             /* Exact 6.0000 ms (dup2=0) / 3.0000 ms (dup2=1) 737,280 B overrun snap, marked like a seize */
             overruns++;
             gap = 1;
+            HDZ_WHY(3u);
             if (gap_fill && fill_nom < (total_out_bytes >> 1)) {
                 if (!fill_pending) fill_at_total = dma_total - avail;
                 fill_pending += snap_out;
@@ -3890,8 +3900,9 @@ static void odji_sdr_task(void *arg)
                 send_rsp(opened, CMD_HDZ_IQP, 1u, NULL, 0u);
                 break;
             }
-            /* Fixed ANT2, 15.36 MS/s, warm receive ring. */
-            run_iq_field_fm(opened, HDZ_WIRE_TOTAL, 0u, 0u, HDZ_RX_FLAG | 65536u | 8u);
+            /* Fixed ANT2, 15.36 MS/s, warm receive ring, 24 KiB USB requests (4096): the pair that
+             * streamed without a gap on the N3 bench (2026-12-17). 2 KiB requests were not re-tested. */
+            run_iq_field_fm(opened, HDZ_WIRE_TOTAL, 0u, 0u, HDZ_RX_FLAG | 65536u | 8u | 4096u);
             break;
 #endif
         case CMD_IQ_FIELD_FM: {

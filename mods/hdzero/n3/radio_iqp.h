@@ -48,6 +48,24 @@ static inline unsigned hdz_radio_nibble(int16_t s, unsigned shift) {
 // pairs, with no FM filtering or decimation between the radio and resampler.
 static inline void hdz_radio_pack(uint32_t *out, const volatile uint32_t *src,
                                   uint32_t count, unsigned shift) {
+#if defined(__thumb2__) && defined(__GNUC__)
+    // One load per sample ran the N3's M7 at half the sample clock on its
+    // uncached receive ring. Load four samples in one burst, as the FM path does.
+#define HDZ_NIB(w, bit) \
+    "sxth r5, " w "\n asr r5, r5, %[s]\n asr " w ", " w ", r11\n" \
+    "ssat r5, #4, r5\n ssat " w ", #4, " w "\n" \
+    "bfi r8, " w ", #" bit ", #4\n bfi r8, r5, #" bit "+4, #4\n"
+    if (!count) return;
+    __asm__ volatile(
+        "add r11, %[s], #16\n"
+        "1: ldmia %[src]!, {r4, r5, r6, r8, r9, r10, r12, lr}\n"
+        HDZ_NIB("r4", "0") HDZ_NIB("r6", "8") HDZ_NIB("r9", "16") HDZ_NIB("r12", "24")
+        "str r8, [%[out]], #4\n subs %[n], %[n], #4\n bhi 1b\n"
+        : [out] "+r"(out), [src] "+r"(src), [n] "+r"(count)
+        : [s] "r"(shift)
+        : "r4", "r5", "r6", "r8", "r9", "r10", "r11", "r12", "lr", "cc", "memory");
+#undef HDZ_NIB
+#else
     for (uint32_t i = 0; i < count; i += 4) {
         uint32_t word = 0;
         for (unsigned j = 0; j < 4; ++j) {
@@ -58,6 +76,7 @@ static inline void hdz_radio_pack(uint32_t *out, const volatile uint32_t *src,
         }
         *out++ = word;
     }
+#endif
 }
 
 // The producer waits for a full packet. Scan both parts before packing, as
