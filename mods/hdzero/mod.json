@@ -3,9 +3,9 @@
   "sdk": "^1.0.0",
   "id": "hdzero",
   "name": "HDZero FPV",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "summary": "HDZero 5.8 GHz digital FPV receiver using the goggles' own Sparrow2 radio.",
-  "description": "Experimental receive-only HDZero viewer for DJI Goggles 3, firmware 01.00.1600 build 38460. Uses the internal radio in place of O4. CPU reception tested on one G3. Latency and DSP reception are unverified. Push up over video for the quick bar. For bench testing only.",
+  "description": "Experimental receive-only HDZero viewer for DJI Goggles 3, firmware 01.00.1600 build 38460. Uses the internal radio in place of O4. CPU reception and screen recording tested on one G3. DSP startup failed on that unit. Push up over video for the quick bar. For bench testing only.",
   "authors": [{ "name": "0x796935" }],
   "license": "AGPL-3.0-or-later",
   "links": {
@@ -18,12 +18,13 @@
   "capabilities": [
     "temporarily takes the internal radio away from DJI video and control links",
     "scans for HDZero and displays the selected channel, OSD and reception HUD",
+    "records the screen on the goggles' SD card when you choose REC in the quick bar",
     "adds HDZero FPV to Apps and HDZERO to Select Aircraft",
     "attempts to restore the DJI radio on exit"
   ],
   "assets": ["NOTICE", "assets/icon.rgba", "assets/dsp_boot.bin", "assets/dsp_rpc.bin"],
   "build": {
-    "preload": { "src": ["entry.c", "clip_poll.c", "stock_ui.c", "aircraft.c"] },
+    "preload": { "src": ["entry.c", "clip_poll.c", "stock_ui.c", "aircraft.c", "record.c"] },
     "bins": {
       "channels": { "src": ["channels.c"], "use": ["ui"] },
       "quickbar": { "src": ["quickbar.c"], "use": ["ui"] },
@@ -46,14 +47,16 @@
       "label": "Receiver",
       "default": "CPU",
       "options": ["CPU", "Sparrow2 DSP"],
-      "help": "CPU uses the original receiver. DSP moves demodulation to the radio. For DSP, select a bandwidth or scan first."
+      "live": true,
+      "help": "Applies when you reopen the channel picker. DSP is experimental and failed to start on our test G3. Select a bandwidth or search first."
     },
     "band": {
       "type": "enum",
       "label": "RF Band",
       "default": "Auto",
       "options": ["Auto", "Wide", "Narrow"],
-      "help": "Use Narrow for 540p60 and Wide for 720p60, 540p90 or 1080p30. Auto on DSP uses a fresh scan."
+      "live": true,
+      "help": "Applies when you reopen the channel picker. Use Narrow for 540p60 and Wide for 720p60, 540p90 or 1080p30. Auto on DSP uses a fresh search."
     },
     "picture_shape": {
       "type": "enum",

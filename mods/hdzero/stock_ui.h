@@ -5,7 +5,7 @@
 #include "tg.h"
 
 __attribute__((visibility("hidden"))) int hdz_stock_idle(void);
-__attribute__((visibility("hidden"))) void hdz_stock_ui_start(const tg_host *host);
+__attribute__((visibility("hidden"))) int hdz_stock_ui_start(const tg_host *host);
 __attribute__((visibility("hidden"))) void hdz_stock_ui_set(int active);
 __attribute__((visibility("hidden"))) int  hdz_stock_ui_active(void);
 

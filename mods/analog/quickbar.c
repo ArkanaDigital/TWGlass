@@ -233,6 +233,7 @@ static void draw(tg_ui *ui, const state_t *s, int focus, const char *action_note
     quickbar_draw(ui, focus, action_note, apply_note, "EXIT ANALOG", LETTER[s->band], s->channel + 1,
                   MHZ[s->band][s->channel], s->band != s->tuned_band || s->channel != s->tuned_channel,
                   s->link && s->has_status, s->video, level, s->signal_db, s->standard);
+    tg_ui_present(ui);
 }
 
 /* ---- the bar ------------------------------------------------------------------ */

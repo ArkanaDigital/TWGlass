@@ -6,6 +6,10 @@
 #define TG_HDZERO_BUILD_LINE "ro.build.version.incremental=38460"
 #define TG_HDZERO_CONF_FILE "hdzero.conf"
 #define TG_HDZERO_STATUS_FILE "status"
+#define TG_HDZERO_REC_REQUEST "rec.request"
+#define TG_HDZERO_REC_STATE "rec.state"
+#define TG_HDZERO_REC_REQUEST_MS 1500
+#define TG_HDZERO_REC_START_MS 3000
 #define TG_HDZERO_LOG_FILE "hdzero.log"
 #define TG_HDZERO_VIEW_LOCK "view.lock"
 #define TG_HDZERO_READY_LOCK "hdzero/o4-idle.lock"

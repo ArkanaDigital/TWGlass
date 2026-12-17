@@ -33,7 +33,9 @@ all alpha mods and currently exceeds TWGlass's 3 MiB code budget.
 1. Exit Analog first. In **Mods → HDZero FPV**, choose **Receiver** and **RF Band**.
    CPU with Auto probes the selected channel. Sparrow2 DSP needs **Wide** or
    **Narrow**, or a detection from **Search** in the current channel picker.
-   A saved scan is for reference only.
+   A saved scan is for reference only. Reopen the channel picker after changing
+   either setting. Start with CPU. On our G3 the DSP failed to start twice
+   before it could tune a channel.
 2. Open **Apps → HDZero FPV** or **Select Aircraft → HDZERO**. Choose **Search**
    or push **Right** for the channel grid. Select a channel and press **OK**.
    A search uses the CPU receiver with either setting.
@@ -43,8 +45,8 @@ all alpha mods and currently exceeds TWGlass's 3 MiB code budget.
    **OK** within five seconds. The bar closes after ten seconds of inactivity.
 4. **Back** cancels a search or exits live video when the bar is closed.
    Wait for O4 to restart and verify DJI video and control before using them.
-   If either is missing, power-cycle
-   the goggles and verify again. See [safety notes](../../docs/safety.md#hdzero-fpv-on-goggles-3).
+   If either is missing, power-cycle the goggles and verify again.
+   See [safety notes](../../docs/safety.md#hdzero-fpv-on-goggles-3).
 
 Under **Mods → HDZero FPV → Picture shape**, **4:3** fills the panel height
 with side margins, as in Analog. **16:9** fills the whole screen for a wide
@@ -53,6 +55,25 @@ pixels to 1440 × 1072. Larger modes use the 4:3 window for this setting.
 Shape changes apply live. **Reception HUD**, **HUD position** and **HUD size**
 control the antenna and channel display independently of the HDZero OSD.
 The web panel shows link quality and decoded and submitted frame rates.
+
+## Recording
+
+With a microSD card installed and live video on screen, push **Up**, then
+**Right** twice from Band. Press **OK** on **REC → Start**. Check for the
+red dot and timer. Use the same keys to select **REC → Stop** and wait for
+the indicator to clear before removing the card. Exiting HDZero also requests
+a stop for a clip it started. The goggles record their screen, including
+visible overlays, to a MOV file in DCIM. The file uses DJI's recorder timing.
+
+## Picture timing
+
+The decoder keeps one complete frame pending while another is being decoded.
+New arrivals replace only the pending frame. Two threads share macroblock rows
+and finish both NV12 planes before drawing the OSD and submitting the picture.
+The log reports two-second averages in microseconds for the frames submitted
+in that window (`pic_n`). Add `wait_us`, `idct_us` (including the OSD),
+`scale_us` and `push_us` for the time from complete frame to display submission.
+This excludes camera exposure, reception, demodulation and panel scanout.
 
 The CPU path processes radio samples on the host. The DSP path runs demodulation
 on Sparrow2 and leaves video decoding and OSD rendering on the host. The stock

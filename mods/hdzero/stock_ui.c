@@ -17,6 +17,7 @@
 
 #include "../core/display/bgsupp.h"
 #include "stock_ui.h"
+#include "record.h"
 #include "guard.h"
 #include <time.h>
 
@@ -44,10 +45,7 @@ typedef struct {
 static inline void hdz_bgview_tick(hdz_bg_view *v, int want, void *layer, bgsupp_get_fn get, bgsupp_set_fn set)
 {
     if (v->view != layer) {
-        if (v->s.suppressed && v->view) {
-            v->s.suppressed = 0;
-            set(v->view, v->s.saved);
-        }
+        /* A replacement can mean DJI already destroyed the previous view. */
         v->view = layer;
         v->s = (bg_supp){ 0, 0 };
     }
@@ -87,6 +85,14 @@ EXPORT int CoreRoot__DoesNeedUpdate(void *root)
     return real ? real(root) : 0;
 }
 
+/* DJI otherwise hides the recording sign whenever O4 is disconnected. */
+static int g_rec;
+EXPORT void DuOSDRecordIndicators_hideBothRec(void *self)
+{
+    REAL(void, "DuOSDRecordIndicators_hideBothRec", void *);
+    if (real && !g_rec) real(self);
+}
+
 static struct {
     int (*count)(void *);
     void *(*at)(void *, int);
@@ -94,6 +100,8 @@ static struct {
     void (*set_opacity)(void *, int);
     void (*capsule_event)(void *, void *), (*toast_event)(void *, void *);
     void *osd, *record, *indicators, *notes, *capsule, *toast, *sd;
+    void (*rec_flicker)(void *, void *, unsigned char);
+    void *(*load_str)(const void *), *rec_literals;
     void *(*auto_object)(void *, void *);
     void *status, *status_class;
     int (*connected)(void *), (*motors)(void *);
@@ -114,7 +122,7 @@ static void (*g_image_opacity)(void *, int);
 #define GONE_MAX 96
 static struct { void *view; int image; bg_supp s; } g_gone[GONE_MAX];
 static int g_ngone;
-static hdz_bg_view g_card;
+static hdz_bg_view g_card, g_rec_card;
 
 static void *vmt_of(void *o) { return o ? *(void **)o : NULL; }
 
@@ -215,10 +223,18 @@ static void apply(void *arg)
     int idle = s && hdz_idle(U.connected(s) & 255, U.motors(s) & 255, now, &until);
     __atomic_store_n(&last_idle, idle ? now : 0, __ATOMIC_RELEASE);
     stay_awake(on);
-    if (osd && (on || was || g_ngone || g_card.s.suppressed)) {
+    if (osd && (on || was || g_ngone || g_card.s.suppressed || g_rec_card.s.suppressed || g_rec)) {
         void *indicators = child(child(osd, U.record, 0), U.indicators, 0);
+        int rec = on && U.rec_flicker && hdz_record_visible();
         if (g_group_class) gone_apply(root, osd, on);
         hdz_bgview_tick(&g_card, on, child(indicators, U.sd, -1), U.get_opacity, U.set_opacity);
+        hdz_bgview_tick(&g_rec_card, rec, child(indicators, U.sd, 0), U.get_opacity, U.set_opacity);
+        if (indicators && g_rec != rec) {
+            g_rec = rec;
+            /* DJI's goggles-only timer label in DuOSDRecStateGroup, as in Analog. */
+            if (rec) U.rec_flicker(indicators, U.load_str((char *)U.rec_literals + 0x5e0), 0);
+            else DuOSDRecordIndicators_hideBothRec(indicators);
+        }
         if (on != was) {
             void *notes = child(root, U.notes, 0);
             void *c = child(notes, U.capsule, 0);
@@ -244,7 +260,7 @@ void hdz_stock_ui_set(int active)
         __atomic_store_n(&g_pending, 0, __ATOMIC_RELAXED);
 }
 
-void hdz_stock_ui_start(const tg_host *host)
+int hdz_stock_ui_start(const tg_host *host)
 {
     H = host;
     int ok = 1;
@@ -276,6 +292,10 @@ void hdz_stock_ui_start(const tg_host *host)
     *(void **)&U.leave_busy = dlsym(RTLD_DEFAULT, "MxPowerManagementIdleManager_onLeaveBusy");
     if (U.idle && U.idle_class && U.idle_state && U.has_reason && U.leave_busy)
         *(void **)&U.become_busy = dlsym(RTLD_DEFAULT, "MxPowerManagementIdleManager_onBecomeBusy");
+    *(void **)&U.load_str = dlsym(RTLD_DEFAULT, "EwLoadString");
+    U.rec_literals = dlsym(RTLD_DEFAULT, "__vmt_DuOSDRecStateGroup");
+    if (U.load_str && U.rec_literals)
+        *(void **)&U.rec_flicker = dlsym(RTLD_DEFAULT, "DuOSDRecordIndicators_flickerTopRec");
     for (int i = 0; i < NKEEP; i++) g_keep[i] = dlsym(RTLD_DEFAULT, KEEP[i]);
     g_group_class = dlsym(RTLD_DEFAULT, "__vmt_CoreGroup");
     g_image_class = dlsym(RTLD_DEFAULT, "__vmt_ViewsImage");
@@ -284,7 +304,8 @@ void hdz_stock_ui_start(const tg_host *host)
     const tg_display_api *d = host->service_get(TG_SERVICE_DISPLAY, 2);
     if (!ok || !d) {
         TG_LOG(H, TG_WARN, "the stock UI keeps its O4 parts: missing %s", d ? "symbols" : "core.display");
-        return;
+        return 0;
     }
     g_display = d;
+    return U.rec_flicker != NULL;
 }

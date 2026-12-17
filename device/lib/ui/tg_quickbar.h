@@ -8,7 +8,11 @@
 
 /* ---- the bar's place and look --------------------------------------------- */
 
-#define TILES 6
+enum { T_EXIT, T_SEARCH, T_BAND, T_CHANNEL,
+#ifdef TG_QUICKBAR_REC
+       T_REC,
+#endif
+       T_FREQ, T_SIGNAL, TILES };
 #define TILE_W 210
 #define TILE_H 132
 #define GAP 14
@@ -33,8 +37,6 @@
 #define C_DIM      0xff8091a7u
 #define C_PENDING  0xffffb020u
 #define C_GOOD     0xff3ec46du
-
-enum { T_EXIT, T_SEARCH, T_BAND, T_CHANNEL, T_FREQ, T_SIGNAL };
 
 /* ---- drawing ------------------------------------------------------------------ */
 
@@ -113,7 +115,6 @@ static void quickbar_draw(tg_ui *ui, int focus, const char *action_note, const c
     snprintf(cap, sizeof cap, link && standard[0] ? "SIGNAL · %s" : "SIGNAL", standard);
     tile(ui, T_SIGNAL, 0, cap, sig, link ? "dB" : NULL, link ? C_VALUE : C_DIM, 0, 56, 0);
     bars(ui, tile_x(T_SIGNAL) + 16, BAR_Y + PAD + TILE_H - BARS_LIFT, level, col);
-    tg_ui_present(ui);
 }
 
 #endif

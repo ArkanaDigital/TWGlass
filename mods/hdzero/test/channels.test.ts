@@ -64,17 +64,31 @@ linuxC.test("HDZero sorts detections by strength, keeps stale DSP Auto and missi
   assert.equal(run("OK,DOWN,OK,BACK", "", scan, false).command, "");
 });
 
-function quick(keys: string) {
+function quick(keys: string, rec = "", live = true) {
   const cwd = mkdtempSync(join(temp, "bar-"));
   mkdirSync(join(cwd, device.paths.run, dirname(device.files.popup)), { recursive: true });
   mkdirSync(join(cwd, device.paths.log), { recursive: true });
-  writeFileSync(join(cwd, hdzero.status_file), "tone=green\nvalue=540p90 21dB\nlevel=4\n");
+  writeFileSync(join(cwd, hdzero.status_file), "pid=421\nstart=1234\n" +
+    (live ? "tone=green\nshort=Live\nvalue=540p90 21dB\nlevel=4\n" : "tone=amber\nshort=Wait\n"));
+  if (rec) writeFileSync(join(cwd, hdzero.rec_state), rec);
   const r = spawnSync(bar, ["5473"], { cwd, timeout: 10000, encoding: "utf8", env: {
     ...process.env, TG_ROOT: cwd, TG_RUN_DIR: cwd, TG_UI_KEYS: keys, TG_UI_FONTS: join(ui, "font"),
   } });
   assert.equal(r.signal, null, r.stderr);
+  const request = join(cwd, hdzero.rec_request);
+  if (rec) return existsSync(request) ? readFileSync(request, "utf8") : "";
   return r.status;
 }
+
+linuxC.test("HDZero REC binds each request to its viewer, only starts live and can stop after signal loss", () => {
+  const press = "RIGHT,RIGHT,OK,BACK";
+  assert.match(String(quick(press, "Idle")), /^start 421 1234 \d+$/);
+  assert.match(String(quick(press, "REC", false)), /^stop 421 1234 \d+$/);
+  assert.equal(quick(press, "Idle", false), "");
+  for (const busy of ["Busy", "Starting", "Stopping", "Unavailable"])
+    assert.equal(quick(press, busy), "");
+  assert.equal(quick("RIGHT,RIGHT,UP,BACK", "Idle"), "");
+});
 
 linuxC.test("HDZero quick bar cancels edits, skips L1–L3 and asks twice before search or exit", () => {
   assert.equal(quick("RIGHT,UP,BACK"), 0);

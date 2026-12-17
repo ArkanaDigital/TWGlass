@@ -8,6 +8,7 @@
 #define _GNU_SOURCE
 #endif
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -20,17 +21,18 @@
 #include "stock_ui.h"
 #include "aircraft.h"
 #include "guard.h"
+#include "record.h"
 
 TG_MOD("hdzero");
 
 static const tg_host *g_host;
-static char g_lock[256];
+static char g_lock[256], g_run[200];
 
 static int view_running(void) {
     if (!g_lock[0]) return 0;
     int fd = open(g_lock, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return 0;
-    int held = flock(fd, LOCK_SH | LOCK_NB) != 0;
+    int held = flock(fd, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK;
     close(fd);
     return held;
 }
@@ -41,7 +43,7 @@ static void *worker(void *arg) {
         void *h = dlopen("libew_gls.so", RTLD_NOW | RTLD_NOLOAD);
         if (!h) h = dlopen(TG_PATH_DJI_LIB_DIR "/libew_gls.so", RTLD_NOW | RTLD_NOLOAD);
         if (h) {
-            hdz_stock_ui_start(g_host);
+            hdz_record_init(g_run, hdz_stock_ui_start(g_host));
             break;
         }
         usleep(250 * 1000);
@@ -59,7 +61,9 @@ static void *worker(void *arg) {
             if (fcntl(ready, F_SETLK, &lk) == 0) held = idle;
             else if (held) { close(ready); return NULL; }
         }
-        hdz_stock_ui_set(view_running());
+        int viewing = view_running();
+        hdz_record_step(viewing);
+        hdz_stock_ui_set(viewing);
         usleep(250 * 1000);
     }
     return NULL;
@@ -72,9 +76,8 @@ int tg_mod_init(const tg_host *h) {
         return 0;
     }
     g_host = h;
-    char run[200] = "";
-    if (h->path(TG_PATH_KIND_RUN, NULL, run, sizeof run) > 0) {
-        snprintf(g_lock, sizeof g_lock, "%s/" TG_HDZERO_VIEW_LOCK, run);
+    if (h->path(TG_PATH_KIND_RUN, NULL, g_run, sizeof g_run) > 0) {
+        snprintf(g_lock, sizeof g_lock, "%s/" TG_HDZERO_VIEW_LOCK, g_run);
     }
     hdz_clip_poll_start(h);
     hdz_aircraft_start(h);

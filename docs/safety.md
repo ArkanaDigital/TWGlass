@@ -87,6 +87,18 @@ warning before the O4 reset. The last CPU run exited normally. Verify O4
 video and control separately before use. Sustained thermal behavior and O4
 flight operation were not tested.
 
+### HDZero screen recording
+
+On the same G3 we used **REC → Start** and **REC → Stop** from the HDZero
+quick bar during live CPU reception. The goggles showed a red dot and timer
+and added one H.264 MOV to the microSD card. It decoded at 1920 × 1080 with
+1,445 frames over 30.14 seconds of file time. Samples showed changing video
+in the expected 1440 × 1080 area with dark side margins. Recording was
+tested on the single decoder thread build before parallel decoding was added.
+We did not measure recording overhead, playback clock accuracy or DSP recording.
+Automatic stop on exit and protection of an existing recording were tested
+with a simulated recorder only.
+
 ## Multi-device web preview
 
 Only Goggles 3 uses the mod installer. The host checks model identity on the stock USB
