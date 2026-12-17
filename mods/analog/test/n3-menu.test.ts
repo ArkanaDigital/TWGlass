@@ -11,6 +11,12 @@ const dir = tmpDir("tw-n3-menu-");
 const flags = ["-std=gnu11", "-O2", "-Imods/analog/n3/analog-n3/mods", ...n3MenuFlags(process.cwd())];
 after(() => rmSync(dir, { recursive: true, force: true }));
 
+test("N3 presenter draws setup states and distinguishes taps, holds and releases from another menu", () => {
+  const bin = join(dir, "buttons");
+  ccSanitized(bin, "mods/analog/test/n3-menu-buttons.c", flags, ["-ldl", "-lpthread", "-lm"]);
+  execFileSync(bin, [], { timeout: 10000 });
+});
+
 test("N3 console navigation, preview, temperature and confirmation deadlines", () => {
   const bin = join(dir, "input");
   ccSanitized(bin, "mods/analog/test/n3-menu-input.c", flags, ["-lm"]);

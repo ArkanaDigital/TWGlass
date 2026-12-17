@@ -63,14 +63,85 @@ static void channels(void) {
     assert(settings.band == 5 && settings.channel == 5 && settings.freq_mhz == AM_BAND_FREQ[5][5]);
 
     focus(AM_CAT_ANALOG, R_CH_GRID);
-    KEY(OK); KEY(DOWN);
+    KEY(OK); KEY(DOWN); // R1 -> L5, as on the quick bar
+    assert(ui.chan_band == 5 && ui.chan_ch == 4);
+    KEY(LEFT); assert(ui.chan_ch == 4); // no wrap onto an unavailable cell
+    status.armed = 1;
     assert(KEY(OK) == AM_RES_NONE && ui.channel_panel && !ui.dirty && ui.toast[0]);
+    status.armed = 0;
     KEY(UP); KEY(RIGHT);
-    assert(KEY(OK) == AM_RES_APPLY && !ui.channel_panel && settings.channel == 1);
+    assert(KEY(OK) == AM_RES_APPLY && !ui.channel_panel && settings.band == 4 && settings.channel == 5);
+
+    focus(AM_CAT_ANALOG, R_QUICK);
+    settings.band = 0; // A1
+    KEY(OK); KEY(DOWN);
+    assert(ui.chan_band == 10 && ui.chan_ch == 5); // N3 also tunes X6–8
+    KEY(DOWN); KEY(RIGHT); KEY(UP); // H6 -> H7
+    assert(ui.chan_band == 9 && ui.chan_ch == 6);
+    KEY(UP); assert(!ui.chan_ch); // H8 out of range
+    KEY(BACK);
+    settings.band = 5;
+    settings.channel = 7;
+    KEY(OK); KEY(UP); KEY(UP); KEY(UP); KEY(UP);
+    assert(ui.chan_band == 9 && ui.chan_ch == 6); // O8 -> H7, not H1
+    KEY(BACK);
     focus(AM_CAT_ANALOG, R_QUICK);
     settings.mode = 0;
     KEY(OK); assert(ui.channel_panel && !ui.quick);
     KEY(BACK); assert(!ui.channel_panel && !ui.dirty);
+}
+
+static void shortcuts(void) {
+    focus(AM_CAT_ANALOG, R_QUICK);
+    am_open_session(&ui, &settings, TG_KEY_LEFT_CODE, ms);
+    assert(ui.cat == AM_CAT_HOME && ui.depth == AM_DEPTH_RAIL && !ui.quick);
+    assert(!am_accept_key(&ui, TG_KEY_LEFT_CODE, 2)); // held opener
+    assert(!am_accept_key(&ui, TG_KEY_UP_CODE, 2));
+    assert(am_accept_key(&ui, TG_KEY_UP_CODE, 1)); // no fixed cooldown on first navigation
+    assert(am_accept_key(&ui, TG_KEY_UP_CODE, 2));
+    assert(!am_accept_key(&ui, TG_KEY_UP_CODE, 0));
+    assert(!am_accept_key(&ui, TG_KEY_UP_CODE, 2));
+    assert(!am_accept_key(&ui, TG_KEY_OK_CODE, 2));
+    assert(KEY(BACK) == AM_RES_CLOSE);
+    am_open_session(&ui, &settings, TG_KEY_OK_CODE, ms);
+    assert(ui.cat == AM_CAT_ANALOG && ui.depth == AM_DEPTH_SUB && !ui.quick);
+    KEY(OK);
+    assert(ui.quick && !ui.direct && KEY(BACK) == AM_RES_NONE && !ui.quick);
+
+    am_open_session(&ui, &settings, TG_KEY_UP_CODE, ms);
+    assert(ui.direct && ui.quick && ui.quick_tile == Q_BAND);
+    KEY(RIGHT); KEY(UP);
+    assert(KEY(OK) == AM_RES_APPLY && settings.channel == 1 && ui.quick);
+    KEY(UP);
+    assert(KEY(BACK) == AM_RES_CLOSE && settings.channel == 1);
+    am_open_session(&ui, &settings, TG_KEY_UP_CODE, ms);
+    KEY(UP);
+    ms = ui.quick_until - 1;
+    assert(KEY(OK) == AM_RES_CLOSE && settings.band == 4 && !ui.quick);
+
+    focus(AM_CAT_ANALOG, R_QUICK);
+    am_open_session(&ui, &settings, TG_KEY_BACK_CODE, ms);
+    assert(ui.direct && ui.quick_tile == Q_EXIT && !ui.confirm_until);
+    assert(KEY(OK) == AM_RES_NONE && ui.confirm_until && settings.mode);
+    assert(KEY(BACK) == AM_RES_CLOSE && !ui.confirm_until && settings.mode && !ui.dirty);
+    am_open_session(&ui, &settings, TG_KEY_UP_CODE, ms);
+    KEY(LEFT); KEY(OK);
+    assert(KEY(OK) == AM_RES_APPLY && ui.channel_panel && ui.scan_running && !ui.quick);
+    assert(KEY(OK) == AM_RES_NONE && !ui.backend_dirty);
+    am_open_session(&ui, &settings, 0, ms); // card closed, first picture is live
+    assert(ui.channel_panel && ui.direct && !ui.quick && !ui.scan_running);
+    status.tuned_band = 5;
+    status.tuned_ch = 6;
+    assert(am_scan_result(&ui, &settings, &status) && !ui.scan_running);
+    assert(ui.chan_band == 5 && ui.chan_ch == 5 && settings.channel == 5);
+    KEY(RIGHT);
+    status.tuned_ch = 8;
+    assert(am_scan_result(&ui, &settings, &status) && settings.channel == 7);
+    assert(ui.chan_ch == 6); // a manual selection remains pending
+    assert(KEY(BACK) == AM_RES_CLOSE && settings.mode);
+    settings.mode = 0;
+    am_open_session(&ui, &settings, TG_KEY_UP_CODE, ms);
+    assert(!ui.quick && ui.cat == AM_CAT_HOME && ui.depth == AM_DEPTH_RAIL);
 }
 
 static void confirmations(void) {
@@ -138,7 +209,28 @@ static void picture(void) {
     focus(AM_CAT_ANALOG, R_TEMPORAL);
     assert(KEY(OK) == AM_RES_APPLY && !strcmp(ui.action, "set-tnr 0") && !ui.backend_dirty);
     focus(AM_CAT_ANALOG, R_HOLD);
-    assert(KEY(OK) == AM_RES_APPLY && !strcmp(ui.action, "set-nzhide 0") && !ui.backend_dirty);
+    assert(am_accept_key(&ui, TG_KEY_RIGHT_CODE, 1));
+    assert(KEY(RIGHT) == AM_RES_APPLY && !strcmp(ui.action, "set-nzhide 0") && !ui.backend_dirty);
+    assert(!am_accept_key(&ui, TG_KEY_RIGHT_CODE, 2));
+    assert(KEY(LEFT) == AM_RES_APPLY && !strcmp(ui.action, "set-nzhide 1"));
+    assert(KEY(OK) == AM_RES_APPLY && !strcmp(ui.action, "set-nzhide 0"));
+    focus(AM_CAT_ANALOG, R_BAND);
+    KEY(RIGHT);
+    assert(ui.depth == AM_DEPTH_PICK && ui.pick_idx == 5 && settings.band == 4 && !ui.dirty);
+    KEY(BACK);
+    assert(ui.depth == AM_DEPTH_SUB && !ui.backend_dirty && settings.band == 4);
+    KEY(RIGHT);
+    status.armed = 1;
+    assert(KEY(OK) == AM_RES_NONE && !ui.backend_dirty && settings.band == 4);
+    status.armed = 0;
+    KEY(RIGHT);
+    assert(KEY(OK) == AM_RES_APPLY && settings.band == 5 && settings.channel == 4);
+    focus(AM_CAT_ANALOG, R_CHANNEL);
+    settings.band = 5;
+    settings.channel = 4;
+    KEY(LEFT);
+    assert(ui.depth == AM_DEPTH_PICK && ui.pick_idx == 7 && !ui.dirty);
+    assert(KEY(OK) == AM_RES_APPLY && settings.channel == 7);
     focus(AM_CAT_ANALOG, R_BANDWIDTH);
     KEY(OK); KEY(UP); KEY(OK);
     assert(settings.rx_bw == 10 && !strcmp(ui.action, "set-rxbw 10"));
@@ -180,7 +272,7 @@ static void picture(void) {
 
 int main(void) {
     ms = am_now_ms();
-    navigation(0); navigation(1); channels(); confirmations();
+    navigation(0); navigation(1); channels(); shortcuts(); confirmations();
     snapshots(); picture();
     focus(AM_CAT_HUD, R_HUD_SIZE);
     assert(KEY(RIGHT) == AM_RES_APPLY && settings.hud_size == G3H_SIZE_LARGE);

@@ -10,22 +10,25 @@ The screenshots below are cropped host renders at native resolution with simulat
 
 ## Five-way controls
 
-- As on Goggles 3, push the stick **left** to open the TWGlass menu and **right** for DJI's own
-  menu. Left works on DJI's home screen and over live analog video. Inside DJI's menu it keeps
-  its DJI meaning. In analog view **OK** also opens the menu, and holding **Up** for about one
-  second opens it anywhere. The right rail has Home, Mods, Logs and System. Press **OK** to
-  enter. **Back** returns one level at a time.
-  System can move the rail to the left. The inward and outward directions mirror with it.
-- In DJI mode, **Home → Start Analog** opens the receiver. In analog mode the menu opens
-  on **Band and channel**. Press **OK** for the quick bar.
-- Left and right select Exit Analog, Search, Band or Channel. Up and down edit the last two.
-  Frequency previews the proposed channel and signal describes the current reception.
-  Press **OK** to tune. **Back** or ten seconds idle discards edits.
-- **Exit Analog** and **Search** over live video require two presses of **OK** within five
-  seconds. Search interrupts the picture. Keep the aircraft disarmed for bench checks.
-  The N3 status source does not provide reliable arming information.
-- The full channel grid marks scan results and dims unavailable slots. In Mods, left and right
-  step through live image and HUD settings. **OK** opens a list. **Back** cancels the list.
+- Push **Left** on DJI's home screen or over analog video for the TWGlass rail. Choose
+  Home, Mods, Logs or System with **Up / Down**. Press **OK** or push inward to open a
+  category. **Back** moves up one level and closes the rail. System can move the rail to
+  the left. Inward and outward mirror with it.
+- **Home → Start Analog** opens the receiver. Over analog video, tap **Up** to open the
+  quick bar directly or hold **Up** for the console. Press **OK** on video to open Analog
+  FPV at **Band and channel**, then **OK** for the same bar.
+- On the quick bar **Left / Right** select Exit Analog, Search, Band or Channel.
+  **Up / Down** edit the last two. Frequency previews the proposed channel and signal
+  describes current reception. **OK** tunes. **Back** or ten seconds idle discards pending
+  edits and returns to the picture or the menu that opened the bar.
+- From video, **Back** selects Exit Analog. **Exit Analog** and **Search** over live video
+  both require two presses of **OK** within five seconds. Search interrupts the picture.
+  Keep the aircraft disarmed for bench checks. N3 does not provide reliable arming status.
+- Search opens the grid. It marks scan results in green. **Left / Right** move within
+  a band and **Up / Down** select the nearest channel in the next band. The grid and bar
+  skip frequencies outside the N3 tuner range. **OK** tunes and **Back** cancels.
+- In Mods, **Left / Right** change switches, volume, live picture and HUD settings.
+  Receiver changes open a preview. **OK** applies the selection and **Back** cancels.
   The preview under **Analog HUD** uses sample data.
 
 ![N3 quick bar](../../../docs/images/screenshots/n3-quick.png)
@@ -50,9 +53,11 @@ The screenshots below are cropped host renders at native resolution with simulat
 | Search on open | Manual search only. N3 can report link even without video, so the console cannot reliably tell when an automatic scan would interrupt a picture. |
 | Temperature | Home and the rail show chip temperature, amber at 70 °C and red at 80 °C. Missing or expired data shows a dash. No separate panel temperatures, continuous video overlay alert or sound. |
 | Other mods | N3 has its own DVR, sounds, display, installed wallpapers, warnings, logs and telemetry. G3 recorder timing correction, PC Display, network and phone casting, album integration and web wallpaper upload are outside the N3 runtime. |
-| Shortcuts | Left opens the console from DJI's home screen and from analog video, as on G3. DJI's own menu (right) is not available over analog video: leave analog with Back first. The quick bar opens from Band and channel. |
+| Shortcuts | Left opens the console and Up opens the quick bar as on G3. To use DJI's own menu, leave analog with Back and confirm Exit Analog with OK twice. |
 
 ## Host checks · 2026-12-17
+
+These timings predate the shared channel controls and receiver transition screens.
 
 Linux x86-64, `cc -O3`, one pinned CPU, 30 warm-up draws and 300 measured draws per scene.
 These are medians of three runs in microseconds. The full-paint baseline uses the same layouts
@@ -63,7 +68,7 @@ emulation after giving the two font atlases distinct hidden ELF symbols. A separ
 decoder check covered 192 PAL/NTSC configuration transitions, including resetting luma
 history when temporal filtering changes. No live video was used for these checks.
 
-| Drawing operation | Earlier full paint | Current |
+| Drawing operation | Earlier full paint | Optimized paint |
 | --- | ---: | ---: |
 | Rail | 676 | 107 |
 | Home | 1,400 | 349 |

@@ -44,54 +44,11 @@
 #define POLL_MS 250
 #define CHANNELS_ENTRY "analog.0"   /* mod.json's first menu entry: Analog Channel */
 
-/* As in view/scan.c */
-#define NBANDS 11
-static const char LETTER[NBANDS + 1] = "ABEFRLDUOHX";
-static const unsigned short MHZ[NBANDS][8] = {
-    { 5865, 5845, 5825, 5805, 5785, 5765, 5745, 5725 },
-    { 5733, 5752, 5771, 5790, 5809, 5828, 5847, 5866 },
-    { 5705, 5685, 5665, 5645, 5885, 5905, 5925, 5945 },
-    { 5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880 },
-    { 5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917 },
-    { 5333, 5373, 5413, 5453, 5493, 5533, 5573, 5613 },
-    { 5362, 5399, 5436, 5473, 5510, 5547, 5584, 5621 },
-    { 5325, 5348, 5371, 5394, 5417, 5440, 5463, 5486 },
-    { 5474, 5492, 5510, 5528, 5546, 5564, 5582, 5600 },
-    { 5653, 5703, 5753, 5803, 5853, 5903, 5953, 6003 },
-    { 4990, 5020, 5050, 5080, 5110, 5140, 5170, 5200 },
-};
+#include "analog_bands.h"
 
-static int tunable(int b, int c) { return MHZ[b][c] >= RADIO_MIN && MHZ[b][c] <= RADIO_MAX; }
-
-static int band_usable(int b)
+static int tunable(int b, int c)
 {
-    for (int c = 0; c < 8; c++) if (tunable(b, c)) return 1;
-    return 0;
-}
-
-/* the next tunable channel of the band in that direction, wrapping; c itself if none */
-static int channel_step(int b, int c, int dir)
-{
-    for (int i = 1; i <= 8; i++) {
-        const int n = ((c + dir * i) % 8 + 8) % 8;
-        if (tunable(b, n)) return n;
-    }
-    return c;
-}
-
-/* the next band with a tunable channel; the channel kept where the radio takes it, else the nearest one */
-static void band_step(int *b, int *c, int dir)
-{
-    int nb = *b;
-    for (int i = 1; i <= NBANDS; i++) {
-        nb = ((*b + dir * i) % NBANDS + NBANDS) % NBANDS;
-        if (band_usable(nb)) break;
-    }
-    *b = nb;
-    for (int d = 0; d < 8 && !tunable(nb, *c); d++) {
-        if (*c - d >= 0 && tunable(nb, *c - d)) { *c -= d; break; }
-        if (*c + d < 8 && tunable(nb, *c + d)) { *c += d; break; }
-    }
+    return AM_BAND_FREQ[b][c] >= RADIO_MIN && AM_BAND_FREQ[b][c] <= RADIO_MAX;
 }
 
 #include "tg_quickbar.h"
@@ -131,8 +88,8 @@ static void load_conf(state_t *s)
     static char t[16384];
     if (tgc_read(g_conf, t, sizeof t) < 0) t[0] = 0;
     const char *b = kv_find(t, "band");
-    s->band = 4;   /* R */
-    if (b) for (int i = 0; i < NBANDS; i++) if (LETTER[i] == *b) { s->band = i; break; }
+    s->band = b ? tg_channel_band(*b) : -1;
+    if (s->band < 0) s->band = 4;   /* R */
     s->channel = kv_int(t, "channel", 0);
     if (s->channel < 0 || s->channel > 7) s->channel = 0;
     s->tuned_band = s->band;
@@ -158,9 +115,9 @@ static void load_status(state_t *s)
 static int conf_tuned(int band, int channel)
 {
     static char cur[16384], out[16384 + 256];
-    char b[2] = { LETTER[band], 0 }, ch[8], fr[16];
+    char b[2] = { TG_CHANNEL_BANDS[band][0], 0 }, ch[8], fr[16];
     snprintf(ch, sizeof ch, "%d", channel);
-    snprintf(fr, sizeof fr, "%d", MHZ[band][channel]);
+    snprintf(fr, sizeof fr, "%d", AM_BAND_FREQ[band][channel]);
     const struct { const char *k, *v; } kv[] = {
         { "mode", "1" }, { "band", b }, { "channel", ch }, { "freq_mhz", fr }, { "locked", "1" },
     };
@@ -203,12 +160,12 @@ static int tune(const state_t *s)
     char p[TGC_PATH_MAX], line[64];
     if (!tunable(s->band, s->channel)) return -3;
     if (access(tgc_join(p, sizeof p, g_dir, FILES_FLYING), F_OK) == 0) return -2;
-    snprintf(line, sizeof line, "set-mode analog band %c ch %d freq %d", LETTER[s->band], s->channel + 1,
-             MHZ[s->band][s->channel]);
+    snprintf(line, sizeof line, "set-mode analog band %c ch %d freq %d", TG_CHANNEL_BANDS[s->band][0], s->channel + 1,
+             AM_BAND_FREQ[s->band][s->channel]);
     if (cmd_append(g_cmd, line) != 0) return -1;
     if (conf_tuned(s->band, s->channel) != 0)
-        tgc_log('W', "analog", "quickbar: %c%d tuned, not saved", LETTER[s->band], s->channel + 1);
-    tgc_log('I', "analog", "quickbar: %c%d %d MHz", LETTER[s->band], s->channel + 1, MHZ[s->band][s->channel]);
+        tgc_log('W', "analog", "quickbar: %c%d tuned, not saved", TG_CHANNEL_BANDS[s->band][0], s->channel + 1);
+    tgc_log('I', "analog", "quickbar: %c%d %d MHz", TG_CHANNEL_BANDS[s->band][0], s->channel + 1, AM_BAND_FREQ[s->band][s->channel]);
     return 0;
 }
 
@@ -230,8 +187,8 @@ static int search(void)
 static void draw(tg_ui *ui, const state_t *s, int focus, const char *action_note, const char *apply_note)
 {
     const int level = !s->link ? 0 : s->sync >= 90 ? 5 : s->sync >= 70 ? 4 : s->sync >= 45 ? 3 : s->sync >= 20 ? 2 : 1;
-    quickbar_draw(ui, focus, action_note, apply_note, "EXIT ANALOG", LETTER[s->band], s->channel + 1,
-                  MHZ[s->band][s->channel], s->band != s->tuned_band || s->channel != s->tuned_channel,
+    quickbar_draw(ui, focus, action_note, apply_note, "EXIT ANALOG", TG_CHANNEL_BANDS[s->band][0], s->channel + 1,
+                  AM_BAND_FREQ[s->band][s->channel], s->band != s->tuned_band || s->channel != s->tuned_channel,
                   s->link && s->has_status, s->video, level, s->signal_db, s->standard);
     tg_ui_present(ui);
 }
@@ -253,7 +210,7 @@ int main(void)
     load_conf(&s);
     load_status(&s);
     if (!tunable(s.band, s.channel))     /* an old conf: offer one the radio takes */
-        band_step(&s.band, &s.channel, band_usable(s.band) ? 0 : 1);
+        analog_band_step(&s.band, &s.channel, 0, tunable);
     int focus = T_BAND;
     int64_t last_key = tgc_mono_ms(), confirm_until = 0;
     const char *action_note = NULL, *apply_note = NULL;
@@ -276,8 +233,8 @@ int main(void)
         case TG_UI_UP:
         case TG_UI_DOWN: {
             const int dir = k == TG_UI_UP ? 1 : -1;
-            if (focus == T_BAND) band_step(&s.band, &s.channel, dir);
-            else if (focus == T_CHANNEL) s.channel = channel_step(s.band, s.channel, dir);
+            if (focus == T_BAND) analog_band_step(&s.band, &s.channel, dir, tunable);
+            else if (focus == T_CHANNEL) s.channel = analog_channel_step(s.band, s.channel, dir, tunable);
             break;
         }
         case TG_UI_OK:

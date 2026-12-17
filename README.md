@@ -39,10 +39,11 @@ from the vendored [TamairNV/analog-n3](https://github.com/TamairNV/analog-n3) st
 Sparrow2 AP/CP RAM hooks (rx-only; both Fusion antennas, `DUAL 2+3`), the ARM64 CVBS/display
 daemon, the TWGlass console and the Switch Aircraft display mods.
 
-Press **OK** or hold **Up** for about a second. In digital mode choose **Home → Start Analog**.
-Over analog video the menu opens on **Band and channel**. Press **OK** to open the quick bar.
-Move left or right to select a control, use up or down to change it, then press **OK** to tune.
-**Back** cancels. To return to DJI O4, select **Exit Analog** and press **OK twice** within five seconds.
+Push **Left** for the TWGlass menu and choose **Home → Start Analog**. Over video, tap **Up**
+for the quick bar, hold **Up** for the console or press **OK** for Analog FPV settings.
+Use **Left / Right** to select a control and **Up / Down** to change it. **OK** tunes.
+**Back** cancels pending edits. From video, **Back** selects **Exit Analog** on the bar.
+Press **OK twice** within five seconds to confirm the return to DJI O4.
 
 ![N3 quick bar over a simulated analog picture](docs/images/screenshots/n3-quick.png)
 

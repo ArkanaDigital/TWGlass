@@ -71,13 +71,6 @@ struct tg_ui {
     struct stat st_req;
 };
 
-static inline int ui_key_fresh(unsigned *pressed, int key, int value) {
-    unsigned bit = 1u << key;
-    if (value == 1) *pressed |= bit;
-    if (value == 0) *pressed &= ~bit;
-    return value != 2 || (*pressed & bit);
-}
-
 void ui_log(tg_ui *ui, char level, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 void ui_state_pane(tg_ui *ui, const tg_ui_screen *s);
 void ui_state_message(tg_ui *ui, const char *title, const char *text);

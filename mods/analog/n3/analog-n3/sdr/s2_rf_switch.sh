@@ -202,21 +202,21 @@ cmd_status() {
 cmd_revert() {
     acquire_lock || return 1
     log_msg "=== REVERT to stock DJI O4 digital RF ==="
-    popup_set "REVERT" "20" "REVERTING TO STOCK DIGITAL RF..." "STOPPING ANALOG RECEIVER"
+    popup_set "REVERT" "20" "Returning to DJI" "Stopping the analog receiver"
     rm -f "$ODJI_T/canvas" "$ODJI_T/canvas.tmp" 2>/dev/null || true
     setprop dji.sdrs_agent_service 0 2>/dev/null || true
     usleep 400000 2>/dev/null || sleep 1
 
-    popup_set "REVERT" "50" "REVERTING TO STOCK DIGITAL RF..." "WIPING VOLATILE RF RAM (HW RESET)"
+    popup_set "REVERT" "50" "Returning to DJI" "Resetting the receiver"
     pulse_gpio0_reset || true
     usleep 300000 2>/dev/null || sleep 1
 
-    popup_set "REVERT" "75" "REVERTING TO STOCK DIGITAL RF..." "RESTARTING STOCK DJI O4 DIGITAL LINK"
+    popup_set "REVERT" "75" "Returning to DJI" "Starting the DJI O4 link"
     setprop dji.sdrs_agent_service 1 2>/dev/null || true
 
     if node="$(find_usb_devnode 2ca3 1020 56)"; then
         log_msg "revert OK: stock 2ca3:1020 at $node"
-        popup_set "DONE" "100" "STOCK DIGITAL RF RESTORED" "VOLATILE ANALOG IMAGE CLEARED"
+        popup_set "DONE" "100" "DJI video restored" "The analog receiver is off"
         sleep 1
         usleep 500000 2>/dev/null || true
         popup_clear
@@ -224,7 +224,7 @@ cmd_revert() {
     fi
 
     log_msg "revert warning: 2ca3:1020 not seen within 14s"
-    popup_set "ERROR" "0" "REVERT TIMEOUT" "REBOOT GOGGLES FOR STOCK DIGITAL RF"
+    popup_set "ERROR" "0" "DJI video did not start" "Restart the goggles to restore DJI video"
     sleep 2
     popup_clear
     return 1
@@ -234,7 +234,7 @@ fail_and_revert() {
     reason="$1"
     log_msg "SETUP ERROR: $reason -> auto-reverting to stock"
     stop_uart_reader
-    popup_set "ERROR" "0" "ANALOG RF SETUP FAILED" "AUTO-REVERTING TO STOCK DIGITAL RF..."
+    popup_set "ERROR" "0" "Analog could not start" "Returning to DJI video"
     do_hw_revert || true
     sleep 2
     popup_clear
@@ -248,7 +248,7 @@ cmd_setup() {
     # Fast path: hook already active in Sparrow2 RAM
     if [ -x "$USB3_CTL" ] && "$USB3_CTL" ping >/dev/null 2>&1; then
         log_msg "Sparrow2 analog RX hook already active"
-        popup_set "DONE" "100" "ANALOG SOURCE READY" "VOLATILE RF IMAGE ALREADY ACTIVE"
+        popup_set "DONE" "100" "Analog is ready" "The receiver is already running"
         usleep 700000 2>/dev/null || sleep 1
         popup_clear
         return 0
@@ -312,16 +312,16 @@ cmd_setup() {
     copy_hex="$(printf '0x%x' "$copy_sz")"
     log_msg "profile=$PROFILE_NAME ($prod) hook=$HOOK_BIN (${hook_sz}B -> $copy_hex)"
 
-    popup_set "SETUP" "8" "SETTING UP ANALOG RF..." "STOPPING STOCK DIGITAL AGENT (RAM ONLY)"
+    popup_set "SETUP" "8" "Starting Analog" "Switching from DJI video"
     setprop dji.sdrs_agent_service 0 2>/dev/null || true
     usleep 600000 2>/dev/null || sleep 1
 
-    popup_set "SETUP" "16" "SETTING UP ANALOG RF..." "RESETTING SPARROW2 TO BOOTROM"
+    popup_set "SETUP" "16" "Starting Analog" "Resetting the receiver"
     pulse_gpio0_reset || { fail_and_revert "gpio0 reset failed"; return 1; }
     br_node="$(find_usb_devnode 2ca3 0040 32)" || { fail_and_revert "BootROM 2ca3:0040 timeout"; return 1; }
     log_msg "BootROM at $br_node"
 
-    popup_set "SETUP" "24" "SETTING UP ANALOG RF..." "LOADING SPARROW2 LK BOOTLOADER"
+    popup_set "SETUP" "24" "Starting Analog" "Preparing the receiver"
     out="$(DIE_PROBE_ALLOW_SEND=1 "$DIE_PROBE" "$br_node" brload /vendor/modem_firmware/sparrow2/bootarea.img 2>&1)"
     case "$out" in
         *"brload OK"*) ;;
@@ -331,7 +331,7 @@ cmd_setup() {
     lk_node="$(find_usb_devnode 18d1 d00d 32)" || { fail_and_revert "LK 18d1:d00d timeout"; return 1; }
     log_msg "LK fastboot at $lk_node"
 
-    popup_set "SETUP" "32" "SETTING UP ANALOG RF..." "SYNCING SPARROW2 LK CONSOLE"
+    popup_set "SETUP" "32" "Starting Analog" "Connecting to the receiver"
     lk_start_uart
     lk_sync_prompt || { fail_and_revert "LK UART prompt sync failed"; return 1; }
     lk_send_cmd "mb 0x6110bcc9 0x57" 200000 >/dev/null
@@ -370,7 +370,7 @@ cmd_setup() {
         part="${spec%%:*}"
         img="${spec#*:}"
         pct=$((34 + stage_idx * 3))
-        popup_set "SETUP" "$pct" "SETTING UP ANALOG RF..." "STAGING VOLATILE FIRMWARE ($stage_idx/12)"
+        popup_set "SETUP" "$pct" "Starting Analog" "Loading the receiver ($stage_idx/12)"
         out="$(DIE_PROBE_ALLOW_SEND=1 "$DIE_PROBE" "$lk_node" fbflash "$part" "$img" 2>&1)"
         case "$out" in
             *OKAY*) ;;
@@ -381,7 +381,7 @@ cmd_setup() {
 
     lk_sync_prompt || { fail_and_revert "LK prompt lost after staging"; return 1; }
 
-    popup_set "SETUP" "74" "SETTING UP ANALOG RF..." "VERIFYING & LOADING VOLATILE RX HOOK"
+    popup_set "SETUP" "74" "Starting Analog" "Checking the receiver"
     pre="$(lk_send_cmd "dw $OMC_CHECK_ADDR 8" 250000)"
     if ! printf '%s' "$pre" | grep -qi "$EXPECTED_OMC"; then
         fail_and_revert "OMC slot check failed at $OMC_CHECK_ADDR (expected $EXPECTED_OMC): $pre"
@@ -400,7 +400,7 @@ cmd_setup() {
 
     if [ "${ODJI_PEEK:-0}" != "1" ]; then
     # Expand L1C calibrated Band 4 in volatile RAM to 5470.5-5969.5 MHz (RX only)
-    popup_set "SETUP" "80" "SETTING UP ANALOG RF..." "EXPANDING 5.8 GHZ ANALOG RX BAND"
+    popup_set "SETUP" "80" "Starting Analog" "Preparing the 5.8 GHz channels"
     pre_l1c="$(lk_send_cmd "dw $L1C_CHECK_ADDR 4" 250000)"
     if printf '%s' "$pre_l1c" | grep -qi "0a8009eb"; then
         if [ "$prod" = "e3t_zv902" ]; then
@@ -441,7 +441,7 @@ cmd_setup() {
                 cp_sz="$(stat -c %s "$CP_BIN" 2>/dev/null || echo 0)"
                 pre_cp="$(lk_send_cmd "dw 0x70004118 4" 200000)"
                 if [ "$cp_sz" -ge 128 ] && [ "$cp_sz" -le 6912 ] && printf '%s' "$pre_cp" | grep -qi "e7fdbf30"; then
-                    popup_set "SETUP" "83" "SETTING UP ANALOG RF..." "LOADING 624 MHZ CP DSP HOOK (15.36M)"
+                    popup_set "SETUP" "83" "Starting Analog" "Loading the signal processor"
                     cp_copy_sz=$(( (cp_sz + 31) & ~31 ))
                     cp_copy_hex="$(printf '0x%x' "$cp_copy_sz")"
                     cp_dl="$(DIE_PROBE_ALLOW_SEND=1 "$DIE_PROBE" "$lk_node" fbdownload "$CP_BIN" 2>&1)"
@@ -600,7 +600,7 @@ cmd_setup() {
                         cp_w2_log="$(printf '%s' "$cp_w2" | tr '\r\n' '  ')"
                         log_msg "N3CP pre-check: 0x70003bc4=[$cp_w1_log] 0x70003bc8=[$cp_w2_log]"
                         if printf '%s' "$cp_w1" | grep -qi "bf30ff2b" && printf '%s' "$cp_w2" | grep -qi "0000e7fd"; then
-                            popup_set "SETUP" "83" "SETTING UP ANALOG RF..." "LOADING N3 624 MHZ CP DSP HOOK"
+                            popup_set "SETUP" "83" "Starting Analog" "Loading the signal processor"
                             cp_copy_sz=$(( (cp_sz + 31) & ~31 ))
                             cp_copy_hex="$(printf '0x%x' "$cp_copy_sz")"
                             log_msg "N3CP fbdownload $N3_CP_BIN (${cp_sz}B -> $cp_copy_hex)"
@@ -642,7 +642,7 @@ cmd_setup() {
     fi
 
     # Redirect data-partition tbb entries to stock AP boot path 0x6110bcd4
-    popup_set "SETUP" "86" "SETTING UP ANALOG RF..." "BOOTING VOLATILE ANALOG RF IMAGE"
+    popup_set "SETUP" "86" "Starting Analog" "Starting the receiver"
     for addr in 0x6110bcca 0x6110bccb 0x6110bccc 0x6110bccd 0x6110bcce 0x6110bcd0 0x6110bcd1; do
         lk_send_cmd "mb $addr 0x06" 60000 >/dev/null
     done
@@ -654,16 +654,16 @@ cmd_setup() {
     node="$(find_usb_devnode 2ca3 1020 32)" || { fail_and_revert "hooked AP 2ca3:1020 timeout"; return 1; }
     log_msg "hooked AP enumerated 2ca3:1020 at $node"
 
-    popup_set "SETUP" "92" "SETTING UP ANALOG RF..." "STARTING 5.8 GHZ RF FRONT-END"
+    popup_set "SETUP" "92" "Starting Analog" "Opening the 5.8 GHz band"
     setprop dji.sdrs_agent_service 1 2>/dev/null || true
     sleep 3
 
-    popup_set "SETUP" "96" "SETTING UP ANALOG RF..." "VERIFYING ANALOG RX LINK"
+    popup_set "SETUP" "96" "Starting Analog" "Checking the video link"
     tries=0
     while [ "$tries" -lt 10 ]; do
         if [ -x "$USB3_CTL" ] && "$USB3_CTL" ping >/dev/null 2>&1; then
             log_msg "SETUP OK: Sparrow2 volatile Analog RX online!"
-            popup_set "DONE" "100" "ANALOG SOURCE READY" "VOLATILE RAM ONLY - REBOOT RESTORES STOCK"
+            popup_set "DONE" "100" "Analog is ready" "Restarting the goggles restores DJI video"
             usleep 900000 2>/dev/null || sleep 1
             popup_clear
             return 0

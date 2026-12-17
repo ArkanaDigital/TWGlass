@@ -39,6 +39,7 @@ typedef unsigned long      size_t;
 #include "sdr_gain.h"
 #include "../mods/mods/sdr-view/sdr_shm3.h"
 #include "../mods/analg3n_version.h"
+#include "../mods/analog_palette.h"
 #include "s2_dsp_offload.h"
 
 /* Provenance: standard ELF note (survives strip; visible in readelf -n / strings) + SCCS ident */
@@ -1303,7 +1304,7 @@ static void draw_osd_640(u32 *dst, int cvbs_ok, const char *band_lbl, u32 ch_num
                          s32 sig_db, u32 ant_sel, int show_banner, int rec_pill, u64 dvr_sec)
 {
     if (show_banner) {
-        px_fill_buf(dst, 0, 0, CANVAS_W, 16, 0xff08121c);
+        px_fill_buf(dst, 0, 0, CANVAS_W, 16, AM_GROUND);
         char hud[128], *p = hud;
         p = buf_str(p, "ANALOG ");
         p = buf_str(p, band_lbl); p = buf_u64(p, ch_num);
@@ -1335,10 +1336,10 @@ static void draw_osd_640(u32 *dst, int cvbs_ok, const char *band_lbl, u32 ch_num
         } else {
             if (g_video_mode == 1) p = buf_str(p, "FAST ");
             if (g_live_fps > 0u) { p = buf_u64(p, g_live_fps); p = buf_str(p, "FPS | "); }
-            p = buf_str(p, "NO SIGNAL | HOLD UP: MENU");
+            p = buf_str(p, "NO SIGNAL | UP QUICK BAR");
         }
         *p = 0;
-        px_text_buf(dst, 8, 5, hud, cvbs_ok ? 0xffe8f7ff : 0xff9ec0d8);
+        px_text_buf(dst, 8, 5, hud, cvbs_ok ? AM_TEXT : AM_QUIET);
     }
     if (rec_pill) {
         u32 mm = (u32)((dvr_sec / 60ULL) % 100ULL);
@@ -1565,35 +1566,35 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
     g_canvas.hdr.hsync_score = hsync_score;
 
     /* Background */
-    px_fill(0, 0, CANVAS_W, CANVAS_H, 0xff08121a);
+    px_fill(0, 0, CANVAS_W, CANVAS_H, AM_GROUND);
 
     /* Top HUD bar (24 px) */
-    px_fill(0, 0, CANVAS_W, 24, 0xff102434);
-    px_fill(0, 23, CANVAS_W, 1, 0xff2fd3c8);
+    px_fill(0, 0, CANVAS_W, 24, AM_SELECT);
+    px_fill(0, 23, CANVAS_W, 1, AM_ACCENT);
     char hud[128], *p = hud;
-    p = buf_str(p, "ODJI SPARROW2 SDR | ");
-    p = buf_str(p, mode == 2 ? "SCANNING " : (mode == 1 ? "ANALOG " : "DIGITAL "));
+    px_text(12, 8, "ANALOG FPV", AM_ACCENT);
+    p = buf_str(p, mode == 2 ? "SEARCHING  " : (mode == 1 ? "SPECTRUM  " : "DJI  "));
     p = buf_str(p, band_lbl); p = buf_u64(p, ch_num);
     p = buf_str(p, " "); p = buf_u64(p, freq_mhz); p = buf_str(p, " MHZ | ");
     p = buf_s64(p, sig_db); p = buf_str(p, " DBM | ");
     p = buf_str(p, ant_sel == 2 ? "ANT3" : (ant_sel == 1 ? "ANT2" : "AUTO"));
     p = buf_str(p, " | SYNC "); p = buf_u64(p, hsync_score);
-    px_text(8, 8, hud, 0xffe8f7ff);
+    px_text(92, 8, hud, AM_TEXT);
 
     /* Left top: 256-bin live RF Spectrum (x=12..524, y=32..148 -> 512x116) */
-    px_fill(12, 32, 512, 116, 0xff050c12);
-    for (u32 gy = 48; gy < 148; gy += 24) px_fill(12, gy, 512, 1, 0xff142636);
-    px_fill(12 + 256, 32, 1, 116, 0xff244056); /* center freq marker */
+    px_fill(12, 32, 512, 116, AM_SELECT);
+    for (u32 gy = 48; gy < 148; gy += 24) px_fill(12, gy, 512, 1, AM_LINE);
+    px_fill(12 + 256, 32, 1, 116, AM_BORDER); /* center freq marker */
     for (u32 i = 0; i < 256; i++) {
         u32 v = g_psd_db[i]; if (v > 100u) v = 100u;
         u32 pk = g_psd_peak[i]; if (pk > 100u) pk = 100u;
         u32 h  = (v * 110u) / 100u;
         u32 hp = (pk * 110u) / 100u;
         u32 x  = 12u + i * 2u;
-        if (h > 0) px_fill(x, 146u - h, 2, h, 0xff2fd3c8);
-        px_fill(x, 146u - hp, 2, 2, 0xffb6ff3b);
+        if (h > 0) px_fill(x, 146u - h, 2, h, AM_QUIET);
+        px_fill(x, 146u - hp, 2, 2, AM_ACCENT);
     }
-    px_text(16, 35, "LIVE 15.36 MSPS RF SPECTRUM (ANT2/3)", 0xff7de3ff);
+    px_text(16, 35, "RF SPECTRUM   15.36 MSPS", AM_TEXT);
 
     /* Left bottom: 120-row scrolling RF Waterfall (x=12..524, y=156..276) */
     for (u32 r = 0; r < 120u; r++) {
@@ -1605,28 +1606,28 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
             dst[i * 2u + 1u] = col;
         }
     }
-    px_text(16, 159, "WATERFALL", 0xffe8f7ff);
+    px_text(16, 159, "WATERFALL", AM_TEXT);
 
     /* Bottom strip: Demodulated FM Baseband Scope (x=12..524, y=284..352) */
-    px_fill(12, 284, 512, 68, 0xff050c12);
-    px_fill(12, 318, 512, 1, 0xff142636);
+    px_fill(12, 284, 512, 68, AM_SELECT);
+    px_fill(12, 318, 512, 1, AM_LINE);
     for (u32 i = 0; i < 512u; i++) {
         s32 y = 318 - ((s32)g_fm_scope[i] * 28) / 128;
         if (y < 286) y = 286;
         if (y > 350) y = 350;
-        g_canvas.pixels[(u32)y * CANVAS_W + 12u + i] = 0xffb6ff3b;
+        g_canvas.pixels[(u32)y * CANVAS_W + 12u + i] = AM_ACCENT;
     }
-    px_text(16, 287, "FM VIDEO DISCRIMINATOR BASEBAND", 0xff7c93a3);
+    px_text(16, 287, "FM VIDEO", AM_QUIET);
 
     /* Right column: 5.8 GHz Raceband R1-R8 Live Channel Scanner Bars (x=532..632, y=32..352) */
-    px_fill(532, 32, 100, 320, 0xff0c1a26);
-    px_text(538, 38, "RACEBAND R1-R8", 0xffb6ff3b);
+    px_fill(532, 32, 100, 320, AM_SELECT);
+    px_text(538, 38, "RACEBAND", AM_ACCENT);
     for (u32 c = 0; c < 8u; c++) {
         u32 y = 56u + c * 36u;
         char lbl[16], *lp = lbl;
         lp = buf_str(lp, "R"); lp = buf_u64(lp, c + 1u);
         lp = buf_str(lp, " "); lp = buf_u64(lp, BAND_FREQ[4][c]);
-        u32 col_txt = (BAND_FREQ[4][c] == freq_mhz) ? 0xffb6ff3b : 0xffe8f7ff;
+        u32 col_txt = (BAND_FREQ[4][c] == freq_mhz) ? AM_ACCENT : AM_TEXT;
         px_text(538, y, lbl, col_txt);
         /* Signal bar */
         s32 db = g_scan_db[4][c];
@@ -1635,8 +1636,8 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
         if (norm < 2) norm = 2;
         if (norm > 80) norm = 80;
         u32 bw = (u32)((norm * 86) / 80);
-        u32 bcol = g_scan_hit[4][c] ? 0xffb6ff3b : 0xff2fd3c8;
-        px_fill(538, y + 12u, 86, 10, 0xff142838);
+        u32 bcol = g_scan_hit[4][c] ? AM_GOOD : AM_QUIET;
+        px_fill(538, y + 12u, 86, 10, AM_LINE);
         px_fill(538, y + 12u, bw, 10, bcol);
     }
 
@@ -2144,37 +2145,31 @@ static void render_scan_progress(u32 done, u32 total, u32 cur_b, u32 cur_c, u32 
     u32 slot = 0u;
     u32 *dst = shm_acquire_draw_buf(&slot);
 
-    /* Brutalist card: black field, hard shadow, square white border, white header bar, yellow progress. */
-    px_fill_buf(dst, 0, 0, CANVAS_W, CANVAS_H, 0xff000000);
-    px_fill_buf(dst, 114, 116, 420, 136, 0xff3a3a3a);
-    px_fill_buf(dst, 110, 112, 420, 136, 0xff0a0a0a);
-    px_fill_buf(dst, 110, 112, 420, 24, 0xffffffff);
-    px_fill_buf(dst, 110, 246, 420, 2, 0xffffffff);
-    px_fill_buf(dst, 110, 112, 2, 136, 0xffffffff);
-    px_fill_buf(dst, 528, 112, 2, 136, 0xffffffff);
+    /* The 640x360 card maps to the same 1056x408 panel as HDZero at 3x. */
+    px_fill_buf(dst, 0, 0, CANVAS_W, CANVAS_H, AM_GROUND);
+    px_fill_buf(dst, 144, 112, 352, 136, AM_SELECT);
+    px_fill_buf(dst, 144, 112, 2, 136, AM_ACCENT);
+    px_text_buf(dst, 160, 126, "ANALOG FPV", AM_ACCENT);
+    char count[32], *p = buf_u64(count, done);
+    p = buf_str(p, " / "); buf_u64(p, total);
+    px_text_buf(dst, 480u - (u32)slen(count) * 6u, 126, count, AM_QUIET);
+    px_fill_buf(dst, 160, 145, 320, 1, AM_BORDER);
 
-    px_text_buf(dst, 122, 120, "AUTO SCANNING 5.8 GHZ ANALOG CHANNELS", 0xff0a0a0a);
-    char l1[96], *p = l1;
-    p = buf_str(p, "CHECKING ");
+    char line[96];
+    p = buf_str(line, "SEARCHING   ");
     p = buf_str(p, BAND_NAMES[cur_b]); p = buf_u64(p, cur_c + 1u);
-    p = buf_str(p, " "); p = buf_u64(p, cur_mhz); p = buf_str(p, " MHZ   (");
-    p = buf_u64(p, done); p = buf_str(p, " / "); p = buf_u64(p, total); p = buf_str(p, ")");
-    px_text_buf(dst, 132, 152, l1, 0xffffffff);
+    p = buf_str(p, "   "); p = buf_u64(p, cur_mhz); buf_str(p, " MHz");
+    px_text_buf(dst, 160, 159, line, AM_TEXT);
 
-    /* Progress bar: white outline, black well, yellow fill */
-    px_fill_buf(dst, 132, 174, 376, 16, 0xffffffff);
-    px_fill_buf(dst, 133, 175, 374, 14, 0xff0a0a0a);
-    u32 pw = total ? (done * 372u) / total : 0u;
-    if (pw > 372u) pw = 372u;
-    if (pw > 0u) px_fill_buf(dst, 134, 176, pw, 12, 0xffffe600);
-
-    char l2[96], *q = l2;
-    q = buf_str(q, "STRONGEST: ");
-    q = buf_str(q, BAND_NAMES[best_b]); q = buf_u64(q, best_c + 1u);
-    q = buf_str(q, " "); q = buf_u64(q, BAND_FREQ[best_b][best_c]);
-    q = buf_str(q, " MHZ  "); q = buf_s64(q, best_db); q = buf_str(q, " DBM");
-    px_text_buf(dst, 132, 206, l2, 0xffffe600);
-    px_text_buf(dst, 132, 224, "TUNING AUTOMATICALLY WHEN DONE...", 0xffa0a0a0);
+    p = buf_str(line, "STRONGEST   ");
+    p = buf_str(p, BAND_NAMES[best_b]); p = buf_u64(p, best_c + 1u);
+    p = buf_str(p, "   "); p = buf_u64(p, BAND_FREQ[best_b][best_c]);
+    p = buf_str(p, " MHz   "); p = buf_s64(p, best_db); buf_str(p, " dBm");
+    px_text_buf(dst, 160, 181, line, AM_ACCENT);
+    px_text_buf(dst, 160, 202, "Auto-tunes when the search ends", AM_QUIET);
+    px_fill_buf(dst, 160, 225, 320, 4, AM_BORDER);
+    u32 pw = total ? (done * 320u) / total : 0u;
+    px_fill_buf(dst, 160, 225, pw > 320u ? 320u : pw, 4, AM_ACCENT);
 
     shm_commit_draw_buf(slot, 2u, cur_mhz, best_db, 0u, 0u, ++g_scan_seq);
 }

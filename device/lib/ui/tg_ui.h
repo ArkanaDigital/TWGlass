@@ -35,6 +35,15 @@ enum tg_ui_key {
     TG_UI_EXIT,       /* back held 1.5 s, or a stop signal: leave the app */
 };
 
+/* Both consoles ignore repeats of a key already held when the menu opened.
+ * Pass a tg_ui_key, not the mirrored evdev code. */
+static inline int ui_key_fresh(unsigned *pressed, int key, int value) {
+    unsigned bit = 1u << key;
+    if (value == 1) *pressed |= bit;
+    if (value == 0) *pressed &= ~bit;
+    return value != 2 || (*pressed & bit);
+}
+
 enum tg_ui_font { TG_FONT_BODY, TG_FONT_STRONG, TG_FONT_SMALL, TG_FONT_TITLE, TG_FONT_MONO, TG_FONT_COUNT };
 
 typedef struct tg_ui tg_ui;

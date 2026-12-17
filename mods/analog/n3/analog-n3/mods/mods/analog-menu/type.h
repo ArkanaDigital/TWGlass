@@ -27,6 +27,15 @@ typedef struct {
 _Static_assert(sizeof(am_glyph_t) == 20 && sizeof(am_font_t) == 16, "TGF1");
 extern const am_font_t am_small, am_strong;
 
+static inline uint32_t am_mix_rgb(uint32_t c1, uint32_t c2, int t256)
+{
+    uint32_t t = (uint32_t)(t256 < 0 ? 0 : t256 > 256 ? 256 : t256);
+    uint32_t it = 256u - t;
+    uint32_t rb = (((c1 & 0x00ff00ffu) * it + (c2 & 0x00ff00ffu) * t) >> 8) & 0x00ff00ffu;
+    uint32_t g  = (((c1 & 0x0000ff00u) * it + (c2 & 0x0000ff00u) * t) >> 8) & 0x0000ff00u;
+    return 0xFF000000u | rb | g;
+}
+
 static const am_glyph_t *am_next_glyph(const am_font_t *f, const char **p)
 {
     unsigned ch = (unsigned char)*(*p)++;
@@ -85,13 +94,13 @@ static void am_label(uint32_t *fb, int stride, int x, int cy, const char *s,
     }
 }
 
-static void am_text_clipped(uint32_t *fb, int stride, int x, int y,
+static inline void am_text_clipped(uint32_t *fb, int stride, int x, int y,
                             const char *s, int scale, uint32_t c, int max_w)
 {
     am_label(fb, stride, x, y + scale*7/2, s, scale, c, max_w);
 }
 
-static void am_text(uint32_t *fb, int stride, int x, int y, const char *s, int scale, uint32_t c)
+static inline void am_text(uint32_t *fb, int stride, int x, int y, const char *s, int scale, uint32_t c)
 {
     am_text_clipped(fb, stride, x, y, s, scale, c, AM_FRAME_W - x);
 }

@@ -182,7 +182,7 @@ export interface N3AnalogEntry {
 // The N3 console uses the same pre-rendered type as G3, without a font service on the goggles.
 export function n3MenuFlags(root: string) {
   const { confirmMs, quickIdleMs } = targets.zv300.analog.menu;
-  return ["-I", join(root, "device/sdk"), "-I", join(root, "device/lib/ui"),
+  return ["-I", join(root, "device/sdk"), "-I", join(root, "device/lib/ui"), "-I", join(root, "mods/analog"),
     `-DAM_FONTS=${JSON.stringify(join(root, "device/lib/ui/font"))}`,
     `-DAM_CONFIRM_MS=${confirmMs}`, `-DAM_QUICK_IDLE_MS=${quickIdleMs}`];
 }
@@ -268,7 +268,7 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string): N3Anal
   const mods = [
     ["libodji_loader.so", ["mods/loader/loader.c"], []],
     ["mod_analog_menu.so", ["mods/mods/analog-menu/analog_menu.c"], n3MenuFlags(root)],
-    ["mod_sdr_view.so", ["mods/mods/sdr-view/sdr_view.c"], []],
+    ["mod_sdr_view.so", ["mods/mods/sdr-view/sdr_view.c"], n3MenuFlags(root)],
     ["mod_display_hook.so", ["mods/mods/display-hook/display_hook.c"], []],
     ["mod_input_guard.so", ["mods/mods/input-guard/input_guard.c"], []],
     ["mod_switch_aircraft.so", ["mods/mods/switch-aircraft/switch_aircraft.c"], []],

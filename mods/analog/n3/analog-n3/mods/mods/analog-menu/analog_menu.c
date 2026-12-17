@@ -41,7 +41,8 @@
 
 #include "api.h"
 #include "tg_contract.h"
-#include "icons.h"
+#include "analog_bands.h"
+#include "analog_palette.h"
 #include "../../../sdr/cvbs/picture.h"
 #include "analg3n_version.h"
 #include "log_cleaner.h"
@@ -212,7 +213,9 @@ typedef struct {
     int pick_idx;         /* selected index inside Column 3 radio picker */
     int pick_orig_theme;  /* saved theme_idx for BACK undo during live theme preview */
 
+    unsigned pressed;
     int quick, quick_tile;
+    int direct;           /* Up from live video returns there without entering the console. */
     long quick_until, confirm_until;
     int confirm_id;
     int channel_panel;    /* 1 = full 11x8 Channel Grid overlay */
@@ -233,27 +236,9 @@ typedef struct {
     int preview_vol;      /* volume % for live AM_RES_SOUND_PREV sample */
 } am_ui_t;
 
-static const char *const AM_BANDS[11] = {
-    "A", "B", "E", "F", "R", "L", "D", "U", "O", "H", "X"
-};
-
 static const char *const AM_BAND_FULL[11] = {
     "BOSCAM A", "BOSCAM B", "BOSCAM E", "FATSHARK", "RACEBAND",
     "LOWBAND", "D-BAND", "U-BAND", "O-BAND", "H-BAND", "X-BAND"
-};
-
-static const int AM_BAND_FREQ[11][8] = {
-    {5865,5845,5825,5805,5785,5765,5745,5725},
-    {5733,5752,5771,5790,5809,5828,5847,5866},
-    {5705,5685,5665,5645,5885,5905,5925,5945},
-    {5740,5760,5780,5800,5820,5840,5860,5880},
-    {5658,5695,5732,5769,5806,5843,5880,5917},
-    {5333,5373,5413,5453,5493,5533,5573,5613},
-    {5362,5399,5436,5473,5510,5547,5584,5621},
-    {5325,5348,5371,5394,5417,5440,5463,5486},
-    {5474,5492,5510,5528,5546,5564,5582,5600},
-    {5653,5703,5753,5803,5853,5903,5953,6003},
-    {4990,5020,5050,5080,5110,5140,5170,5200}
 };
 
 /* The tuner only reaches 5130-5249 and 5470-5969 MHz (daemon mhz_to_nf) */
@@ -266,7 +251,7 @@ static int am_tunable(int band, int ch)
 /* Available theme & wallpaper catalogs (populated at runtime or by tests) */
 static int  g_theme_count = 1;
 static char g_theme_names[16][64] = { AM_DEFAULT_THEME };
-static uint32_t g_theme_swatches[16] = { 0xFFFFE600u };
+static uint32_t g_theme_swatches[16] = { AM_ACCENT };
 
 static int  g_bg_count = 1;
 static char g_bg_names[AM_MAX_BGS][64] = { "stock" };
@@ -344,13 +329,13 @@ static void am_theme_defaults(am_theme_t *t)
 {
     memset(t, 0, sizeof *t);
     snprintf(t->name, sizeof t->name, "%s", AM_DEFAULT_THEME);
-    t->text   = 0xFFF6F3ECu;
+    t->text   = AM_TEXT;
     t->data   = t->text;
-    t->accent = 0xFFFFC45Eu;
-    t->ground = 0xFF091426u;
-    t->quiet  = 0xFFB0BAC9u;
-    t->border = 0xFF40516Au;
-    t->line   = 0xFF2A3446u;
+    t->accent = AM_ACCENT;
+    t->ground = AM_GROUND;
+    t->quiet  = AM_QUIET;
+    t->border = AM_BORDER;
+    t->line   = AM_LINE;
     t->bg_alpha = 208;
     t->panel.x = AM_EDGE_MGN; t->panel.y = AM_TOP_Y;
     t->panel.w = AM_RAIL_W + AM_COL_GAP + AM_SUB_W;
@@ -359,7 +344,7 @@ static void am_theme_defaults(am_theme_t *t)
     t->radius = 20;
     t->border_w = 2;
     t->shadow = 2;
-    t->row_sel = 0xFF132944u;
+    t->row_sel = AM_SELECT;
 }
 
 int am_theme_parse(const char *json, am_theme_t *t)
@@ -499,15 +484,6 @@ static void am_frame_rect(uint32_t *fb, int stride, int x, int y, int w,
     am_rect(fb, stride, x, y + h - t, w, t, c);
     am_rect(fb, stride, x, y, t, h, c);
     am_rect(fb, stride, x + w - t, y, t, h, c);
-}
-
-static uint32_t am_mix_rgb(uint32_t c1, uint32_t c2, int t256)
-{
-    uint32_t t = (uint32_t)am_clampi(t256, 0, 256);
-    uint32_t it = 256u - t;
-    uint32_t rb = (((c1 & 0x00ff00ffu) * it + (c2 & 0x00ff00ffu) * t) >> 8) & 0x00ff00ffu;
-    uint32_t g  = (((c1 & 0x0000ff00u) * it + (c2 & 0x0000ff00u) * t) >> 8) & 0x0000ff00u;
-    return 0xFF000000u | rb | g;
 }
 
 static void am_round_rect(uint32_t *fb, int stride, int x, int y, int w,
@@ -784,7 +760,7 @@ void am_settings_parse(const char *text, am_settings_t *s)
     am_get_int(text, "mode", &s->mode);
     if (am_get_str(text, "band", v, sizeof v) == 0) {
         for (int i = 0; i < 11; i++)
-            if (!strcmp(v, AM_BANDS[i])) { s->band = i; break; }
+            if (!strcmp(v, TG_CHANNEL_BANDS[i])) { s->band = i; break; }
     }
     am_get_int(text, "channel", &s->channel);
     am_get_int(text, "freq_mhz", &s->freq_mhz);
@@ -926,7 +902,7 @@ int am_settings_format(char *out, size_t n, const am_settings_t *s)
         "dvr_log=%d\ndvr_quality=%d\ndebug=%d\ncontrast=%d\nsaturation=%d\n"
         "mirror=%d\nflip=%d\npreset_slot=%d\n"
         "rx_bw=%d\npicture_preset=%d\nclick_filter=%d\ntemporal_filter=%d\nhold_lost_lines=%d\n",
-        s->mode, AM_BANDS[s->band], s->channel, s->freq_mhz, fine,
+        s->mode, TG_CHANNEL_BANDS[s->band], s->channel, s->freq_mhz, fine,
         s->standard, s->video_mode, s->color_sat, s->deinterlace, s->scan_bands, s->aspect, s->scale_native, s->antenna,
         s->gain, s->startup, s->menu_side, s->theme, s->theme_idx,
         s->night_stock_ui, s->brightness, s->home_bg, s->idle_bg, s->bg_rev,
@@ -1001,6 +977,19 @@ static int am_adopt_channel(am_settings_t *s, const am_status_t *st)
     s->band = b;
     s->channel = c - 1;
     s->freq_mhz = AM_BAND_FREQ[b][c-1];
+    return 1;
+}
+
+/* Follow the receiver after Search unless the pilot has moved the grid cursor. */
+static int am_scan_result(am_ui_t *ui, am_settings_t *s, const am_status_t *st)
+{
+    int follow = ui->channel_panel && ui->chan_band == s->band && ui->chan_ch == s->channel;
+    ui->scan_running = 0;
+    if (!am_adopt_channel(s, st)) return 0;
+    if (follow) {
+        ui->chan_band = s->band;
+        ui->chan_ch = s->channel;
+    }
     return 1;
 }
 
@@ -1209,10 +1198,10 @@ static void am_row_value(int id, const am_settings_t *s, const am_status_t *st,
         if (s->mode && st->link && st->has_perf) snprintf(buf, n, "%d fps", st->fps);
         else snprintf(buf, n, "–");
         return;
-    case R_QUICK:         snprintf(buf, n, "%s%d", AM_BANDS[s->band], s->channel + 1); return;
+    case R_QUICK:         snprintf(buf, n, "%s%d", TG_CHANNEL_BANDS[s->band], s->channel + 1); return;
     case R_MODE:          snprintf(buf, n, "%s", s->mode ? "DJI O4" : "Start"); return;
     case R_DVR_REC:       snprintf(buf, n, "%s", (st && st->recording) ? "STOP REC" : "RECORD"); return;
-    case R_BAND:          snprintf(buf, n, "%s (%s)", AM_BANDS[s->band], AM_BAND_FULL[s->band]); return;
+    case R_BAND:          snprintf(buf, n, "%s (%s)", TG_CHANNEL_BANDS[s->band], AM_BAND_FULL[s->band]); return;
     case R_CHANNEL:       snprintf(buf, n, "CH %d (%dM)", s->channel + 1, s->freq_mhz); return;
     case R_VIDEO_MODE:    snprintf(buf, n, "%s", vmode[am_clampi(s->video_mode, 0, 1)]); return;
     case R_SAT:           snprintf(buf, n, "%d%%", s->color_sat); return;
@@ -1412,7 +1401,7 @@ static void am_pick_label(int row_id, int idx, const am_settings_t *s,
     if (out_swatch) *out_swatch = 0u;
     switch (row_id) {
     case R_BAND:
-        snprintf(buf, n, "%s  %s", AM_BANDS[idx], AM_BAND_FULL[idx]);
+        snprintf(buf, n, "%s  %s", TG_CHANNEL_BANDS[idx], AM_BAND_FULL[idx]);
         return;
     case R_CHANNEL: {
         int found = am_scan_found(st, s->band, idx);
@@ -1689,7 +1678,7 @@ static uint32_t am_temperature(const am_status_t *st, const am_theme_t *t, char 
         return t->quiet;
     }
     snprintf(text, n, "%d°C", temp);
-    return temp >= TG_TEMP_CHIP_HOT ? 0xFFFF6464u : temp >= TG_TEMP_CHIP_WARM ? t->accent : t->data;
+    return temp >= TG_TEMP_CHIP_HOT ? AM_ERROR : temp >= TG_TEMP_CHIP_WARM ? t->accent : t->data;
 }
 
 static void am_draw_channel_grid(uint32_t *fb, int stride, const am_theme_t *t,
@@ -1700,21 +1689,21 @@ static void am_draw_channel_grid(uint32_t *fb, int stride, const am_theme_t *t,
     int alpha = am_clampi(t->bg_alpha + s->brightness, 150, 250);
     am_draw_glass_box(fb, stride, r, t, alpha, t->border, 58);
 
-    am_text(fb, stride, r.x + 24, r.y + 22, "CHANNEL GRID (11X8)", 2, am_hdr_text(t));
-    const char *hint = "ARROWS MOVE   OK TUNE   BACK RETURN";
+    am_text(fb, stride, r.x + 24, r.y + 22, "Channel grid", 2, am_hdr_text(t));
+    const char *hint = ui->scan_running ? "Searching channels…" : "Move with arrows   OK to tune   Back to return";
     am_text(fb, stride, r.x + r.w - 24 - am_text_w(hint, 1), r.y + 26, hint, 1, am_hdr_quiet(t));
 
     for (int b = 0; b < 11; b++) {
         int ry = r.y + 78 + b * 44;
         int sel_b = (b == ui->chan_band);
-        am_text(fb, stride, r.x + 26, ry + 11, AM_BANDS[b], 2,
+        am_text(fb, stride, r.x + 26, ry + 11, TG_CHANNEL_BANDS[b], 2,
                 sel_b ? t->accent : t->quiet);
         for (int c = 0; c < 8; c++) {
             am_rect_t cr;
             am_cell_rect(r.x, r.y, r.w, b, c, &cr);
             int sel = sel_b && (c == ui->chan_ch);
             int cur = (b == s->band && c == s->channel);
-            int found = am_scan_found(st, b, c);
+            int found = !ui->scan_running && am_scan_found(st, b, c);
             if (sel && t->select_fill) {
                 am_rect(fb, stride, cr.x, cr.y, cr.w, cr.h, t->accent);
             } else if (sel) {
@@ -1731,15 +1720,15 @@ static void am_draw_channel_grid(uint32_t *fb, int stride, const am_theme_t *t,
             am_text(fb, stride, cr.x + (cr.w - am_text_w(v, 2)) / 2,
                     cr.y + 11, v, 2, sel ? (t->select_fill ? t->ground : t->text) : (cur ? t->accent : am_tunable(b, c) ? t->data : t->quiet));
             if (found)
-                am_rect(fb, stride, cr.x + 10, cr.y + cr.h - 4, cr.w - 20, 2, t->accent);
+                am_rect(fb, stride, cr.x + 10, cr.y + cr.h - 5, cr.w - 20, 3, TG_UI_DOT_GREEN);
         }
     }
     am_blend_rect(fb, stride, r.x + 20, r.y + r.h - 56, r.w - 40, 1, t->line, 180);
     char foot[128];
     snprintf(foot, sizeof foot, "SELECTED: %s%d (%s)  %d MHZ    ACTIVE: %s%d  %d MHZ",
-             AM_BANDS[ui->chan_band], ui->chan_ch + 1, AM_BAND_FULL[ui->chan_band],
+             TG_CHANNEL_BANDS[ui->chan_band], ui->chan_ch + 1, AM_BAND_FULL[ui->chan_band],
              AM_BAND_FREQ[ui->chan_band][ui->chan_ch],
-             AM_BANDS[s->band], s->channel + 1, s->freq_mhz);
+             TG_CHANNEL_BANDS[s->band], s->channel + 1, s->freq_mhz);
     int valid = am_tunable(ui->chan_band, ui->chan_ch);
     am_label(fb, stride, r.x + 26, r.y + r.h - 28, st->armed ? "Aircraft armed" : valid ? foot : "Unavailable frequency. Choose another channel.",
              2, valid ? t->data : t->accent, r.w - 52);
@@ -1767,7 +1756,7 @@ static void am_draw_stats_card(uint32_t *fb, int stride, const am_theme_t *t,
     for (int i = 0; i < 9; i++) {
         switch (i) {
         case 0: snprintf(buf, sizeof buf, "%s (%s%d %dM)", s->mode ? "ANALOG FPV" : "DJI O4 DIGITAL",
-                         AM_BANDS[s->band], s->channel + 1, s->freq_mhz); break;
+                         TG_CHANNEL_BANDS[s->band], s->channel + 1, s->freq_mhz); break;
         case 1:
             if (st->link) snprintf(buf, sizeof buf, "%d dB", st->signal_db);
             else snprintf(buf, sizeof buf, "NO LINK");
@@ -2069,9 +2058,10 @@ static void am_draw_quick(uint32_t *fb, int stride, const am_theme_t *t, const a
     snprintf(freq, sizeof freq, "%d MHz", AM_BAND_FREQ[ui->chan_band][ui->chan_ch]);
     if (st->link) snprintf(signal, sizeof signal, "%d dB", st->signal_db);
     else snprintf(signal, sizeof signal, "No link");
-    const char *label[] = {"Exit Analog", "Search", "Band", "Channel", "Frequency", "Signal"};
-    const char *value[] = {"DJI O4", ui->scan_running ? "Scanning…" : "Scan", AM_BANDS[ui->chan_band],
+    const char *label[] = {"Exit Analog", "Search", "Band", "Channel", pending ? "OK to tune" : "Frequency", "Signal"};
+    const char *value[] = {"DJI", ui->scan_running ? "Scanning…" : "Scan", TG_CHANNEL_BANDS[ui->chan_band],
                            channel, freq, signal};
+    if (ui->confirm_until && ui->quick_tile <= Q_SEARCH) value[ui->quick_tile] = "OK?";
     int w = (r.w - 24)/6;
     for (int i = 0; i < 6; ++i) {
         int x = r.x+12+i*w, cx = x + w/2;
@@ -2102,7 +2092,7 @@ static int am_inline_choice(int id)
 {
     return id == R_HUD_SIDE || id == R_HUD_LAYOUT || id == R_HUD_SIZE || id == R_HUD_FONT ||
            id == R_HUD_COLOR || id == R_ASPECT || id == R_PRESET || id == R_CLICK ||
-           id == R_DEINTERLACE || id == R_SAT;
+           id == R_DEINTERLACE || id == R_SAT || id == R_BRIGHT;
 }
 
 // A cursor move on a cached overlay changes two rows and the key hints.
@@ -2209,7 +2199,8 @@ static int am_draw_rows(uint32_t *fb, int stride, const am_theme_t *t, const am_
     if (previous >= 0) am_rect(fb, stride, sub.x+12, fy2-26, sub.w-24, 52, paper);
     int active_id = rows[sel];
     am_row_meta_t pm = am_row_meta(active_id,s,st);
-    int step = pm.kind == AM_RK_SLIDER || (am_inline_choice(active_id) && pm.kind == AM_RK_CHOICE);
+    int step = pm.kind == AM_RK_SLIDER || pm.kind == AM_RK_TOGGLE ||
+               (pm.kind == AM_RK_CHOICE && (am_inline_choice(active_id) || ui->cat == AM_CAT_ANALOG));
     if (ui->toast[0] && sub_focused)
         am_label(fb,stride,sub.x+28,fy2,ui->toast,2,t->accent,sub.w-56);
     else if (sub_focused) {
@@ -2254,7 +2245,7 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
 
     char chs[24];
     int fy = rail.y+rail.h-78;
-    if (s->mode) snprintf(chs, sizeof chs, "%s%d", AM_BANDS[s->band], s->channel+1);
+    if (s->mode) snprintf(chs, sizeof chs, "%s%d", TG_CHANNEL_BANDS[s->band], s->channel+1);
     else snprintf(chs, sizeof chs, "O4");
     am_round_blend_rect(fb, stride, rail.x+16, fy-6, 12, 12, 6,
                         s->mode && st->link ? am_rssi_color(st->signal_db, t) : t->quiet, 255);
@@ -2391,8 +2382,7 @@ static int am_apply_pick(int row_id, int idx, am_ui_t *ui, am_settings_t *s,
         return AM_RES_APPLY;
     case R_BAND:
         s->band = idx;
-        for (int i = 0; i < 8 && !am_tunable(idx, s->channel); ++i)
-            s->channel = (s->channel + 1) & 7;
+        analog_band_step(&s->band, &s->channel, 0, am_tunable);
         s->freq_mhz = AM_BAND_FREQ[s->band][s->channel];
         ui->dirty = 1; ui->backend_dirty = 1;
         am_toast(ui, AM_BAND_FULL[s->band]);
@@ -2405,7 +2395,7 @@ static int am_apply_pick(int row_id, int idx, am_ui_t *ui, am_settings_t *s,
         {
             char msg[48];
             snprintf(msg, sizeof msg, "TUNED %s%d (%d MHZ)",
-                     AM_BANDS[s->band], s->channel + 1, s->freq_mhz);
+                     TG_CHANNEL_BANDS[s->band], s->channel + 1, s->freq_mhz);
             am_toast(ui, msg);
         }
         return AM_RES_APPLY;
@@ -2562,6 +2552,87 @@ static int am_apply_pick(int row_id, int idx, am_ui_t *ui, am_settings_t *s,
     return AM_RES_NONE;
 }
 
+static void am_open_channels(am_ui_t *ui, const am_settings_t *s, int quick, long ms)
+{
+    ui->chan_band = s->band;
+    ui->chan_ch = s->channel;
+    analog_band_step(&ui->chan_band, &ui->chan_ch, 0, am_tunable);
+    ui->quick = quick;
+    ui->channel_panel = !quick;
+    ui->quick_tile = Q_BAND;
+    ui->quick_until = ms + AM_QUICK_IDLE_MS;
+    ui->toast[0] = 0;
+}
+
+static void am_open_session(am_ui_t *ui, const am_settings_t *s, int key, long ms)
+{
+    /* Left opens Home in either mode. OK remains a shortcut into Analog FPV. */
+    int analog = s->mode && key != TG_KEY_LEFT_CODE;
+    int results = analog && !key && ui->scan_running;
+    ui->scan_running = 0;
+    ui->cat = analog ? AM_CAT_ANALOG : AM_CAT_HOME;
+    ui->depth = analog ? AM_DEPTH_SUB : AM_DEPTH_RAIL;
+    ui->sub_row[AM_CAT_ANALOG] = 0;
+    ui->pressed = 0;
+    ui->confirm_until = 0;
+    ui->quick = ui->channel_panel = ui->stats = 0;
+    ui->toast[0] = 0;
+    if (results) {
+        am_open_channels(ui, s, 0, ms);
+        return;  /* Keep the original Back destination. */
+    }
+    ui->direct = analog && (key == TG_KEY_UP_CODE || key == TG_KEY_BACK_CODE);
+    if (ui->direct) {
+        am_open_channels(ui, s, 1, ms);
+        if (key == TG_KEY_BACK_CODE) ui->quick_tile = Q_EXIT;
+    }
+}
+
+static int am_direction(int code)
+{
+    switch (code) {
+    case TG_KEY_UP_CODE:    return TG_UI_UP;
+    case TG_KEY_DOWN_CODE:  return TG_UI_DOWN;
+    case TG_KEY_LEFT_CODE:  return TG_UI_LEFT;
+    case TG_KEY_RIGHT_CODE: return TG_UI_RIGHT;
+    default:                return TG_UI_NONE;
+    }
+}
+
+static int am_accept_key(am_ui_t *ui, int code, int value)
+{
+    int dir = am_direction(code);
+    if (!dir) return value == 1 && (code == TG_KEY_OK_CODE || code == TG_KEY_BACK_CODE || code == 1);
+    if (!ui_key_fresh(&ui->pressed, dir, value)) return 0;
+    /* One gesture must not flip a switch repeatedly or open multiple pages. */
+    if (value == 2 && !ui->quick && !ui->channel_panel && (dir == TG_UI_LEFT || dir == TG_UI_RIGHT)) {
+        if (ui->depth != AM_DEPTH_SUB) return 0;
+        int n;
+        const int *rows = am_cat_rows(ui->cat, &n);
+        int row = rows[am_clampi(ui->sub_row[ui->cat], 0, n-1)];
+        return row == R_VOL_SLIDER || am_inline_choice(row);
+    }
+    return value == 1 || value == 2;
+}
+
+static void am_grid_move(am_ui_t *ui, int key)
+{
+    /* N3 can tune unscanned channels. Only omit frequencies outside its range. */
+    tg_channel rows[11 * 8];
+    int n = 0, at = 0;
+    for (int b = 0; b < 11; b++) {
+        for (int c = 0; c < 8; c++) {
+            if (!am_tunable(b, c)) continue;
+            if (b == ui->chan_band && c == ui->chan_ch) at = n;
+            rows[n++] = (tg_channel){ .band = b, .ch = c };
+        }
+    }
+    int next = tg_grid_move(rows, n, at, key);
+    ui->chan_band = rows[next].band;
+    ui->chan_ch = rows[next].ch;
+    ui->tick_kind = next != at;
+}
+
 // Never reuse a pending OK across a move, a timeout or a fresh menu session.
 static int am_expire(am_ui_t *ui, long ms)
 {
@@ -2605,22 +2676,18 @@ static int am_quick_input(am_ui_t *ui, const am_settings_t *s, int key, long ms)
         ui->tick_kind = 1;
     } else if (key == TG_KEY_UP_CODE || key == TG_KEY_DOWN_CODE) {
         int step = key == TG_KEY_UP_CODE ? 1 : -1;
-        if (ui->quick_tile == Q_BAND) ui->chan_band = (ui->chan_band + step + 11) % 11;
-        if (ui->quick_tile == Q_CHANNEL || ui->quick_tile == Q_BAND) {
-            int ch = ui->chan_ch;
-            if (ui->quick_tile == Q_CHANNEL) ch = (ch + step + 8) % 8;
-            for (int i = 0; i < 8; ++i) {
-                if (am_tunable(ui->chan_band, ch)) { ui->chan_ch = ch; break; }
-                ch = (ch + step + 8) % 8;
-            }
-            ui->tick_kind = 1;
-        }
+        if (ui->quick_tile == Q_BAND)
+            analog_band_step(&ui->chan_band, &ui->chan_ch, step, am_tunable);
+        else if (ui->quick_tile == Q_CHANNEL)
+            ui->chan_ch = analog_channel_step(ui->chan_band, ui->chan_ch, step, am_tunable);
+        else return -1;
+        ui->tick_kind = 1;
     } else if (key == TG_KEY_OK_CODE) {
         ui->tick_kind = 2;
         if (ui->quick_tile == Q_EXIT) return R_MODE;
         if (ui->quick_tile == Q_SEARCH) return R_SEARCH;
         if (am_tunable(ui->chan_band, ui->chan_ch)) {
-            ui->quick = 0;
+            if (!ui->direct) ui->quick = 0;
             if (ui->chan_band != s->band || ui->chan_ch != s->channel) return R_CHANNEL;
         }
     }
@@ -2634,7 +2701,7 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
     ui->tick_kind = 0;
     int was_quick = ui->quick;
     am_expire(ui, now_ms);
-    if (was_quick && !ui->quick) return AM_RES_NONE;
+    if (was_quick && !ui->quick) return ui->direct ? AM_RES_CLOSE : AM_RES_NONE;
     if (key != TG_KEY_OK_CODE) {
         ui->confirm_until = 0;
         ui->toast[0] = 0;
@@ -2651,7 +2718,14 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
             const int *list = am_cat_rows(ui->cat, &n);
             int row = list[am_clampi(ui->sub_row[ui->cat], 0, n-1)];
             int kind = am_row_meta(row, s, st).kind;
-            if (kind != AM_RK_SLIDER && !(am_inline_choice(row) && kind == AM_RK_CHOICE)) {
+            if (kind == AM_RK_TOGGLE) {
+                key = TG_KEY_OK_CODE;
+            } else if (kind == AM_RK_CHOICE && !am_inline_choice(row) && ui->cat == AM_CAT_ANALOG) {
+                /* Preview disruptive receiver changes. Only OK can retune. */
+                ui->depth = AM_DEPTH_PICK;
+                ui->pick_idx = am_pick_current(row, s);
+                key = key == TG_KEY_RIGHT_CODE ? TG_KEY_DOWN_CODE : TG_KEY_UP_CODE;
+            } else if (kind != AM_RK_SLIDER && !(am_inline_choice(row) && kind == AM_RK_CHOICE)) {
                 if (!inward) key = TG_KEY_BACK_CODE;
                 else if (ui->cat == AM_CAT_MODS || kind == AM_RK_CHOICE || row == R_QUICK || row == R_CH_GRID || row == R_STATS)
                     key = TG_KEY_OK_CODE;
@@ -2661,11 +2735,11 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
     }
 
     /* ---- BACK / ESC (158 / 1) ---- */
-    if (key == 158 || key == 1) {
+    if (key == TG_KEY_BACK_CODE || key == 1) {
         ui->tick_kind = 3;
         if (ui->quick) {
             ui->quick = 0;
-            return AM_RES_NONE;
+            return ui->direct ? AM_RES_CLOSE : AM_RES_NONE;
         }
         if (ui->stats) {
             ui->stats = 0;
@@ -2673,7 +2747,7 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
         }
         if (ui->channel_panel) {
             ui->channel_panel = 0;
-            return AM_RES_NONE;
+            return ui->direct ? AM_RES_CLOSE : AM_RES_NONE;
         }
         if (ui->depth == AM_DEPTH_PICK) {
             int cnt = 0;
@@ -2701,11 +2775,10 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
 
     /* ---- 2D 11x8 Channel Grid overlay ---- */
     if (ui->channel_panel) {
-        if (key == 108)      { ui->chan_band = (ui->chan_band + 10) % 11; ui->tick_kind = 1; }
-        else if (key == 103) { ui->chan_band = (ui->chan_band + 1) % 11;  ui->tick_kind = 1; }
-        else if (key == 106) { ui->chan_ch = (ui->chan_ch + 7) % 8;       ui->tick_kind = 1; }
-        else if (key == 105) { ui->chan_ch = (ui->chan_ch + 1) % 8;       ui->tick_kind = 1; }
-        else if (key == 28) {
+        int dir = am_direction(key);
+        if (dir) am_grid_move(ui, dir);
+        else if (key == TG_KEY_OK_CODE) {
+            if (ui->scan_running) { am_toast(ui, "Searching channels"); return AM_RES_NONE; }
             if (st->armed) { am_toast(ui, "Aircraft armed"); return AM_RES_NONE; }
             if (!am_tunable(ui->chan_band, ui->chan_ch)) { am_toast(ui, "OUT OF TUNER RANGE"); return AM_RES_NONE; }
             s->band = ui->chan_band;
@@ -2715,8 +2788,8 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
             ui->dirty = 1;
             ui->backend_dirty = 1;
             ui->tick_kind = 2;
-            am_toast(ui, "CHANNEL TUNED");
-            return AM_RES_APPLY;
+            am_toast(ui, "Channel tuned");
+            return ui->direct ? AM_RES_APPLY_CLOSE : AM_RES_APPLY;
         }
         return AM_RES_NONE;
     }
@@ -2738,14 +2811,14 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
     }
 
     /* Left/right steps volume and live display choices without leaving the page. */
-    if (key == 105 || key == 106) {
+    if (key == TG_KEY_RIGHT_CODE || key == TG_KEY_LEFT_CODE) {
         if (ui->depth == AM_DEPTH_SUB) {
             int cnt = 0;
             const int *rows_lr = am_cat_rows(ui->cat, &cnt);
             int sel_lr = am_clampi(ui->sub_row[ui->cat], 0, cnt - 1);
             int row_lr = rows_lr[sel_lr];
             if (row_lr == R_VOL_SLIDER) {
-                int step = (key == 105) ? 10 : -10; /* 105=RIGHT (+), 106=LEFT (-) */
+                int step = key == TG_KEY_RIGHT_CODE ? 10 : -10;
                 int nv = am_clampi(s->sound_vol + step, 0, 100);
                 if (nv != s->sound_vol) {
                     s->sound_vol = nv;
@@ -2763,7 +2836,7 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
                 int opt_n = am_pick_count(row_lr, theme_count);
                 if (opt_n > 1) {
                     int cur = am_pick_current(row_lr, s);
-                    int next = (cur + ((key == 105) ? 1 : (opt_n - 1))) % opt_n;
+                    int next = (cur + ((key == TG_KEY_RIGHT_CODE) ? 1 : (opt_n - 1))) % opt_n;
                     ui->tick_kind = 1;
                     return am_apply_pick(row_lr, next, ui, s, theme_count);
                 }
@@ -2774,13 +2847,13 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
 
     /* ---- Depth 0: Parent Category Rail ---- */
     if (ui->depth == AM_DEPTH_RAIL) {
-        if (key == 108) {
+        if (key == TG_KEY_UP_CODE) {
             ui->cat = ui->cat == AM_CAT_HOME ? AM_CAT_SYSTEM : ui->cat - 1;
             ui->tick_kind = 1;
-        } else if (key == 103) {
+        } else if (key == TG_KEY_DOWN_CODE) {
             ui->cat = ui->cat == AM_CAT_SYSTEM ? AM_CAT_HOME : ui->cat + 1;
             ui->tick_kind = 1;
-        } else if (key == 28) {
+        } else if (key == TG_KEY_OK_CODE) {
             ui->depth = AM_DEPTH_SUB;
             ui->tick_kind = 2;
             if (ui->cat == AM_CAT_LOGS && !st->log_scanned)
@@ -2796,17 +2869,17 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
 
     /* ---- Depth 1: Attached Submenu Drawer ---- */
     if (ui->depth == AM_DEPTH_SUB) {
-        if (key == 108) {
+        if (key == TG_KEY_UP_CODE) {
             ui->sub_row[ui->cat] = (sel + count - 1) % count;
             ui->tick_kind = 1;
             return AM_RES_NONE;
         }
-        if (key == 103) {
+        if (key == TG_KEY_DOWN_CODE) {
             ui->sub_row[ui->cat] = (sel + 1) % count;
             ui->tick_kind = 1;
             return AM_RES_NONE;
         }
-        if (key == 28) {
+        if (key == TG_KEY_OK_CODE) {
             am_row_meta_t m = am_row_meta(id, s, st);
             ui->tick_kind = 2;
             if (m.kind == AM_RK_INFO) {
@@ -2875,17 +2948,7 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
                 ui->cat = id - R_OPEN_ANALOG;
                 return AM_RES_NONE;
             case R_QUICK:
-                ui->chan_band = s->band;
-                ui->chan_ch = s->channel;
-                if (!s->mode) ui->channel_panel = 1;
-                else {
-                    for (int i = 0; i < 8 && !am_tunable(ui->chan_band, ui->chan_ch); ++i)
-                        ui->chan_ch = (ui->chan_ch + 1) & 7;
-                    ui->quick = 1;
-                    ui->quick_tile = Q_BAND;
-                    ui->quick_until = now_ms + AM_QUICK_IDLE_MS;
-                    ui->toast[0] = 0;
-                }
+                am_open_channels(ui, s, s->mode, now_ms);
                 return AM_RES_NONE;
             case R_MODE:
                 if (st->armed) {
@@ -2922,7 +2985,7 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
                 }
                 if (s->mode && !am_confirm(ui, id, now_ms)) return AM_RES_NONE;
                 ui->confirm_until = 0;
-                ui->quick = 0;
+                am_open_channels(ui, s, 0, now_ms);
                 ui->scan_running = 1;
                 ui->scan_start = now_ms;
                 snprintf(ui->action, sizeof ui->action, "search %s",
@@ -2930,9 +2993,7 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
                 am_toast(ui, "SCANNING 5.8 GHZ...");
                 return AM_RES_APPLY;
             case R_CH_GRID:
-                ui->channel_panel = 1;
-                ui->chan_band = s->band;
-                ui->chan_ch = s->channel;
+                am_open_channels(ui, s, 0, now_ms);
                 return AM_RES_NONE;
             case R_SILENT_PRESET:
                 s->dji_menu_beeps = 0;
@@ -2965,9 +3026,12 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
     if (ui->depth == AM_DEPTH_PICK) {
         int opt_n = am_pick_count(id, theme_count);
         if (opt_n <= 0) { ui->depth = AM_DEPTH_SUB; return AM_RES_NONE; }
-        if (key == 108 || key == 103) {
-            int step = (key == 103) ? 1 : (opt_n - 1);
-            ui->pick_idx = (ui->pick_idx + step) % opt_n;
+        if (key == TG_KEY_UP_CODE || key == TG_KEY_DOWN_CODE) {
+            int step = (key == TG_KEY_DOWN_CODE) ? 1 : (opt_n - 1);
+            if (id == R_CHANNEL)
+                ui->pick_idx = analog_channel_step(s->band, ui->pick_idx, key == TG_KEY_DOWN_CODE ? 1 : -1, am_tunable);
+            else
+                ui->pick_idx = (ui->pick_idx + step) % opt_n;
             ui->tick_kind = 1;
             if (id == R_THEME) {
                 s->theme_idx = ui->pick_idx;
@@ -2988,8 +3052,8 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
             }
             return AM_RES_NONE;
         }
-        if (key == 28) {
-            if ((id == R_BAND || id == R_CHANNEL || id == R_BANDWIDTH || id == R_ANTENNA) && st->armed) {
+        if (key == TG_KEY_OK_CODE) {
+            if (ui->cat == AM_CAT_ANALOG && !am_inline_choice(id) && st->armed) {
                 ui->depth = AM_DEPTH_SUB;
                 am_toast(ui, "Aircraft armed");
                 return AM_RES_NONE;
@@ -3178,6 +3242,25 @@ static am_rect_t g_panel;
 static int g_panel_valid;
 static time_t g_theme_mtime;
 static pthread_mutex_t g_state_mtx = PTHREAD_MUTEX_INITIALIZER;
+static int g_open_key;
+
+/* sdr-view owns the shortcuts. Publish the requested page and the existing
+ * menu flag under the same lock so the worker cannot open the wrong page. */
+ODJI_MOD_API_EXPORT void odji_analog_menu_open(int key)
+{
+    pthread_mutex_lock(&g_state_mtx);
+    /* A zero key reports the end of the scan card. Leave web scans alone. */
+    if (!key && !g_ui.scan_running) {
+        pthread_mutex_unlock(&g_state_mtx);
+        return;
+    }
+    int fd = open(AM_FLAG_ON, O_WRONLY | O_CREAT | O_EXCL, 0666);
+    if (fd >= 0) {
+        g_open_key = key;
+        close(fd);
+    }
+    pthread_mutex_unlock(&g_state_mtx);
+}
 static volatile unsigned long g_menu_rev = 1;
 static unsigned long g_layer_rev = 0, g_move_rev;
 static int g_previous_row;
@@ -3307,7 +3390,7 @@ static void am_apply_actions(void)
 {
     if (g_set.mode)
         am_append_cmd("set-mode analog band %s ch %d freq %d",
-                      AM_BANDS[g_set.band], g_set.channel + 1, g_set.freq_mhz);
+                      TG_CHANNEL_BANDS[g_set.band], g_set.channel + 1, g_set.freq_mhz);
     else
         am_append_cmd("set-mode digital");
     am_append_cmd("set-standard %d", g_set.standard);
@@ -3813,7 +3896,6 @@ static void *am_worker(void *arg)
     (void)arg;
     am_log("AnalG3N cascade worker start");
     int was_on = 0, fd0 = -1, fd2 = -1, fd3 = -1;
-    long opened_ms = 0, left_fresh_ms = -1;
     while (g_run) {
         long ms = am_now_ms();
         if (ms - g_last_scan > 2000) {
@@ -3840,20 +3922,11 @@ static void *am_worker(void *arg)
             am_scan_themes();
             am_scan_backgrounds();
             am_load_theme(g_set.theme_idx);
-            /* Live Analog mode: open directly inside ANALOG FPV submenu (with
-             * parent rail visible & highlighted). Digital mode: open on Rail! */
-            g_ui.quick = 0;
-            g_ui.confirm_until = 0;
-            g_ui.sub_row[AM_CAT_ANALOG] = 0;
-            g_ui.cat = live_analog ? AM_CAT_ANALOG : AM_CAT_HOME;
-            g_ui.depth = live_analog ? AM_DEPTH_SUB : AM_DEPTH_RAIL;
-            g_ui.channel_panel = 0;
-            g_ui.stats = 0;
-            g_ui.toast[0] = 0;
+            am_open_session(&g_ui, &g_set, g_open_key, ms);
+            g_open_key = 0;
             g_menu_rev++;
             g_on = 1;
             pthread_mutex_unlock(&g_state_mtx);
-            opened_ms = ms;
             if (fd0 < 0) fd0 = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
             if (fd2 < 0) fd2 = open("/dev/input/event2", O_RDONLY | O_NONBLOCK);
             if (fd3 < 0) fd3 = open("/dev/input/event3", O_RDONLY | O_NONBLOCK);
@@ -3890,11 +3963,11 @@ static void *am_worker(void *arg)
                 g_ui.toast[0] = 0;
                 g_menu_rev++;
             }
-            if (g_ui.scan_running && next_st.link &&
-                (!g_st.link || next_st.tuned_band != g_st.tuned_band || next_st.tuned_ch != g_st.tuned_ch) &&
-                am_adopt_channel(&g_set, &next_st)) {
-                g_ui.scan_running = 0;
-                am_write_conf();
+            /* The newly tuned channel can arrive after the first video frame. */
+            if ((g_ui.scan_running || g_ui.channel_panel) && next_st.link &&
+                (!g_st.link || next_st.tuned_band != g_st.tuned_band || next_st.tuned_ch != g_st.tuned_ch ||
+                 strcmp(next_st.scan_mask, g_st.scan_mask))) {
+                if (am_scan_result(&g_ui, &g_set, &next_st)) am_write_conf();
                 g_menu_rev++;
             }
             g_st = next_st;
@@ -3916,7 +3989,12 @@ static void *am_worker(void *arg)
         }
         if (on) {
             pthread_mutex_lock(&g_state_mtx);
+            int direct_bar = g_ui.quick && g_ui.direct;
             if (am_expire(&g_ui, ms)) g_menu_rev++;
+            if (direct_bar && !g_ui.quick) {
+                unlink(AM_FLAG_ON);
+                on = g_on = 0;
+            }
             pthread_mutex_unlock(&g_state_mtx);
         }
 
@@ -3934,16 +4012,11 @@ static void *am_worker(void *arg)
                 } ev;
                 while (syscall(SYS_read, f, &ev, sizeof ev) == (ssize_t)sizeof ev) {
                     if (ev.type != 1) continue;
-                    if (ev.code == 108 && (ms - opened_ms) < 400L) continue;
-                    if (ev.code == 28  && (ms - opened_ms) < 280L) continue;
-                    /* LEFT opens the console: the repeats of that push are not a step inward */
-                    if (ev.code == 106 && ev.value == 1) left_fresh_ms = opened_ms;
-                    if (ev.code == 106 && left_fresh_ms != opened_ms) continue;
-                    if (ev.value == 2 && !(ev.code == 103 || ev.code == 108 ||
-                                           ev.code == 105 || ev.code == 106))
-                        continue;
-                    if (ev.value != 1 && ev.value != 2) continue;
                     pthread_mutex_lock(&g_state_mtx);
+                    if (!am_accept_key(&g_ui, ev.code, ev.value)) {
+                        pthread_mutex_unlock(&g_state_mtx);
+                        continue;
+                    }
                     // Reuse only a current, flat video overlay. Any other change of
                     // revision (status, theme, popup or key burst) forces a full paint.
                     if (g_layer_rev && g_layer_rev == g_menu_rev && g_theme.shadow == 2 &&

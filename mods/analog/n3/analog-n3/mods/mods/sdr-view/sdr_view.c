@@ -7,16 +7,13 @@
  *   - NEVER overwrites odji_display_hook_set_pre_push (reserved for analog-menu).
  *   - Discovers exact 1920x1080 ARGB8888 dmabuf surfaces via /proc/self/maps.
  *   - Renders a centered modal status popup whenever /tmp/odji-rf-popup.txt exists
- *     ("SETTING UP ANALOG RF..." / "REVERTING TO STOCK DIGITAL RF..." / "RESTORED"),
  *     with pixel-exact background save/restore.
  *   - Blits /tmp/odji-sdr-canvas.bin (640x360 -> exact 3x 1920x1080 full-screen;
  *     4:3 renders 1440x1080 centered, 16:9 fills 1920x1080 edge-to-edge) at 125 Hz
  *     poll cadence when ANALOG mode is active, and restores original stock UI pixels
  *     when cancelling out or returning to DIGITAL.
- *   - Hardware BACK button controls (event0 / event2 / event3):
- *       * Long-press BACK (>1.2 s): open/close ODJI Analog Source menu (analog-on)
- *       * Short-press BACK while watching live Analog video: cancel out & revert
- *         to stock DJI O4 digital RF ("set-mode digital" -> revert popup)
+ *   - Left opens Home, OK opens Analog FPV, Up opens the quick bar and
+ *     Back selects Exit Analog for confirmation. Hold Up for the console.
  *
  * License: GPL-3.0-or-later; contains MIT code (c) 2026 LAP87 (OpenDJI), see LICENSE.MIT.
  * Original code for OpenDJI.
@@ -44,6 +41,8 @@
 #endif
 
 #include "../../api.h"
+#include "tg_contract.h"
+#include "analog_palette.h"
 #include "g3_analog_hud.h"
 #include "sdr_shm3.h"
 #include "sdr_scale.h"
@@ -106,7 +105,6 @@ static sdr_scale_cache_t *sv_scl_cache(const sv_scaler_t *s)
 #define SV_SHM_PATH     "/tmp/odji-sdr-shm.bin"
 #define SV_POPUP_PATH   "/tmp/odji-rf-popup.txt"
 #define SV_ANALOG_ON    SV_DIR "/analog-on"
-#define SV_ANALOG_CMD   SV_DIR "/analog.cmd"
 #define SV_DISABLE_FLAG SV_DIR "/sdr-view-off"
 #define SV_LOG_PATH     SV_DIR "/sdr-view.log"
 
@@ -157,71 +155,12 @@ typedef struct {
     char line2[96];
 } sv_popup_t;
 
-/* ---- Minimal self-contained 5x7 mixed-case ASCII/digit/symbol font ---- */
-static uint8_t sv_font5x7_row(char c, int r)
-{
-    static const uint8_t DIG[10][7] = {
-        {0x0e,0x11,0x13,0x15,0x19,0x11,0x0e}, {0x04,0x0c,0x04,0x04,0x04,0x04,0x0e},
-        {0x0e,0x11,0x01,0x06,0x08,0x10,0x1f}, {0x1e,0x01,0x01,0x0e,0x01,0x01,0x1e},
-        {0x02,0x06,0x0a,0x12,0x1f,0x02,0x02}, {0x1f,0x10,0x1e,0x01,0x01,0x11,0x0e},
-        {0x06,0x08,0x10,0x1e,0x11,0x11,0x0e}, {0x1f,0x01,0x02,0x04,0x08,0x08,0x08},
-        {0x0e,0x11,0x11,0x0e,0x11,0x11,0x0e}, {0x0e,0x11,0x11,0x0f,0x01,0x02,0x0c}
-    };
-    static const uint8_t LET[26][7] = {
-        {0x0e,0x11,0x11,0x1f,0x11,0x11,0x11}, {0x1e,0x11,0x11,0x1e,0x11,0x11,0x1e},
-        {0x0e,0x11,0x10,0x10,0x10,0x11,0x0e}, {0x1c,0x12,0x11,0x11,0x11,0x12,0x1c},
-        {0x1f,0x10,0x10,0x1e,0x10,0x10,0x1f}, {0x1f,0x10,0x10,0x1e,0x10,0x10,0x10},
-        {0x0e,0x11,0x10,0x17,0x11,0x11,0x0f}, {0x11,0x11,0x11,0x1f,0x11,0x11,0x11},
-        {0x0e,0x04,0x04,0x04,0x04,0x04,0x0e}, {0x07,0x02,0x02,0x02,0x02,0x12,0x0c},
-        {0x11,0x12,0x14,0x18,0x14,0x12,0x11}, {0x10,0x10,0x10,0x10,0x10,0x10,0x1f},
-        {0x11,0x1b,0x15,0x15,0x11,0x11,0x11}, {0x11,0x19,0x15,0x13,0x11,0x11,0x11},
-        {0x0e,0x11,0x11,0x11,0x11,0x11,0x0e}, {0x1e,0x11,0x11,0x1e,0x10,0x10,0x10},
-        {0x0e,0x11,0x11,0x11,0x15,0x12,0x0d}, {0x1e,0x11,0x11,0x1e,0x14,0x12,0x11},
-        {0x0f,0x10,0x10,0x0e,0x01,0x01,0x1e}, {0x1f,0x04,0x04,0x04,0x04,0x04,0x04},
-        {0x11,0x11,0x11,0x11,0x11,0x11,0x0e}, {0x11,0x11,0x11,0x11,0x11,0x0a,0x04},
-        {0x11,0x11,0x11,0x15,0x15,0x1b,0x11}, {0x11,0x11,0x0a,0x04,0x0a,0x11,0x11},
-        {0x11,0x11,0x0a,0x04,0x04,0x04,0x04}, {0x1f,0x01,0x02,0x04,0x08,0x10,0x1f}
-    };
-    static const uint8_t LOW[26][7] = {
-        {0x00,0x00,0x0e,0x01,0x0f,0x11,0x0f}, {0x10,0x10,0x1e,0x11,0x11,0x11,0x1e},
-        {0x00,0x00,0x0e,0x10,0x10,0x10,0x0e}, {0x01,0x01,0x0f,0x11,0x11,0x11,0x0f},
-        {0x00,0x00,0x0e,0x11,0x1f,0x10,0x0e}, {0x06,0x08,0x1e,0x08,0x08,0x08,0x08},
-        {0x00,0x0f,0x11,0x11,0x0f,0x01,0x0e}, {0x10,0x10,0x1e,0x11,0x11,0x11,0x11},
-        {0x04,0x00,0x0c,0x04,0x04,0x04,0x0e}, {0x02,0x00,0x06,0x02,0x02,0x12,0x0c},
-        {0x10,0x10,0x12,0x14,0x18,0x14,0x12}, {0x0c,0x04,0x04,0x04,0x04,0x04,0x06},
-        {0x00,0x00,0x1a,0x15,0x15,0x15,0x11}, {0x00,0x00,0x16,0x19,0x11,0x11,0x11},
-        {0x00,0x00,0x0e,0x11,0x11,0x11,0x0e}, {0x00,0x1e,0x11,0x11,0x1e,0x10,0x10},
-        {0x00,0x0f,0x11,0x11,0x0f,0x01,0x01}, {0x00,0x00,0x16,0x19,0x10,0x10,0x10},
-        {0x00,0x00,0x0f,0x10,0x0e,0x01,0x1e}, {0x08,0x08,0x1e,0x08,0x08,0x09,0x06},
-        {0x00,0x00,0x11,0x11,0x11,0x13,0x0d}, {0x00,0x00,0x11,0x11,0x11,0x0a,0x04},
-        {0x00,0x00,0x11,0x11,0x15,0x15,0x0a}, {0x00,0x00,0x11,0x0a,0x04,0x0a,0x11},
-        {0x00,0x11,0x11,0x0f,0x01,0x02,0x0c}, {0x00,0x00,0x1f,0x02,0x04,0x08,0x1f}
-    };
-    if (r < 0 || r >= 7) return 0;
-    if (c >= '0' && c <= '9') return DIG[c - '0'][r];
-    if (c >= 'A' && c <= 'Z') return LET[c - 'A'][r];
-    if (c >= 'a' && c <= 'z') return LOW[c - 'a'][r];
-    switch (c) {
-    case '-': return (r == 3) ? 0x0e : 0;
-    case ':': return (r == 2 || r == 5) ? 0x04 : 0;
-    case '.': return (r == 6) ? 0x04 : 0;
-    case '/': {
-        static const uint8_t sl[7] = {0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10};
-        return sl[r];
-    }
-    case '|': return 0x04;
-    case '(': return (r == 0 || r == 6) ? 0x04 : ((r == 1 || r == 5) ? 0x08 : 0x10);
-    case ')': return (r == 0 || r == 6) ? 0x04 : ((r == 1 || r == 5) ? 0x02 : 0x01);
-    case '!': return (r == 5) ? 0 : ((r == 6) ? 0x04 : 0x04);
-    case '%':
-        if (r == 0 || r == 1) return 0x19;
-        if (r == 2) return 0x02;
-        if (r == 3) return 0x04;
-        if (r == 4) return 0x08;
-        return 0x13;
-    default: return 0;
-    }
-}
+/* Draw relative to the card, both on the full display and in its back buffer. */
+#define AM_FRAME_W SV_POP_W
+#define AM_FRAME_H SV_POP_H
+#include "../analog-menu/type.h"
+#undef AM_FRAME_W
+#undef AM_FRAME_H
 
 static void sv_fill_rect(uint32_t *fb, int dst_w, int dst_h,
                          int x, int y, int w, int h, uint32_t col)
@@ -234,27 +173,6 @@ static void sv_fill_rect(uint32_t *fb, int dst_w, int dst_h,
     for (int py = y0; py < y1; py++) {
         uint32_t *row = fb + (size_t)py * (size_t)dst_w;
         for (int px = x0; px < x1; px++) row[px] = col;
-    }
-}
-
-static void sv_draw_text(uint32_t *fb, int dst_w, int dst_h,
-                         int x, int y, const char *s, int scale, uint32_t col, int max_x)
-{
-    if (!fb || !s || scale <= 0) return;
-    while (*s && x + 5 * scale <= max_x) {
-        for (int r = 0; r < 7; r++) {
-            uint8_t bits = sv_font5x7_row(*s, r);
-            if (!bits) continue;
-            for (int c = 0; c < 5; c++) {
-                if (bits & (0x10u >> c)) {
-                    sv_fill_rect(fb, dst_w, dst_h,
-                                 x + c * scale, y + r * scale,
-                                 scale, scale, col);
-                }
-            }
-        }
-        x += 6 * scale;
-        s++;
     }
 }
 
@@ -316,63 +234,25 @@ void sv_draw_popup(uint32_t *dst_fb, int dst_w, int dst_h, const sv_popup_t *pop
     int w = SV_POP_W;
     int h = SV_POP_H;
 
-    /* Brutalist card: one state colour (progress fill + badge block), everything else black and white. */
-    uint32_t accent = 0xffffe600u; /* SETUP: safety yellow */
-    const char *badge = "VOLATILE RAM";
-    const char *footer = "100% VOLATILE RAM - CANCEL OR REBOOT RESTORES STOCK O4";
-    if (pop->kind == SV_POP_REVERT) {
-        accent = 0xffffb830u; /* REVERT: amber */
-        badge  = "HW RESET";
-        footer = "WIPING VOLATILE RF RAM - RESTORING STOCK DJI O4 DIGITAL";
-    } else if (pop->kind == SV_POP_DONE) {
-        accent = 0xffffffffu; /* DONE: white */
-        badge  = "COMPLETE";
-    } else if (pop->kind == SV_POP_ERROR) {
-        accent = 0xffff3b30u; /* ERROR: red */
-        badge  = "AUTO REVERT";
-        footer = "REBOOTING GOGGLES ALWAYS RESTORES STOCK DJI O4";
-    }
-    const uint32_t ink = 0xff0a0a0au, paper = 0xffffffffu;
+    uint32_t *card = dst_fb + (size_t)y * dst_w + x;
+    const int pad = 48, inner = w - 2 * pad;
+    const uint32_t accent = pop->kind == SV_POP_ERROR ? AM_ERROR :
+                            pop->kind == SV_POP_DONE ? AM_GOOD : AM_ACCENT;
+    char progress[16];
+    snprintf(progress, sizeof progress, "%d%%", pop->pct);
+    const char *status = pop->kind == SV_POP_ERROR ? "Error" :
+                         pop->kind == SV_POP_DONE ? "Ready" : progress;
+    int sw = am_text_w(status, 2);
 
-    /* Hard offset shadow, opaque body, solid white header bar, square 4 px white border */
-    sv_fill_rect(dst_fb, dst_w, dst_h, x + 8, y + 8, w, h, 0xff000000u);
-    sv_fill_rect(dst_fb, dst_w, dst_h, x, y, w, h, ink);
-    sv_fill_rect(dst_fb, dst_w, dst_h, x, y, w, 52, paper);
-    sv_fill_rect(dst_fb, dst_w, dst_h, x, y, w, 4, paper);
-    sv_fill_rect(dst_fb, dst_w, dst_h, x, y + h - 4, w, 4, paper);
-    sv_fill_rect(dst_fb, dst_w, dst_h, x, y, 4, h, paper);
-    sv_fill_rect(dst_fb, dst_w, dst_h, x + w - 4, y, 4, h, paper);
-
-    /* Header title (black on white) and state badge (black on a state-colour block) */
-    sv_draw_text(dst_fb, dst_w, dst_h, x + 28, y + 19, "ANALOG SOURCE", 2, ink, x + w - 220);
-    int badge_w = (int)strlen(badge) * 12;
-    sv_fill_rect(dst_fb, dst_w, dst_h, x + w - 40 - badge_w, y + 12, badge_w + 24, 30, ink);
-    sv_draw_text(dst_fb, dst_w, dst_h, x + w - 28 - badge_w, y + 19, badge, 2, accent, x + w - 12);
-
-    /* Main headline (scale 3) + detail subtitle (scale 2) */
-    sv_draw_text(dst_fb, dst_w, dst_h, x + 36, y + 74, pop->line1, 3, paper, x + w - 36);
-    if (pop->line2[0]) {
-        sv_draw_text(dst_fb, dst_w, dst_h, x + 36, y + 124, pop->line2, 2, 0xffa0a0a0u, x + w - 36);
-    }
-
-    /* Progress bar + percentage readout */
-    int bx = x + 36;
-    int by = y + 170;
-    int bw = w - 144;
-    int bh = 24;
-    sv_fill_rect(dst_fb, dst_w, dst_h, bx, by, bw, bh, paper);
-    sv_fill_rect(dst_fb, dst_w, dst_h, bx + 2, by + 2, bw - 4, bh - 4, ink);
-    int fill_w = ((bw - 8) * pop->pct) / 100;
-    if (fill_w > 0) {
-        sv_fill_rect(dst_fb, dst_w, dst_h, bx + 4, by + 4, fill_w, bh - 8, accent);
-    }
-    char pct_txt[16];
-    snprintf(pct_txt, sizeof(pct_txt), "%3d%%", pop->pct);
-    sv_draw_text(dst_fb, dst_w, dst_h, bx + bw + 18, by + 5, pct_txt, 2, paper, x + w - 12);
-
-    /* Footer volatile-RAM / reboot assurance */
-    sv_fill_rect(dst_fb, dst_w, dst_h, x + 24, y + h - 50, w - 48, 2, 0xff3a3a3au);
-    sv_draw_text(dst_fb, dst_w, dst_h, x + 36, y + h - 34, footer, 2, 0xffa0a0a0u, x + w - 24);
+    sv_fill_rect(dst_fb, dst_w, dst_h, x, y, w, h, AM_GROUND);
+    sv_fill_rect(dst_fb, dst_w, dst_h, x, y, 6, h, accent);
+    am_label(card, dst_w, pad, 42, "Analog FPV", 2, AM_ACCENT, inner - sw);
+    am_label(card, dst_w, w - pad - sw, 42, status, 2, accent, sw);
+    sv_fill_rect(dst_fb, dst_w, dst_h, x + pad, y + 78, inner, 2, AM_LINE);
+    am_label(card, dst_w, pad, 125, pop->line1, 3, AM_TEXT, inner);
+    am_label(card, dst_w, pad, 175, pop->line2, 2, AM_QUIET, inner);
+    sv_fill_rect(dst_fb, dst_w, dst_h, x + pad, y + 228, inner, 10, AM_LINE);
+    sv_fill_rect(dst_fb, dst_w, dst_h, x + pad, y + 228, inner * pop->pct / 100, 10, accent);
 }
 
 /* Pure 2x centered upscale blit (640x360 -> 1280x720 at x=320, y=180) into 1920x1080 ARGB.
@@ -761,6 +641,7 @@ static void (*g_set_sdr_pre_push)(void (*)(void)) = NULL;
 static void (*g_notify_analog_present)(uint64_t, int, int, int) = NULL;
 static uint32_t *(*g_get_active_surf)(void) = NULL;
 static uint32_t *g_last_blit_surf = NULL;
+static void (*g_menu_open)(int key) = NULL;
 static unsigned long (*g_menu_ver)(void) = NULL;
 static int (*g_menu_composite)(uint32_t *fb, int stride) = NULL;
 static int (*g_menu_composite_rect)(uint32_t *fb, int stride, int *rx, int *ry, int *rw, int *rh) = NULL;
@@ -1500,12 +1381,15 @@ static void sv_resolve_menu_api(void)
     for (size_t i = 0; !h && i < sizeof SV_MENU_SO_PATHS / sizeof SV_MENU_SO_PATHS[0]; i++)
         h = dlopen(SV_MENU_SO_PATHS[i], RTLD_NOW | RTLD_NOLOAD);
     if (h) {
+        g_menu_open = (void (*)(int))dlsym(h, "odji_analog_menu_open");
         g_menu_ver = (unsigned long (*)(void))dlsym(h, "odji_analog_menu_version");
         g_menu_composite = (int (*)(uint32_t *, int))dlsym(h, "odji_analog_menu_composite");
         g_menu_composite_rect = (int (*)(uint32_t *, int, int *, int *, int *, int *))dlsym(h, "odji_analog_menu_composite_rect");
         g_menu_layer = (const uint32_t *(*)(int *, int *, const uint16_t **, const uint16_t **))dlsym(h, "odji_analog_menu_layer");
         g_menu_blend = (void (*)(uint32_t *, const uint32_t *, int))dlsym(h, "odji_analog_menu_blend");
     }
+    if (!g_menu_open)
+        g_menu_open = (void (*)(int))sv_loaded_sym("mod_analog_menu.so", "odji_analog_menu_open");
     if (!g_menu_ver || !g_menu_composite) {
         g_menu_ver = (unsigned long (*)(void))sv_loaded_sym("mod_analog_menu.so", "odji_analog_menu_version");
         g_menu_composite = (int (*)(uint32_t *, int))sv_loaded_sym("mod_analog_menu.so", "odji_analog_menu_composite");
@@ -1764,12 +1648,15 @@ static int sv_file_exists(const char *p)
     return stat(p, &st) == 0;
 }
 
-static void sv_append_cmd(const char *cmd)
+/* Older menu builds support the default page via the existing flag. */
+static void sv_open_menu(int key)
 {
-    FILE *f = fopen(SV_ANALOG_CMD, "a");
-    if (!f) return;
-    fprintf(f, "%s\n", cmd);
-    fclose(f);
+    if (g_menu_open) {
+        g_menu_open(key);
+        return;
+    }
+    int fd = open(SV_ANALOG_ON, O_WRONLY | O_CREAT | O_EXCL, 0666);
+    if (fd >= 0) close(fd);
 }
 
 /* Discover exact 1920x1080 rw-s dmabuf mappings (matches analog-menu v0.3.0 safety rule) */
@@ -1957,61 +1844,48 @@ static void sv_poll_buttons(int *fds, int nfds,
             }
             if (n != (ssize_t)sizeof(ev)) break;
             if (ev.type != 1u) continue; /* EV_KEY */
-            /* Short-press 5D Center (KEY_ENTER = 28) while watching unobstructed live
-             * Analog video immediately opens the Analog Quick HUD (zero delay!). */
-            if (ev.code == 28u && ev.value == 1) {
-                int cooled_down = (menu_closed_ms == 0L) || ((now - menu_closed_ms) >= 350L);
-                if (video_active && !popup_active && !menu_open && cooled_down &&
-                    !sv_file_exists(SV_ANALOG_ON)) {
-                    int fd = open(SV_ANALOG_ON, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-                    if (fd >= 0) close(fd);
-                    sv_log("5D OK press in live analog view -> opened analog-on");
-                }
-            }
-            /* As on Goggles 3: LEFT (code 106, the joystick's axes are mirrored) opens the console from
-             * live analog video, where DJI's UI gets no keys, and from DJI's home screen, the one
-             * place its UI ignores LEFT. Home for 500 ms: the LEFT that closes DJI's menu is read here
-             * up to 50 ms after the UI went home on it (N3, 2026-12-17). */
-            if (ev.code == 106u && ev.value == 1 && !popup_active && !menu_open &&
-                ((menu_closed_ms == 0L) || ((now - menu_closed_ms) >= 350L)) && !sv_file_exists(SV_ANALOG_ON)) {
+            int available = !popup_active && !menu_open &&
+                            (!menu_closed_ms || now - menu_closed_ms >= 350L);
+            if (ev.code == TG_KEY_OK_CODE && ev.value == 1 && available && video_active)
+                sv_open_menu(TG_KEY_OK_CODE);
+            /* A Left that closes DJI's menu may reach us 50 ms after the UI went home. */
+            if (ev.code == TG_KEY_LEFT_CODE && ev.value == 1 && available) {
                 static long (*ui_home_ms)(void);
                 if (!video_active && !ui_home_ms) ui_home_ms = (long (*)(void))dlsym(RTLD_DEFAULT, "odji_ui_home_ms");
-                if (video_active || (ui_home_ms && ui_home_ms() >= 500L)) {
-                    int fd = open(SV_ANALOG_ON, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-                    if (fd >= 0) close(fd);
-                    sv_log("5D LEFT -> opened analog-on (video_active=%d)", video_active);
-                }
+                if (video_active || (ui_home_ms && ui_home_ms() >= 500L))
+                    sv_open_menu(TG_KEY_LEFT_CODE);
             }
-            /* Verified on Goggles 3 hardware: physical 5D stick UP emits Linux code 108 */
-            if (ev.code == 108u) {
+            /* Open on release, so a hold can still open the console. Never act on
+             * a key pressed in another menu and released over the picture. */
+            if (ev.code == TG_KEY_UP_CODE) {
                 if (ev.value == 1) {
-                    *up_down_ms = now;
+                    *up_down_ms = available ? now : 0;
                     *up_trig = 0;
                 } else if (ev.value == 0) {
+                    if (*up_down_ms && !*up_trig && available) {
+                        if (now - *up_down_ms >= 600L) sv_open_menu(TG_KEY_LEFT_CODE);
+                        else if (video_active) sv_open_menu(TG_KEY_UP_CODE);
+                    }
                     *up_down_ms = 0;
                     *up_trig = 0;
                 }
             }
-            /* Goggles 3 / N3 BACK button reports KEY_ESC (1) or KEY_BACK (158) */
-            if (ev.code == 1u || ev.code == 158u) {
+            /* In addition to the contract Back key N3 also reports Escape. */
+            if (ev.code == 1u || ev.code == TG_KEY_BACK_CODE) {
                 if (ev.value == 1) {
                     *back_down_ms = now;
                     *back_trig = 0;
-                    /* Remember if the menu was open AT PRESS TIME so releasing BACK
-                     * right after analog-menu unlinked analog-on NEVER exits Analog mode! */
+                    /* The release of a Back press inside a menu belongs to that menu. */
                     *back_in_menu = (menu_open || sv_file_exists(SV_ANALOG_ON)) ? 1 : 0;
                 } else if (ev.value == 0) {
                     long held = (*back_down_ms > 0) ? (now - *back_down_ms) : 0;
-                    /* analog-menu closes on the press, often before this thread reads it: count the
-                     * guard from the press, or a BACK held past 450 ms closes the menu and leaves analog. */
+                    /* The menu may already have closed on press before this worker polls. */
                     int cooled_down = (menu_closed_ms == 0L) || ((*back_down_ms - menu_closed_ms) >= 450L);
-                    /* Short-press BACK ONLY exits Analog mode when pressed while watching
-                     * unobstructed live Analog video (menu closed before AND after press). */
+                    /* A short Back selects Exit, without taking the picture away. */
                     if (!*back_trig && !*back_in_menu && cooled_down &&
                         held > 20L && held < 800L &&
                         video_active && !popup_active && !menu_open && !sv_file_exists(SV_ANALOG_ON)) {
-                        sv_append_cmd("set-mode digital");
-                        sv_log("short-press BACK in live analog view -> set-mode digital (revert RF)");
+                        sv_open_menu(TG_KEY_BACK_CODE);
                     }
                     *back_down_ms = 0;
                     *back_trig = 0;
@@ -2020,15 +1894,9 @@ static void sv_poll_buttons(int *fds, int nfds,
             }
         }
     }
-    /* Hold physical Stick UP (>= 600 ms) opens the Analog Menu (also in DJI digital: on the N3 it is the
-     * only entry, Switch Aircraft is G3-only). Long-press BACK below only opens it in live analog. */
     if (*up_down_ms > 0 && !*up_trig && (now - *up_down_ms) >= 600L) {
         *up_trig = 1;
-        if (!popup_active && !sv_file_exists(SV_ANALOG_ON)) {
-            int fd = open(SV_ANALOG_ON, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-            if (fd >= 0) close(fd);
-            sv_log("hold Stick UP (600 ms) -> opened analog-on (video_active=%d)", video_active);
-        }
+        if (!popup_active && !menu_open) sv_open_menu(TG_KEY_LEFT_CODE);
     }
     /* Secondary fallback: hold BACK (>= 1200 ms) toggles analog-on */
     if (*back_down_ms > 0 && !*back_trig && (now - *back_down_ms) >= 1200L) {
@@ -2036,10 +1904,8 @@ static void sv_poll_buttons(int *fds, int nfds,
         if (sv_file_exists(SV_ANALOG_ON)) {
             unlink(SV_ANALOG_ON);
             sv_log("long-press BACK -> closed analog-on");
-        } else if (video_active && !popup_active) {
-            int fd = open(SV_ANALOG_ON, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-            if (fd >= 0) close(fd);
-            sv_log("long-press BACK -> opened analog-on");
+        } else if (!*back_in_menu && video_active && !popup_active) {
+            sv_open_menu(TG_KEY_LEFT_CODE);
         }
     }
 }
@@ -2089,6 +1955,7 @@ static void *sv_worker_main(void *arg)
     long menu_closed_ms = 0;
     int scan_tick = 0;
     int popup_active = 0;
+    int scanning = 0;
     int video_active = 0;
     unsigned long perf_frames = 0;
     long perf_sum_up_us = 0, perf_sum_menu_us = 0, perf_sum_dma_us = 0, perf_sum_repush_us = 0;
@@ -2134,7 +2001,7 @@ static void *sv_worker_main(void *arg)
 
         sv_poll_buttons(evfds, 3, &back_down, &back_trig, &back_in_menu,
                         &up_down, &up_trig,
-                        video_active, popup_active, menu_open, menu_closed_ms);
+                        video_active, popup_active || scanning, menu_open, menu_closed_ms);
 
         if (g_nsurf == 0 && (++scan_tick % 20) == 0) {
             sv_find_surfaces();
@@ -2143,6 +2010,7 @@ static void *sv_worker_main(void *arg)
         /* 1. Highest priority: volatile RF setup / revert status popup */
         sv_popup_t pop;
         if (g_nsurf > 0 && sv_read_popup(&pop)) {
+            scanning = 0;
             if (video_active) {
                 __atomic_store_n(&g_video_live, 0, __ATOMIC_RELEASE);
                 __atomic_store_n(&g_fb_valid, 0, __ATOMIC_RELEASE);
@@ -2162,7 +2030,7 @@ static void *sv_worker_main(void *arg)
             /* Render popup into lock-free back buffer (zero DMA-BUF reads!), then sync push */
             int pback = (__atomic_load_n(&g_popup_front, __ATOMIC_ACQUIRE) ^ 1) & 1;
             if (g_popup_fb[pback] && g_pop_have[0] && g_pop_bak[0]) {
-                memcpy(g_popup_fb[pback], g_pop_bak[0], (size_t)SV_POP_W * (size_t)SV_POP_H * 4u);
+                /* The opaque card covers the complete buffer. Keep the backup for dismissal only. */
                 sv_draw_popup(g_popup_fb[pback], SV_POP_W, SV_POP_H, &pop);
                 __atomic_store_n(&g_popup_front, pback, __ATOMIC_RELEASE);
                 __atomic_store_n(&g_popup_ready, 1, __ATOMIC_RELEASE);
@@ -2223,6 +2091,11 @@ static void *sv_worker_main(void *arg)
          * down (O03: that unmapped shm, hid the menu and double-blanked the panel). */
         int stale = video_active && !seq_changed && !sv_file_exists(SV_ANALOG_ON) && sv_now_ms() - last_frame_ms >= 2000L;
         if (src_px && (video_active ? !stale : seq_changed)) {
+            /* The daemon hides the menu during a scan. The first picture
+             * afterwards can return a console-initiated search to its grid. */
+            int scan = (g_shm3 ? g_shm3->mode : g_shm ? g_shm->mode : g_canvas.hdr.mode) == 2u;
+            if (scanning && !scan && g_menu_open) g_menu_open(0);
+            scanning = scan;
             if (seq_changed || !g_cur_scl) last_frame_ms = sv_now_ms(); /* UI cards: commit-driven, exempt */
             /* +-1 dB hysteresis: RSSI jitter must not re-render HUD sprite every field */
             if (hud_params.sig_db - hud_sig_shown <= 1 && hud_sig_shown - hud_params.sig_db <= 1)
@@ -2524,6 +2397,7 @@ static void *sv_worker_main(void *arg)
                 pthread_mutex_unlock(&g_hud_mtx);
             }
         } else if (video_active && !sv_shm_mapped()) {
+            scanning = 0;
             /* Daemon left analog (shm unmapped): full teardown, and tell display_hook
              * analog ended so it restores stock panel timing. */
             __atomic_store_n(&g_fb_valid, 0, __ATOMIC_RELEASE);
