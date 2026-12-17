@@ -143,8 +143,10 @@ test("G2 display mode writes preview fields and the OSDR canvas while running", 
   const closed = once(child, "close");
   let preview = "";
   child.stdout.on("data", (d) => { preview += d.toString("latin1"); });
-  child.stdin.write(input);
   try {
+    // The first preview precedes the end of the synthetic input. Killing
+    // the receiver with a pending write can fail the test with EPIPE.
+    if (!child.stdin.write(input)) await once(child.stdin, "drain");
     for (let i = 0; i < 80 && !preview.includes("NTSC"); i++) await wait(50);
     assert.ok(preview.includes("NTSC"), preview.slice(0, 40));
     const image = readFileSync(join(canvasDir, pigeon.canvas));
