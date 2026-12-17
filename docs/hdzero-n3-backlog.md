@@ -24,17 +24,25 @@ tune request succeeded. In 34.5 s the pipe skipped 2,017 packets, the
 decoder saw 62 gaps and submitted 86 pictures. The operator saw noise and
 no usable picture.
 
-**Next build, this tree, tested on N3 without a radio.** A paced
-synthetic signal reproduced the gaps on the bench: at nice -15 each sample
-thread waited for a CPU about as long as it ran. The sample threads now
-run SCHED_FIFO 2 on G3's cores within the Analog decoder's CPU budget, and
-the daemon asks for a two-epoch pipe. The same signal then ran 60 s
-without a gap, at about 47 pictures a second. See the
-[bench record](safety.md#n3-hdzero-continuous-receiver). The next live run
-decides: compare gaps, resets, pipe skips, `thread_ms` and the EVM with the
-run above. A continuous lock at the -10 dB EVM of that run can still give
-a poor picture; check pilot lock and noise before changing acquisition
-thresholds.
+**18 December, scheduling build, branch `users/rachmataditiya/n3-hdzero-realtime`.**
+A paced synthetic signal reproduced the gaps on the N3 without a radio: at
+nice -15 each sample thread waited for a CPU about as long as it ran. The
+sample threads now run SCHED_FIFO 2 on G3's cores within the Analog
+decoder's CPU budget, and the daemon asks for a two-epoch pipe. With the
+VTX on L4 the stream then stayed continuous: 3 gaps in 121 s, against 62
+in 34.5 s. The picture stayed poor: 149 pictures in 121 s, 1,643
+candidates rejected, EVM -9.4 dB. See the
+[bench record](safety.md#n3-hdzero-continuous-receiver).
+
+**Where it stands.** Stream continuity is fixed. Picture quality is the
+open problem, and it lies in the sample stream, not in CPU time. The
+decoder measured a carrier offset of -497.5 kHz. [Continue here](#work-in-order)
+with the re-centring item.
+
+**On this N3.** The installed receiver is the site bundle of `ebf5077`
+with this branch's `s2_sdr_daemon` and test decoder. The radio's files are
+unchanged. `./tg install --bundle=<the ebf5077 site bundle>` brings the
+earlier receiver back.
 
 ## What works
 
@@ -43,7 +51,7 @@ thresholds.
 | G3, build 38460 | Operator confirmed video on L4 with CPU and RF Band set to Narrow. Earlier 540p90 Wide worked on CPU and DSP. | Check the new Auto fallback and the appearance of the Select Aircraft tile. |
 | N3 display | The operator saw a moving synthetic pattern and the DJI wallpaper on exit. The eight-second replay submitted 235 pictures. | Sustained camera motion. |
 | N3 recorded radio | A contiguous 4.67 ms region of one L4 capture yielded Narrow prefix and pilot lock with a shorter acquisition window. No complete frame. | Never concatenate snapshots. |
-| N3 live stream | Four runs without a VTX each carried 8.00 s of samples without gaps and returned to the original DJI channel. With the VTX on L4, video was intermittent or absent. Without the radio the next build decoded a paced test signal for 60 s without a gap. | The next build with the radio and a VTX, stable pictures, stop controls and USB-free operation. |
+| N3 live stream | Four runs without a VTX each carried 8.00 s of samples without gaps and returned to the original DJI channel. With the VTX on L4 and the scheduling build the stream ran 121 s with 3 gaps, but only 149 pictures passed. | A clean picture: re-centring, sample level and gain. Then stop controls and USB-free operation. |
 | Linux host | The IQ44 feeder sent 384 packets with a deliberate sequence gap. The decoder reset once and submitted 11 synthetic 540p60 pictures. A longer FIFO simulation submitted 5,004 pictures and a fresh frame after 125 seconds. See the [host test notes](safety.md#n3-hdzero-continuous-receiver). | The physical radio, USB path and panel together with a VTX. |
 
 The G3 currently runs the tile build with CPU/Narrow. Commit `1ea61f0`
@@ -97,22 +105,48 @@ binaries are outside Git. The pinned receiver source archive is in `third_party/
   N3 on the tested firmware with no O4 aircraft link and no recording. The
   armed field always reads zero. Have the operator verify disarm and bench
   cooling.
-- [ ] **Test the scheduling build on N3.** The installed combined
-  receiver is `81d834e`: the site bundle of `ebf5077` with a locally built
-  `s2_sdr_daemon` and decoder. Replace only those two and their manifest
-  entries, so the radio's files stay the ones already run on this N3, and
-  keep the installed bundle for the way back. Build the local USB test
-  decoder with `./tg dev n3-hdzero` and keep USB connected.
-  With the VTX on L4 Narrow, run
-  `./tg dev n3-hdzero --live --bench --json`, or start from the goggles
-  and read the decoder's report in `sdr-daemon.log`. The
-  receiver interrupts DJI video and control. Allow up to 105 s for
-  setup, eight seconds of samples and 60 s for the restore check.
-  Move a target across the camera. Confirm motion with the operator and
-  record mode, lock, `picture_fresh`, frames, published frames, resets,
-  dropped frames, pipe skips and `thread_ms`. A fresh picture at exit
-  cannot establish smooth motion across the whole session.
-  Keep raw captures, identifiers and private logs out of Git.
+- [x] **Test the scheduling build on N3.** Done on 2026-12-18 with the
+  VTX on L4: the stream stayed continuous and the picture stayed poor.
+  For the next builds keep the same method. Replace only `s2_sdr_daemon`
+  and the test decoder in the installed bundle, with their manifest
+  entries, so the radio's files stay the ones already run on this N3.
+  Start from the goggles and read the decoder's report in
+  `sdr-daemon.log` after the stop. Have the operator say what the panel
+  showed. Keep raw captures, identifiers and private logs out of Git.
+- [ ] **Re-centre the stream by 0.5 MHz.** Measured: `carrier_hz` was
+  -497.5 kHz. Not yet shown: that this costs the pictures. First rotate
+  `out/n3/hdzero-540p60-test.cs16` by that offset, pack it with
+  [pack.c](../mods/hdzero/n3/pack.c) and replay it on the N3
+  (`./tg dev n3-hdzero narrow 15360000 <file.iqp>`). If EVM and rejected
+  pictures match the live run, add a mixer to the resampler's
+  packed-sample path through a build patch in
+  [hdzero.ts](../host/cli/src/hdzero.ts). Upstream mixes only CS16 input,
+  after DC removal. At 15.36 MS/s a 500 kHz oscillator repeats every 768
+  samples, so a table will do. Turn it on from the offset the tracker
+  reports and restart the frontend once, so centred test signals keep
+  working. The other route is G3's: shift in the radio, which changes the
+  radio's files.
+- [ ] **Measure the packet level.** `shift` ranged from 0 to 7 in the live
+  run, which a lowest and a highest value cannot explain. Report a count
+  per shift. The radio picks each packet's scale from the raw peak, without
+  removing DC and without smoothing, and aims lower than the G3 rule the
+  host packer uses. The Analog notes record DC steps every 0.5 ms on this
+  radio. Pack a test card with the radio's own rule
+  ([radio_iqp.h](../mods/hdzero/n3/radio_iqp.h)) for a host test before
+  changing the rule, which also changes the radio's files.
+- [ ] **Set the receive gain.** The HDZero session sends none, so the radio
+  keeps DJI's value. The Analog receiver raises it after every tune and
+  steps it down near overload. Decide from the level counts above. A fixed
+  higher gain can overload on a transmitter at bench distance.
+- [ ] **Explain the remaining pipe skips.** 161 packets in three gaps. Log
+  the pipe size the daemon got. Check whether the reader waits for the
+  tracker while it searches without lock.
+- [ ] **Shorten the start.** Each session reloads the radio through the
+  Analog set-up script, whose fixed waits add up to about 13 s, and each
+  exit reloads it again. Analog starts on the same script took 34 to 47 s.
+  Tuning needed 10 and 7 requests in the two runs of 18 December, 3 s each
+  after the second. G3 loads the same kind of images with 50 ms polls.
+  Time the stages first: the logs carry no timestamps.
 - [ ] **Verify standalone operation.** With the combined receiver running,
   disconnect USB. Press **Left → Mods → HDZero FPV → OK → OK** on N3.
   Verify motion beyond eight seconds and use **Back → OK → OK** to exit.
@@ -149,6 +183,6 @@ binaries are outside Git. The pinned receiver source archive is in `third_party/
 |---|---|
 | Receiver refused | [CLI readiness and restore](../host/cli/src/n3hdzero.ts), [target contract](../contract/targets.json) and matching build capability. |
 | No packets | [Daemon](../mods/analog/n3/analog-n3/sdr/s2_sdr_daemon.c) owns tuning and USB. Its `hdzero:` lines in `sdr-daemon.log` name the stage that ended the session and each tune attempt. Check FIFO ownership, idle worker and reader readiness. |
-| Packets but no lock | [Radio producer](../mods/analog/n3/analog-n3/sdr/s2_ap_hook.c) and [IQP layout](../mods/hdzero/n3/radio_iqp.h). Verify ANT2, eight-byte stride, DC level, actual sample clock and clipping at ring wrap. |
+| Packets but no lock | [Radio producer](../mods/analog/n3/analog-n3/sdr/s2_ap_hook.c) and [IQP layout](../mods/hdzero/n3/radio_iqp.h). Verify ANT2, eight-byte stride, DC level, actual sample clock and clipping at ring wrap. The decoder's report gives `carrier_hz` (the offset the tracker found), `snr_db` and `shift` (the packets' scale). |
 | Frequent resets | The CLI error counts packets, gaps and resets and ends with the decoder's own message. The daemon logs the radio's gap causes per session (control rewritten, ring lap, receiver paused, ring overrun), the packets a full pipe cost and the result of a refused pipe write. Each 8 KiB packet carries 8,176 pairs. The decoder discards partial pictures across sequence gaps. Its `thread_ms` gives each thread's time on a CPU and its time waiting for one: a wait near the run time means the decoder was kept off the cores. |
 | Lock but no motion | Compare [decoder](../mods/hdzero/n3/decode.c) and [display](../mods/hdzero/n3/display.h) counters with the [synthetic test](../mods/hdzero/test/n3.test.ts). |

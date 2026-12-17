@@ -533,12 +533,31 @@ on DJI.
 - **Afterwards** the presenter file was gone and the status still read
   idle DJI O4. The bench folder was removed.
 
-Not tested with this build: the radio and a transmitter, the daemon's own
-pipe request (the bench sender made the same request as root), a thread
-that needs more than the real 700 ms budget, sessions beyond 60 s,
-temperatures, and DJI video and control after a session. The decoder now
-reports `cpu_ms`, `over_budget` and `thread_ms` (time on a CPU and time
-waiting for one, per thread) for the next live run.
+**L4 camera, scheduling build, 2026-12-18.** The N3 ran the site bundle
+of `ebf5077` with this branch's daemon and test decoder. The operator
+started the onboard receiver. Tuning reached L4 on the seventh request.
+The radio reported 7,098 epochs in 120.91 s with no gaps or overruns. The
+pipe skipped 161 packets. The decoder read 226,975 packets, saw 3 gaps and
+reset 3 times. No sample thread waited for a CPU more than 2.6 s in total,
+except the rotator with 10.4 s, and none used up its budget. The decoder
+ended without an error and the receiver requested DJI mode.
+
+The picture stayed poor with the stream continuous: 149 pictures reached
+the presenter, 495 were incomplete and the frontend rejected 1,643
+candidates. The decoder was not locked at the end and its last EVM was
+-9.4 dB. It reported a carrier offset of -497.5 kHz. The packets' scale
+(`shift`) ranged from 0 to 7. What the operator saw is not recorded.
+
+The offset matches the radio's channel grid, which sits 0.5 MHz above whole
+megahertz. G3 shifts the stream in the radio. The N3 stream is not shifted,
+and the decoder's resampler has a mixer only for CS16 input, so one edge of
+the Narrow signal lies outside the resampler's pass band. That this edge
+causes the rejected pictures is an inference: it is not yet reproduced with
+a shifted test signal.
+
+Not tested with this build: the daemon's own pipe request (the log does not
+print the size it got), a thread that needs more than the real 700 ms
+budget, temperatures, and DJI video and control after a session.
 
 A Linux test substituted a synthetic IQ44 sender for the radio and ran the
 standalone decoder through its private pipe. A new 540p60 frame reached
