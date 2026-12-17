@@ -45,7 +45,7 @@ pnpm exec tsx --test host/cli/test/hdzero.test.ts mods/hdzero/test/n3*.test.ts m
 The build produces `out/n3/hdzero-decode` and
 `out/n3/hdzero-receiver/manifest.json`. It does not install anything.
 The website ships both N3 variants. Analog alone remains the default.
-Use a matching receiver and decoder for continuous mode. The earlier
+Standalone builds advertise **hdz_standalone=1**. The earlier
 eight-second receiver lacks the `hdz_continuous=1` capability.
 
 For the optional end-to-end test, set `HDZ_TEST_540P60` to a generated
@@ -82,11 +82,20 @@ the build cache. See [the generator and timing notes](safety.md#n3-hdzero-file-d
   dropped frames. A fresh picture at exit cannot establish smooth motion
   across the whole session.
   Keep raw captures, identifiers and private logs out of Git.
-- [ ] **Verify continuous mode over USB.** Keep the bench setup above.
-  Choose **Start HDZero**, confirm motion beyond eight seconds, then use
-  **Stop HDZero**. Repeat with **Back → OK → OK** on N3, including while
-  waiting for the first picture. Test `./tg dev n3-hdzero --live --bench --continuous`
-  and stop with Ctrl+C. Check DJI recovery after each run.
+- [ ] **Verify standalone operation.** With the combined receiver running,
+  disconnect USB. Press **Left → Mods → HDZero FPV → OK → OK** on N3.
+  Verify motion beyond eight seconds and use **Back → OK → OK** to exit.
+  Repeat while searching. Also start from the web, disconnect after the
+  acknowledgement and exit on N3. Verify DJI video and control each time.
+  The CLI continuous diagnostic still needs USB and stops with Ctrl+C.
+- [ ] **Bring up the N3 DSP receiver.** The host reference test runs the
+  Narrow Q15 path on synthetic IQ44, using batches of 16 symbols that fit
+  the N3 slot. Check the device sample clock and the 15.36 to 17 MS/s
+  conversion before attempting hardware decoding. On the same 384 IQ44
+  test packets the host Q15 path submitted 11 pictures, or 10 with a
+  16-symbol batch removed. The first frame differed from CPU by 1.05
+  levels on average across NV12 bytes. Verify symbol timing,
+  recovery and the panel on the device before exposing a DSP setting.
 - [ ] **Verify recovery.** Seen after every bench session, also when the
   reader went away during setup or mid-stream: FIFO and SHM3 presenter
   released and two fresh DJI status readings on the original channel.
