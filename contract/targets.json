@@ -60,6 +60,12 @@
         "launch": "n3analog-start.sh",
         "killSwitch": "/data/local/tmp/odji/DISABLED",
         "uiPreload": "mod_display_hook.so:mod_input_guard.so:mod_sounds.so:mod_background.so",
+        "mirrorPort": 5900,
+        "keys": {
+          "OK": { "event": "event0", "code": 28 }, "BACK": { "event": "event0", "code": 158 },
+          "UP": { "event": "event3", "code": 108 }, "DOWN": { "event": "event3", "code": 103 },
+          "LEFT": { "event": "event3", "code": 106 }, "RIGHT": { "event": "event3", "code": 105 }
+        },
         "flags": ["n3_cp", "n3_zero_seize"],
         "gps": "/vendor/lib64/gps.default.so",
         "gpsStockMd5": "3d16501de7a4ed0d7232eb4611dccd03",

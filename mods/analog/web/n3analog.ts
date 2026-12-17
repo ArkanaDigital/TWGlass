@@ -236,7 +236,8 @@ export async function installAnalog(dev: AnalogDevice, manifest: AnalogManifest,
   const wanted = manifest.entries.filter((e) => opts.mode === "permanent" || e.role !== "boot");
   const unique = [...new Set(wanted.map((e) => e.path))];
   let step = 0;
-  const total = unique.length + (opts.mode === "permanent" ? 2 : 1) + 3;
+  // one step per upload and per file put in /vendor; a permanent install adds the gps check (2) and its copy
+  const total = unique.length + wanted.filter((e) => e.role === "vendor" || e.role === "boot").length + (opts.mode === "permanent" ? 3 : 0);
   const staged = new Map<string, string>();
   let rw = false;
   try {
@@ -392,6 +393,9 @@ export async function inspectAnalog(dev: AnalogDevice, manifest: AnalogManifest,
   };
 }
 
+/** An install keeps boot start as it is, like tgd's: with the boot hook in place its files are renewed too. */
+export const installMode = (s: Pick<AnalogState, "gps">): "ram" | "permanent" => s.gps === "patched" ? "permanent" : "ram";
+
 export async function setKillSwitch(dev: AnalogDevice, on: boolean) {
   const r = await dev.sh(on ? `touch ${shq(cfg.killSwitch)}` : `rm -f ${shq(cfg.killSwitch)}`);
   if (r.code !== 0) throw new Error("Could not change the N3 analog boot kill switch.");
@@ -425,6 +429,83 @@ export async function tuneAnalog(dev: AnalogDevice, channel: string, standard: k
 
 export async function returnToDji(dev: AnalogDevice) {
   await appendAnalogCommands(dev, ["set-mode digital"]);
+}
+
+interface Choice { conf: Record<string, string>; send: string[] }
+const opt = (key: string, value: string | number, line: string): Choice => ({ conf: { [key]: String(value) }, send: [line] });
+const list = (key: string, cmd: string, names: string[]) => Object.fromEntries(names.map((n, i) => [n, opt(key, i, `${cmd} ${i}`)]));
+
+/** The receiver's settings under the names the Goggles 3 mod gives them (mods/analog/mod.json `config`).
+ *  A choice is the analog.conf values (the goggles' menu reads the file each time it opens) and the lines
+ *  the running receiver takes. Mode and channel are not stored here: the menu adopts what the receiver streams. */
+export const analogSettings: Record<string, { label: string; options: Record<string, Choice> }> = {
+  mode: { label: "Mode", options: { DJI: { conf: {}, send: ["set-mode digital"] }, Analog: { conf: {}, send: ["set-mode analog"] } } },
+  channel: { label: "Channel", options: Object.fromEntries(channels.map((c) =>
+    [c.name, { conf: {}, send: [`set-mode analog band ${c.band} ch ${c.ch} freq ${c.mhz}`] }])) },
+  standard: { label: "Standard", options: list("standard", "set-standard", ["Auto", "NTSC", "PAL"]) },
+  bandwidth: { label: "Bandwidth", options: { "10 MHz": opt("rx_bw", 10, "set-rxbw 10"), "20 MHz": opt("rx_bw", 20, "set-rxbw 20") } },
+  antennas: { label: "Antennas", options: {
+    "Best one": opt("antenna", 0, "set-antenna auto"), "Antenna 2": opt("antenna", 1, "set-antenna ant2"),
+    "Antenna 3": opt("antenna", 2, "set-antenna ant3"), "Both combined": opt("antenna", 5, "set-antenna dual") } },
+  picture_shape: { label: "Picture shape", options: {
+    "4:3": { conf: { aspect: "0", scale_mode: "0" }, send: ["set-scale 0", "set-aspect 0"] },
+    "16:9": { conf: { aspect: "1", scale_mode: "0" }, send: ["set-scale 0", "set-aspect 1"] },
+    Native: opt("scale_mode", 1, "set-scale 1") } },
+  picture_preset: { label: "Picture preset", options: list("picture_preset", "set-preset", ["Custom", "Auto", "Sharp", "Rescue"]) },
+  click_filter: { label: "Click filter", options: {
+    Auto: opt("click_filter", 0, "set-clickmed auto"), "Single samples": opt("click_filter", 1, "set-clickmed 0"),
+    "Median 3": opt("click_filter", 2, "set-clickmed 3"), "Median 5": opt("click_filter", 3, "set-clickmed 5") } },
+  hold_lost_lines: { label: "Hold lost lines", options: list("hold_lost_lines", "set-nzhide", ["Off", "On"]) },
+  temporal_filter: { label: "Temporal filter", options: list("temporal_filter", "set-tnr", ["Off", "On"]) },
+  deinterlace: { label: "Deinterlace", options: list("deinterlace", "set-deinterlace", ["Bob", "ELA", "Weave", "Adaptive"]) },
+};
+
+/** The choice each setting has in an analog.conf text; null where the file does not say (mode, channel). */
+export function currentAnalogSettings(conf: string): Record<string, string | null> {
+  const kv = new Map(conf.split(/\r?\n/).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).trim()]));
+  return Object.fromEntries(Object.entries(analogSettings).map(([id, s]) => [id,
+    Object.entries(s.options).find(([, c]) => Object.keys(c.conf).length &&
+      Object.entries(c.conf).every(([k, v]) => kv.get(k) === v))?.[0] ?? null]));
+}
+
+export async function readAnalogSettings(dev: AnalogDevice) {
+  return currentAnalogSettings((await dev.sh(`cat ${shq(cfg.config)} 2>/dev/null`)).out);
+}
+
+export async function setAnalogSettings(dev: AnalogDevice, changes: Record<string, string>) {
+  const picked = Object.entries(changes).map(([id, name]) => {
+    const c = analogSettings[id]?.options[name];
+    if (!c) throw new Error(`Unknown N3 setting ${id}=${name}.`);
+    return c;
+  });
+  const file = shq(cfg.config);
+  const r = await dev.sh(`cat ${file}`);
+  if (r.code !== 0) throw new Error("No receiver settings on the goggles. Install and start the N3 analog receiver first.");
+  const lines = r.out.split(/\r?\n/).filter(Boolean);
+  for (const [k, v] of picked.flatMap((c) => Object.entries(c.conf))) {
+    const i = lines.findIndex((l) => l.startsWith(`${k}=`));
+    if (i < 0) lines.push(`${k}=${v}`); else lines[i] = `${k}=${v}`;
+  }
+  // Written in place: the file keeps its owner, mode and SELinux label.
+  if (picked.some((c) => Object.keys(c.conf).length))
+    await shOk(dev, `printf '%s\\n' ${lines.map(shq).join(" ")} > ${file}`);
+  await appendAnalogCommands(dev, picked.flatMap((c) => c.send));
+}
+
+/** The last lines of each receiver log on the goggles, every line led by its file's name. */
+export async function readAnalogLogs(dev: AnalogDevice, lines = 60) {
+  const n = Math.max(1, Math.min(2000, Math.trunc(lines)));
+  return (await dev.sh(`cd ${shq(cfg.stateDir)} 2>/dev/null && for f in *.log; do tail -n ${n} "$f" | sed "s|^|$f: |"; done`)).out;
+}
+
+export async function startAnalog(dev: AnalogDevice, root: (command: string) => Promise<RootReply>) {
+  await checkModel(dev);
+  await rceRun(root, `sh ${shq(cfg.stateDir + "/" + cfg.launch)}`, { silentOk: true });
+}
+
+export async function stopAnalog(dev: AnalogDevice, root: (command: string) => Promise<RootReply>, settleMs?: number) {
+  await checkModel(dev);
+  await stopRuntime(dev, root, settleMs);
 }
 
 export async function removeAnalog(dev: AnalogDevice, manifest: AnalogManifest,

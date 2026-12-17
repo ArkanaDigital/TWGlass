@@ -56,7 +56,7 @@ test("a G3 reaches the existing firmware prompt and can decline without changing
   let asked = false;
   await assert.rejects(enableAdb({} as USB, {
     pick: async () => usb, log: () => {},
-    confirmFirmware: async fw => { asked = true; assert.equal(fw.version, "01.00.0900"); return false; },
+    confirmFirmware: async fw => { asked = true; assert.equal(fw.version, "01.00.0900"); assert.equal(fw.status, "untested"); return false; },
   }), /stopped before/);
   assert.equal(asked, true);
   assert.equal(sent.length, 1);
@@ -68,7 +68,8 @@ test("an N3 reaches the firmware prompt only for the N3 tools (installerOnly: fa
   let asked = false;
   await assert.rejects(enableAdb({} as USB, {
     pick: async () => usb, allowScan: true, log: () => {}, installerOnly: false,
-    confirmFirmware: async fw => { asked = true; assert.equal(fw.version, "01.00.0900"); return false; },
+    // the N3's own tested firmware, not Goggles 3's matrix: `tg adb` asks for no --yes
+    confirmFirmware: async fw => { asked = true; assert.equal(fw.version, "01.00.0900"); assert.equal(fw.status, "supported"); return false; },
   }), /stopped before/);
   assert.equal(asked, true);
   assert.equal(sent.length, 1);

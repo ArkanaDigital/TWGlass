@@ -9,8 +9,8 @@ import { sha256Hex } from "#core/bundle.ts";
 import type { RootReply } from "#core/blackbox.ts";
 import { targets } from "#core/targets.ts";
 import {
-  appendAnalogCommands, inspectAnalog, installAnalog, n3AnalogConfig as cfg, removeAnalog, returnToDji,
-  setKillSwitch, tuneAnalog, validateAnalogManifest, type AnalogEntry, type AnalogManifest,
+  appendAnalogCommands, inspectAnalog, installAnalog, installMode, n3AnalogConfig as cfg, readAnalogSettings, removeAnalog,
+  returnToDji, setAnalogSettings, setKillSwitch, tuneAnalog, validateAnalogManifest, type AnalogEntry, type AnalogManifest,
 } from "../web/n3analog.ts";
 import { md5Hex, patchGpsDefaultSoWith } from "../web/n3gps.ts";
 
@@ -146,11 +146,27 @@ test("N3 Analog permanent install backs up, patches gps.default.so and restores 
   assert.equal(state.permanent, true);
   assert.equal(state.gps, "patched");
 
+  // an update keeps boot start as it is: the hook's files are renewed, the kill switch stays
+  await setKillSwitch(fake, true);
+  const next = testManifest();
+  next.entries[3] = entry("boot", "b.so", "bso2", 0o755);
+  const mode = installMode(await inspectAnalog(fake, next, gate));
+  assert.equal(mode, "permanent");
+  await installAnalog(fake, next, {
+    mode, launch: false, root: fake.root, gate,
+    fetchBytes: async (e) => e.path === "b.so" ? new TextEncoder().encode("bso2") : fake.bundle[e.path],
+  });
+  state = await inspectAnalog(fake, next, gate);
+  assert.equal(state.permanent, true);
+  assert.equal(state.killSwitch, true);
+  assert.equal(readFileSync(join(fake.dir, "vendor/b.so"), "utf8"), "bso2");
+
   await removeAnalog(fake, manifest, { root: fake.root, settleMs: 0, gate });
   state = await inspectAnalog(fake, manifest, gate);
   assert.equal(state.installed, false);
   assert.equal(state.permanent, false);
   assert.equal(state.gps, "stock");
+  assert.equal(installMode(state), "ram");
   assert.deepEqual([...readFileSync(join(fake.dir, cfg.gps.slice(1)))], [...stock]);
   assert.equal(existsSync(join(fake.dir, "vendor/b.so")), false);
 });
@@ -307,3 +323,28 @@ function makeFake(identity = ["e3t_zv300", "zv300", "29024", "arm64-v8a", "01.00
   };
   return fake;
 }
+
+test("N3 settings: a choice rewrites its analog.conf keys in place and sends the receiver its lines", async () => {
+  const fake = makeFake();
+  try {
+    const conf = join(fake.dir, cfg.config.slice(1)), cmd = join(fake.dir, cfg.commands.slice(1));
+    mkdirSync(join(conf, ".."), { recursive: true });
+    await assert.rejects(setAnalogSettings(fake, { bandwidth: "10 MHz" }), /Install and start/);
+    writeFileSync(conf, "theme=it's mine\nrx_bw=20\naspect=1\nscale_mode=0\ntemporal_filter=1\n", { mode: 0o600 });
+    writeFileSync(cmd, "");
+    const before = await readAnalogSettings(fake);
+    assert.deepEqual([before.bandwidth, before.picture_shape, before.temporal_filter, before.click_filter, before.channel],
+      ["20 MHz", "16:9", "On", null, null]);
+
+    await setAnalogSettings(fake, { bandwidth: "10 MHz", picture_shape: "Native", click_filter: "Median 3", channel: "R1" });
+    assert.equal(readFileSync(conf, "utf8"), "theme=it's mine\nrx_bw=10\naspect=1\nscale_mode=1\ntemporal_filter=1\nclick_filter=2\n");
+    assert.equal(statSync(conf).mode & 0o777, 0o600);
+    assert.equal(readFileSync(cmd, "utf8"), "set-rxbw 10\nset-scale 1\nset-clickmed 3\nset-mode analog band R ch 1 freq 5658\n");
+    assert.equal((await readAnalogSettings(fake)).picture_shape, "Native");
+
+    await assert.rejects(setAnalogSettings(fake, { temporal_filter: "Off", bandwidth: "40 MHz" }), /Unknown N3 setting bandwidth=40 MHz/);
+    assert.match(readFileSync(conf, "utf8"), /temporal_filter=1/);   // a refused change writes nothing
+  } finally {
+    rmSync(fake.dir, { recursive: true, force: true });
+  }
+});

@@ -1,0 +1,250 @@
+// `tg` on a Goggles N3: the command names of Goggles 3, acting on the N3 Analog receiver through
+// the installer the web app uses (mods/analog/web/n3analog.ts). Imported after the commands it wraps.
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
+import { join } from "node:path";
+import type { RootReply } from "../../core/src/blackbox.ts";
+import { device } from "../../core/src/contract.ts";
+import { sleep } from "../../core/src/device.ts";
+import { platform, rootTarget, targets } from "../../core/src/targets.ts";
+import * as A from "../../../mods/analog/web/n3analog.ts";
+import { AdbDevice, adbDevices, connectDevice } from "./adb.ts";
+import { buildN3Analog, findNdk, ndkMissing } from "./build.ts";
+import { commands, DEV, ROOT, type Args, type Out } from "./registry.ts";
+
+const cfg = A.n3AnalogConfig;
+const flag = (a: Args, k: string) => (typeof a.flags.get(k) === "string" ? String(a.flags.get(k)) : undefined);
+const say = (a: Args, out: Out) => (a.json ? () => {} : (s: string) => out(`  ${s}`));
+
+/** The connected goggles when they are an N3, else null (the Goggles 3 command then runs and reports). */
+async function n3Device(a: Args): Promise<AdbDevice | null> {
+  try {
+    const want = flag(a, "serial") ?? process.env.ANDROID_SERIAL;
+    const devs = (await adbDevices()).filter((d) => d.state === "device" && (!want || d.serial === want));
+    if (devs.length !== 1) return null;
+    const model = (await new AdbDevice(devs[0].serial).sh("getprop ro.product.device")).out;
+    return platform(model) === "zv300" ? await connectDevice(devs[0].serial, { requireInstaller: false }) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The N3's root command channel (its log-export handler over USB), as `tg adb` opens it. */
+async function openRoot(a: Args, out: Out) {
+  const usbMod = await import("usb").catch(() => {
+    throw new Error("the 'usb' package is not installed (pnpm install; it needs libusb on Linux)");
+  });
+  const { N3Root } = await import("../../core/src/usb.ts");
+  const dji = (await new usbMod.WebUSB({ allowAllDevices: true }).getDevices()).filter((x) => x.vendorId === device.usb.vid);
+  const d = dji.find((x) => /goggle/i.test(x.productName ?? "")) ?? dji[0];
+  if (!d) throw new Error("no DJI device on USB (another program may hold it)");
+  return N3Root.open(d, rootTarget("zv300")!, { verify: false, log: say(a, out) });
+}
+
+async function withRoot<T>(a: Args, out: Out, f: (root: (c: string) => Promise<RootReply>) => Promise<T>): Promise<T> {
+  const h = await openRoot(a, out);
+  try { return await f((c) => h.run(c)); } finally { await h.close(); }
+}
+
+/** --bundle=<dir> (a built N3 bundle), else the working tree built into out/n3-analog. */
+function bundle(a: Args, out: Out) {
+  let dir = flag(a, "bundle");
+  if (!dir) {
+    const ndk = findNdk();
+    if (!ndk) throw new Error(ndkMissing());
+    dir = join(ROOT, "out/n3-analog");
+    const m = buildN3Analog(ROOT, ndk, dir);
+    say(a, out)(`built N3 Analog ${m.version} (${m.entries.length} files)`);
+  }
+  if (!existsSync(join(dir, "manifest.json"))) throw new Error(`${dir} is not an N3 bundle (no manifest.json)`);
+  const manifest = A.validateAnalogManifest(JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")));
+  return { manifest, fetchBytes: async (e: A.AnalogEntry) => new Uint8Array(readFileSync(join(dir!, e.path))) };
+}
+
+/** What `status` and `doctor` judge by. The manifest only names the files to hash, so the last build will do. */
+function builtManifest(): A.AnalogManifest {
+  for (const dir of [join(ROOT, "out/n3-analog"), join(ROOT, "host/web/static/bundle/n3-analog")])
+    if (existsSync(join(dir, "manifest.json")))
+      return A.validateAnalogManifest(JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")));
+  throw new Error("no N3 bundle built yet: run ./tg install (or ./tg web --build) once");
+}
+
+function describe(s: A.AnalogState): string {
+  const st = s.status;
+  const ch = st.tuned_band && st.tuned_ch ? `${"RFEBA"[Number(st.tuned_band) - 4] ?? "?"}${st.tuned_ch}` : "?";
+  // the antenna is reported once analog has streamed and stays in the file; die says when the radio is DJI's again
+  const analog = st.ant_active !== undefined && !String(st.die ?? "").startsWith("Stock");
+  return [
+    s.installed ? `N3 Analog receiver ${s.version} is installed${s.running ? ", running" : ", not running (./tg start)"}`
+      : "N3 Analog receiver: not installed, or another build than this tree's (./tg install)",
+    !s.running ? "mode: DJI O4" : analog
+      ? `mode: analog ${ch}, ${st.link ? "picture locked" : "no picture"}, ${st.signal_db ?? "?"} dBm, ${st.fps ?? 0} fps, antenna ${st.ant_active ?? "?"}`
+      : "mode: DJI O4 (./tg config analog mode=Analog)",
+    `boot start: ${s.killSwitch ? "off (kill switch)" : s.permanent ? "on" : "not installed (./tg boot on)"}; GPS library ${s.gps}`,
+  ].join("\n");
+}
+
+async function install(a: Args, out: Out, dev: AdbDevice, want: "keep" | "permanent") {
+  const b = bundle(a, out);
+  const mode = want === "keep" ? A.installMode(await A.inspectAnalog(dev, b.manifest)) : want;
+  const r = await withRoot(a, out, (root) => A.installAnalog(dev, b.manifest, {
+    mode, root, fetchBytes: b.fetchBytes, log: (p) => say(a, out)(`${p.step}/${p.total} ${p.detail}`),
+    // the web app downloads this copy of the stock library; out/ is never committed
+    backup: (stock) => {
+      mkdirSync(join(ROOT, "out/n3-analog-backup"), { recursive: true });
+      writeFileSync(join(ROOT, "out/n3-analog-backup/gps.default.so.stock"), stock);
+    },
+  }));
+  return { ...r, manifest: b.manifest };
+}
+
+/** One JPEG of the panel from the receiver's display mirror. */
+async function snap(dev: AdbDevice): Promise<{ jpeg: Buffer; w: number; h: number }> {
+  const adb = process.env.ADB ?? "adb", sel = dev.serial ? ["-s", dev.serial] : [];
+  const port = Number(execFileSync(adb, [...sel, "forward", "tcp:0", `tcp:${cfg.mirrorPort}`]).toString().trim());
+  try {
+    return await new Promise((resolve, reject) => {
+      const s = connect(port, "127.0.0.1"), parts: Buffer[] = [];
+      const req = Buffer.alloc(12);
+      req.write("AG3N"); req.writeUInt16LE(1, 4); req.writeUInt16LE(30, 6); req.writeUInt16LE(80, 8);
+      s.setTimeout(8000, () => s.destroy(new Error("the display mirror did not answer (is the receiver running?)")));
+      s.on("error", reject);
+      s.on("connect", () => s.write(req));
+      s.on("data", (d: Buffer) => {
+        parts.push(d);
+        const all = Buffer.concat(parts);
+        if (all.length < 32) return;
+        const n = all.readUInt32LE(16);
+        if (all.length < 32 + n) return;
+        s.destroy();
+        resolve({ jpeg: all.subarray(32, 32 + n), w: all.readUInt32LE(8), h: all.readUInt32LE(12) });
+      });
+      s.on("close", () => reject(new Error("the display mirror closed early")));
+    });
+  } finally {
+    execFileSync(adb, [...sel, "forward", "--remove", `tcp:${port}`]);
+  }
+}
+
+type N3Run = (a: Args, out: Out, dev: AdbDevice) => Promise<number>;
+const pushed: N3Run = async (a, out, dev) => {
+  const r = await install(a, out, dev, "keep");
+  const s = await A.inspectAnalog(dev, r.manifest), boot = s.permanent && !s.killSwitch;
+  out(`N3 Analog ${r.version} installed and started (boot start ${boot ? "stays on" : "off: ./tg boot on"})`,
+    { ok: true, version: r.version, permanent: s.permanent, boot: boot ? "on" : "off" });
+  return 0;
+};
+
+const n3: Record<string, N3Run> = {
+  status: async (_a, out, dev) => {
+    const s = await A.inspectAnalog(dev, builtManifest());
+    out(describe(s), { ok: true, model: "zv300", ...s });
+    return 0;
+  },
+  install: pushed,
+  [`${DEV}push`]: pushed,
+  uninstall: async (a, out, dev) => {
+    await withRoot(a, out, (root) => A.removeAnalog(dev, builtManifest(), { root, log: (p) => say(a, out)(`${p.step}/${p.total} ${p.detail}`) }));
+    out("N3 Analog receiver removed", { ok: true });
+    return 0;
+  },
+  start: async (a, out, dev) => {
+    await withRoot(a, out, (root) => A.startAnalog(dev, root));
+    out("receiver started", { ok: true });
+    return 0;
+  },
+  stop: async (a, out, dev) => {
+    await withRoot(a, out, (root) => A.stopAnalog(dev, root));
+    out("receiver stopped: DJI's own UI until ./tg start or the next boot", { ok: true });
+    return 0;
+  },
+  boot: async (a, out, dev) => {
+    const mode = a.pos[0];
+    if (mode !== "on" && mode !== "off" && mode !== "never") throw new Error("usage: tg boot on|off");
+    if (mode !== "on") {
+      await A.setKillSwitch(dev, true);
+      out("boot start off: the kill switch is set, the receiver stays installed", { ok: true, boot: "off" });
+      return 0;
+    }
+    if (!(await A.inspectAnalog(dev, builtManifest())).permanent) await install(a, out, dev, "permanent");
+    await A.setKillSwitch(dev, false);
+    out("boot start on: the receiver starts with the goggles from the next power-on (./tg boot off undoes it)", { ok: true, boot: "on" });
+    return 0;
+  },
+  config: async (a, out, dev) => {
+    const pairs = a.pos.filter((p) => p.includes("="));
+    if (pairs.length) {
+      const want = Object.fromEntries(pairs.map((p) => {
+        const id = p.slice(0, p.indexOf("=")), v = p.slice(p.indexOf("=") + 1).toLowerCase();
+        const name = Object.keys(A.analogSettings[id]?.options ?? {}).find((n) => n.toLowerCase() === v);
+        if (!name) throw new Error(`${p}: ${A.analogSettings[id] ? `choices: ${Object.keys(A.analogSettings[id].options).join(", ")}` : `settings: ${Object.keys(A.analogSettings).join(", ")}`}`);
+        return [id, name];
+      }));
+      await A.setAnalogSettings(dev, want);
+    }
+    const cur = await A.readAnalogSettings(dev);
+    out(Object.entries(A.analogSettings).map(([id, s]) =>
+      `${id}=${cur[id] ?? "?"}   (${s.label}: ${Object.keys(s.options).length > 8 ? "R1..A8" : Object.keys(s.options).join(", ")})`).join("\n"),
+      { ok: true, config: cur });
+    return 0;
+  },
+  logs: async (a, out, dev) => {
+    const re = flag(a, "grep") ? new RegExp(flag(a, "grep")!) : null, mod = flag(a, "mod");
+    const lines = (await A.readAnalogLogs(dev, Number(flag(a, "lines") ?? 60))).split(/\r?\n/)
+      .filter((l) => l && (!mod || l.startsWith(mod)) && (!re || re.test(l)));
+    out(lines.join("\n"), { ok: true, lines });
+    return 0;
+  },
+  doctor: async (_a, out, dev) => {
+    const m = builtManifest(), s = await A.inspectAnalog(dev, m);
+    const checks: [boolean, string][] = [
+      [true, `${targets.zv300.name}, firmware ${targets.zv300.firmware}`],   // inspectAnalog refuses any other
+      [s.installed, s.installed ? `receiver ${s.version} installed` : "receiver not installed, or not this tree's build (./tg install)"],
+      [s.running, s.running ? "receiver running" : "receiver not running (./tg start)"],
+      [s.gps !== "unknown", `GPS library: ${s.gps}${s.gps === "unknown" ? " (neither stock nor ours: boot start refuses to touch it)" : ""}`],
+      [true, `boot start: ${s.killSwitch ? "off (kill switch)" : s.permanent ? "on" : "not installed"}`],
+    ];
+    out(checks.map(([ok, t]) => `${ok ? "ok  " : "FAIL"} ${t}`).join("\n"), { ok: checks.every(([ok]) => ok), checks: checks.map(([ok, text]) => ({ ok, text })) });
+    return checks.every(([ok]) => ok) ? 0 : 1;
+  },
+  [`${DEV}shell`]: async (a, out, dev) => {
+    if (!a.pos.length) throw new Error("usage: tg dev shell <command> (interactive: adb shell)");
+    const r = await dev.sh(`{ ${a.pos.join(" ")}\n} 2>&1`);
+    out(r.out.trimEnd() + (r.code ? `${r.out.trim() ? "\n" : ""}(exit ${r.code})` : ""), { ok: r.code === 0, code: r.code, out: r.out });
+    return r.code === 0 ? 0 : 1;
+  },
+  [`${DEV}snap`]: async (a, out, dev) => {
+    const shot = await snap(dev), file = a.pos[0] ?? `snap-${Date.now()}.jpg`;
+    writeFileSync(file, shot.jpeg);
+    out(`${file} (${shot.w}x${shot.h}, JPEG)`, { ok: true, file, w: shot.w, h: shot.h });
+    return 0;
+  },
+  [`${DEV}key`]: async (a, out, dev) => {
+    const keys = a.pos.map((k) => k.toUpperCase()), map: Record<string, { event: string; code: number }> = cfg.keys;
+    const bad = keys.filter((k) => !map[k]);
+    if (!keys.length || bad.length) throw new Error(`usage: tg dev key <KEY>... (keys: ${Object.keys(map).join(", ")})${bad.length ? `; unknown: ${bad.join(", ")}` : ""}`);
+    const hold = Number(flag(a, "hold") ?? 30) / 1000, gap = Number(flag(a, "gap") ?? 400);
+    await withRoot(a, out, async (root) => {
+      for (const k of keys) {
+        const { event: ev, code } = map[k];
+        let reply: RootReply = "busy";
+        for (let i = 0; i < 8 && reply === "busy"; i++) {
+          if (i) await sleep(300);
+          reply = await root(`cd /dev/input;sendevent ${ev} 1 ${code} 1;sendevent ${ev} 0 0 0;sleep ${hold};sendevent ${ev} 1 ${code} 0;sendevent ${ev} 0 0 0`);
+        }
+        if (reply === "busy") throw new Error(`${k}: the goggles' command channel stayed busy`);
+        await sleep(gap);
+      }
+    });
+    const file = flag(a, "snap");
+    if (file) writeFileSync(file, (await snap(dev)).jpeg);
+    out(`pressed ${keys.join(" ")}${file ? `; ${file}` : ""}`, { ok: true, keys, file });
+    return 0;
+  },
+};
+
+for (const [name, run] of Object.entries(n3)) {
+  const g3 = commands[name];
+  commands[name] = { ...g3, run: async (a, out) => { const dev = await n3Device(a); return dev ? run(a, out, dev) : g3.run(a, out); } };
+}
