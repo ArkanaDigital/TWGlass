@@ -7,20 +7,33 @@
   import { WebAdbDevice } from "#web/webadb.ts";
   import { connectFlight } from "#mods/pcdisplay/web/virtualflight.ts";
   import { shareG2 } from "#mods/pcdisplay/web/g2stream.ts";
+  import { VERSION } from "#web/site.ts";
+  import { standaloneSession } from "#web/connection.svelte.ts";
+  import DeviceStatus from "./DeviceStatus.svelte";
+  import ModHeader from "./ModHeader.svelte";
   import Icon from "./Icon.svelte";
 
   const marker = targets.zv900.root.marker;
   const receiverSha = import.meta.env.VITE_TG_G2_SHA256;
   const manifestSha = import.meta.env.VITE_TG_G2_MANIFEST_SHA256;
   let analog = $state(false);
-  let session = $state<{ locked(): boolean }>();
+  let session = $state<{ status(): { connected: boolean; busy: boolean; running: boolean } }>();
+  const receiver = $derived(session?.status());
   let link = $state.raw<Awaited<ReturnType<typeof connectFlight>>>();
   let capture = $state.raw<AbortController>();
   let busy = $state(false), error = $state(""), status = $state("");
   let rootArm = $state(false), rootBusy = $state(false), rootMsg = $state(""), rootError = $state("");
   let ended = false;
 
-  export function locked() { return busy || rootBusy || !!link || !!session?.locked(); }
+  const working = $derived(busy || rootBusy || !!capture || !!receiver?.busy);
+  export function connected() { return !!link || !!receiver?.connected; }
+  export function locked() { return working || connected(); }
+
+  $effect(() => {
+    standaloneSession.connected = connected();
+    standaloneSession.busy = working;
+    standaloneSession.running = !!receiver?.running;
+  });
 
   function stop(reason = "") {
     capture?.abort();
@@ -33,7 +46,11 @@
     void link?.close();
     link = undefined;
   }
-  onDestroy(() => { ended = true; disconnect(); });
+  onDestroy(() => {
+    ended = true;
+    disconnect();
+    standaloneSession.connected = standaloneSession.running = standaloneSession.busy = false;
+  });
 
   async function connect() {
     busy = true;
@@ -52,7 +69,7 @@
   async function start(pattern: boolean) {
     if (!link) return;
     error = "";
-    status = "Starting video…";
+    status = "";
     const current = capture = new AbortController();
     try {
       await shareG2(link.send, reason => { if (capture === current) stop(reason); },
@@ -98,26 +115,49 @@
   }
 </script>
 
-  {#if receiverSha && manifestSha}
-    <div class="row" role="group" aria-label="Goggles 2 tools">
-      <button aria-pressed={!analog} class:primary={!analog} disabled={locked()} onclick={() => analog = false}>PC Display</button>
-      <button aria-pressed={analog} class:primary={analog} disabled={locked()} onclick={() => { rootArm = false; analog = true; }}>Analog</button>
+  {#if receiverSha && manifestSha && !connected()}
+    <div class="tools" role="group" aria-label="Goggles 2 tools">
+      <button aria-pressed={!analog} disabled={locked()} onclick={() => analog = false}>
+        <Icon name="monitor" size={18} /> PC Display
+      </button>
+      <button aria-pressed={analog} disabled={locked()} onclick={() => { rootArm = false; analog = true; }}>
+        <Icon name="image" size={18} /> Analog
+      </button>
     </div>
   {/if}
   {#if analog}
     <G2Analog bind:this={session} sha={receiverSha} manifestSh={manifestSha} />
   {:else if link}
-    <p role="status">{status || "Goggles 2 connected. Check that the moving bar is visible before sharing your screen."}</p>
-    <div class="row">
-      {#if capture}
-        <button class="primary" onclick={() => stop()}>Stop video</button>
-      {:else}
-        <button onclick={() => start(true)}>Test picture</button>
-        <button class="primary" onclick={() => start(false)}>Share screen</button>
-      {/if}
-      <button onclick={() => disconnect()}>Disconnect</button>
+    <div class="stack">
+      <DeviceStatus phase="ready" {busy} adb={false} usbTitle="Over DJI Virtual Flight" disconnect={() => disconnect()}>
+        {#snippet summary()}Keep this tab visible while sending video over USB.{/snippet}
+        {#snippet actions()}
+          {#if capture}
+            <button onclick={() => stop()}><Icon name="stop" size={18} /> Stop video</button>
+          {/if}
+        {/snippet}
+        {#snippet chips()}
+          <span class="chip"><Icon name="goggles" size={15} /> {targets.zv900.name}</span>
+          <span class="chip"><Icon name="monitor" size={15} /> DJI Virtual Flight</span>
+          <span class="chip"><Icon name="chip" size={15} /> TWGlass {VERSION}</span>
+        {/snippet}
+      </DeviceStatus>
+      <div class="card mod">
+        <ModHeader name="PC Display" version="Experimental" icon="monitor" summary="Share your screen with the goggles. Video only.">
+          <span class="pill" class:ok={!!status} class:idle={!status}>{status ? "Active" : capture ? "Starting…" : "Ready"}</span>
+        </ModHeader>
+        {#if capture}
+          <p role="status">{status || "Starting video…"}</p>
+          <p class="small muted">The counter measures USB delivery. Check the picture in your goggles.</p>
+        {:else}
+          <p class="muted">Test the picture first. Check for a moving bar in the goggles before sharing your screen.</p>
+          <div class="row">
+            <button onclick={() => start(true)}><Icon name="image" size={18} /> Test picture</button>
+            <button class="primary" onclick={() => start(false)}><Icon name="monitor" size={18} /> Share screen</button>
+          </div>
+        {/if}
+      </div>
     </div>
-    <p class="small muted">Keep this tab visible. The counter measures USB delivery. Check the picture in your goggles.</p>
   {:else}
     <ol class="how">
       <li>Open <strong>More → DJI Virtual Flight</strong> on Goggles 2.</li>
@@ -150,3 +190,9 @@
     {#if rootError}<p class="note bad" role="alert">{rootError}</p>{/if}
   {/if}
   {#if !analog && error}<p class="note bad" role="alert">{error}</p>{/if}
+
+<style>
+  .tools { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tools button { padding-inline: 6px; color: var(--muted); }
+  .tools button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+</style>

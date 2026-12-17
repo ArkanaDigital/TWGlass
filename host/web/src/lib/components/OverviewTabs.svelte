@@ -2,14 +2,18 @@
   import Icon from "./Icon.svelte";
 
   type Tab = "mods" | "logs" | "more";
-  let { tab, select, disabled = false }: { tab: Tab; select: (tab: Tab) => void; disabled?: boolean } = $props();
+  let { tab, select, disabled = false, showLogs = true }: {
+    tab: Tab; select: (tab: Tab) => void; disabled?: boolean; showLogs?: boolean;
+  } = $props();
   const items = [["mods", "Mods", "puzzle"], ["logs", "Logs", "log"], ["more", "More", "settings"]] as const;
 </script>
 
 <div class="tabs" role="tablist" aria-label="Device">
   {#each items as [id, label, icon] (id)}
-    <button role="tab" aria-selected={tab === id} class:active={tab === id} {disabled}
-      onclick={() => select(id)}><Icon name={icon} size={17} /> {label}</button>
+    {#if id !== "logs" || showLogs}
+      <button role="tab" aria-selected={tab === id} class:active={tab === id} {disabled}
+        onclick={() => select(id)}><Icon name={icon} size={17} /> {label}</button>
+    {/if}
   {/each}
 </div>
 

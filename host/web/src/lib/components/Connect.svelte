@@ -9,7 +9,7 @@
   const models: Platform[] = ["zv902", "zv300", "zv900"];
   let model = $state<Platform>("zv902");
   let session = $state<{ locked(): boolean; connected?(): boolean }>();
-  const overview = $derived(model === "zv300" && !!session?.connected?.());
+  const overview = $derived(!!session?.connected?.());
   const locked = $derived(!!app.busy || !!session?.locked());
 
   function select(id: Platform) {
@@ -93,7 +93,7 @@
             <h2>{locked ? "Connecting…" : "Connect your goggles"}</h2>
           {:else}
             <span class="context">Experimental · USB</span>
-            <h2>Goggles 2</h2>
+            <h2>{locked ? "Connecting…" : "Connect your goggles"}</h2>
           {/if}
         </div>
       </div>

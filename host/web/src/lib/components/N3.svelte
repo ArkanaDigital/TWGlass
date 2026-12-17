@@ -3,7 +3,7 @@
   import { beforeNavigate } from "$app/navigation";
   import { asset } from "$app/paths";
   import { holdBusyLock } from "#web/app.svelte.ts";
-  import { n3Session } from "#web/connection.svelte.ts";
+  import { standaloneSession } from "#web/connection.svelte.ts";
   import { WebAdbDevice } from "#web/webadb.ts";
   import { targets } from "#core/targets.ts";
   import { sha256Hex } from "#core/bundle.ts";
@@ -78,9 +78,9 @@
   export function locked() { return busy || connected(); }
 
   $effect(() => {
-    n3Session.connected = connected();
-    n3Session.running = phase === "running";
-    n3Session.busy = busy;
+    standaloneSession.connected = connected();
+    standaloneSession.running = phase === "running";
+    standaloneSession.busy = busy;
   });
 
   function selectTab(next: typeof tab) {
@@ -125,7 +125,7 @@
   onDestroy(() => {
     ended = true;
     if (!writing) disconnect();
-    n3Session.connected = n3Session.running = n3Session.busy = false;
+    standaloneSession.connected = standaloneSession.running = standaloneSession.busy = false;
   });
 
   function finishAction() {

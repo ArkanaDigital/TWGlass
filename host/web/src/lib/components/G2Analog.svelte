@@ -18,7 +18,12 @@
   import { parseTbieKey, PIGEON_FREQ_MAX, PIGEON_FREQ_MIN } from "#mods/analog/web/pigeon-image.ts";
   import { decodedField, previewFields } from "#mods/analog/web/decoder.ts";
   import { holdBusyLock } from "#web/app.svelte.ts";
+  import { VERSION } from "#web/site.ts";
   import { WebAdbDevice } from "#web/webadb.ts";
+  import DeviceStatus from "./DeviceStatus.svelte";
+  import Icon from "./Icon.svelte";
+  import ModHeader from "./ModHeader.svelte";
+  import OverviewTabs from "./OverviewTabs.svelte";
 
   const { sha, manifestSh }: { sha: string; manifestSh: string } = $props();
   const { receiver, pigeon } = targets.zv900.analog;
@@ -31,11 +36,13 @@
   let native = $state.raw<ReturnType<typeof g2BundleInstaller>>();
   let installed = $state(false), build = $state(""), busy = $state(false);
   let tested = $state(false), visible = $state(false), confirmRemove = $state(false);
+  let tab = $state<"mods" | "more">("mods");
   let keyInput = $state(""), frequency = $state<number | undefined>(5804);
   let rate = $state<G2Rate>("color");
   let route = $state<G2DisplayRoute>("sdr-view");
   let lockTables = $state(false);
   let live = $state.raw<AbortController>();
+  let running = $state(false), stopping = $state(false);
   let activeStop: (() => Promise<void>) | undefined;
   let stock = $state.raw<G2StockImages>();
   let message = $state(""), error = $state("");
@@ -45,7 +52,12 @@
   const bundleCache = new Map<string, Uint8Array>();
   const panelBuild = $derived(build === receiver.panel.incremental);
 
-  export function locked() { return busy || !!device; }
+  export function status() { return { connected: !!device, busy, running }; }
+
+  function reveal(node: HTMLElement) {
+    node.scrollIntoView({ block: "center" });
+  }
+
   beforeNavigate(({ cancel }) => { if (busy) cancel(); });
   onDestroy(() => {
     ended = true;
@@ -57,6 +69,7 @@
     const old = device;
     device = manifest = native = undefined;
     installed = tested = visible = confirmRemove = false;
+    tab = "mods";
     build = message = error = "";
     keyInput = "";
     stock = undefined;
@@ -73,6 +86,7 @@
       error = (e as Error).message;
     }).finally(() => {
       live = undefined;
+      running = stopping = false;
       busy = false;
       if (ended) void disconnect();
     });
@@ -115,10 +129,11 @@
       manifest = m;
       native = inst;
       build = state.incremental;
+      message = "Checking receiver files…";
       const files = state.incremental === m.incremental
         ? await inst.verifyAll().catch(() => false) : false;
       installed = state.installed && files;
-      message = installed ? "Receiver and native helpers verified." : "";
+      message = "";
     } finally {
       if (!device) await dev.close();
     }
@@ -222,6 +237,7 @@
         controller.abort();
       };
       if (controller.signal.aborted) return;
+      running = true;
       message = "Waiting for video sync…";
       for (;;) {
         if (next.done) break;
@@ -278,6 +294,7 @@
   }
 
   async function requestStop() {
+    stopping = true;
     message = "Stopping…";
     if (activeStop) await activeStop();
     else live?.abort();
@@ -294,6 +311,7 @@
     await g2Installer(device, sha).remove();
     await native.remove();
     installed = tested = visible = false;
+    tab = "mods";
     stock = undefined;
     bundleCache.clear();
     message = "Removed this build’s receiver, helpers and display mods.";
@@ -301,9 +319,20 @@
 </script>
 
 {#if !device}
-  <p class="small muted">Goggles 2 with authorized USB debugging (Android build 19109, stock radio image 10.00.81.84). TWGlass patches the unit’s own Pigeon images in memory through volatile LK mode 0, installs no firmware and writes no /system or /vendor partition.</p>
-  <button class="primary big" disabled={busy} onclick={() => run(connect)}>{busy ? "Checking goggles…" : "Connect for analog"}</button>
+  <ol class="how">
+    <li>Connect the goggles with a USB data cable.</li>
+    <li>Check Android build <strong>{receiver.panel.incremental}</strong> and stock radio <strong>10.00.81.84</strong>.</li>
+    <li>Authorize USB debugging, then choose <strong>Connect for analog</strong>.</li>
+  </ol>
+  <button class="primary big" disabled={busy} onclick={() => run(connect)}>
+    <Icon name="plug" /> {busy ? "Checking goggles…" : "Connect for analog"}
+  </button>
+  {@render feedback()}
   <div class="help">
+    <details>
+      <summary>What do I need for Analog FPV?</summary>
+      <p class="small muted">Use Chrome or Edge on a computer. TWGlass includes the receiver and display tools. No separate OpenDJI install is needed. Bench use only.</p>
+    </details>
     <details>
       <summary>Manual download</summary>
       <a href={`${bundleDir}/pigeon_sdr_daemon`} download="pigeon_sdr_daemon">Download Android ARM64 receiver</a>
@@ -311,86 +340,151 @@
     </details>
   </div>
 {:else}
-  <p class="small muted">Build {build} · {installed ? "Receiver and native helpers verified" : "Not installed"}</p>
-  {#if !panelBuild}
-    <p class="note bad">Internal analog and the display mods require Android build {receiver.panel.incremental}. This Goggles 2 reports {build}.</p>
-  {/if}
-  {#if !installed}
-    <p>Install the receiver, Pigeon helpers and display mods. The radio images are read from this unit when starting and are never stored on the page or in the site.</p>
-    <button class="primary big" disabled={busy || !panelBuild} onclick={() => run(install)}>Install &amp; test receiver</button>
-  {:else if live}
-    <canvas bind:this={picture} aria-label="Goggles 2 analog preview"></canvas>
-    <p role="status">{message || "Waiting for video…"}</p>
-    <button class="primary" onclick={() => { void requestStop(); }}>Stop</button>
-  {:else}
-    <div class="stack">
-      <div class="help">
-        <details open>
-          <summary>Internal Pigeon radio</summary>
-          <div class="stack">
-            <label>Receive frequency (MHz)
-              <input type="number" min={PIGEON_FREQ_MIN} max={PIGEON_FREQ_MAX} step="1" bind:value={frequency} disabled={busy} />
-            </label>
-            <label>Input rate
-              <select bind:value={rate} disabled={busy}>
-                <option value="color">FM-S8 · 15.36 MS/s · Color</option>
-                <option value="mono">FM-S8 · 7.68 MS/s · Mono</option>
-              </select>
-            </label>
-            <label>TBIE key (32 hex characters)
-              <input type="password" autocomplete="off" spellcheck="false" placeholder="Public o-gs TBIE-2020-02 key" bind:value={keyInput} disabled={busy} />
-            </label>
-            <p class="small muted">The image key is not embedded in TWGlass. Copy the public o-gs <code>TBIE-2020-02</code> key from your own firmware-tools checkout; it stays in this tab only.</p>
-            <details>
-              <summary>Advanced</summary>
-              <label class="row"><input type="checkbox" bind:checked={lockTables} disabled={busy} /> Pin all 5.8 GHz search tables (experimental)</label>
-              <label>Display path
-                <select bind:value={route} disabled={busy} onchange={() => { tested = false; visible = false; }}>
-                  <option value="sdr-view">Fullscreen display (display-hook)</option>
-                  <option value="video0">VIDEO0 plane (experimental)</option>
+  <div class="stack">
+    <DeviceStatus phase={running ? "running" : live ? "starting" : "ready"} {busy} adb {disconnect}>
+      {#snippet summary()}
+        {#if live}Keep USB connected until Stop finishes and the normal screen returns.
+        {:else}Analog FPV is for bench use only. Keep the aircraft disarmed.{/if}
+      {/snippet}
+      {#snippet actions()}
+        {#if live}
+          <button use:reveal disabled={stopping} onclick={() => { void requestStop(); }}>
+            <Icon name="stop" size={18} /> {stopping ? "Stopping…" : "Stop"}
+          </button>
+        {/if}
+      {/snippet}
+      {#snippet chips()}
+        <span class="chip"><Icon name="goggles" size={15} /> {targets.zv900.name}</span>
+        <span class="chip" class:warn={!panelBuild}><Icon name={panelBuild ? "check" : "alert"} size={15} /> Build {build}</span>
+        <span class="chip"><Icon name="chip" size={15} /> TWGlass {VERSION}</span>
+      {/snippet}
+    </DeviceStatus>
+    {#if !panelBuild}
+      <p class="note bad" role="alert">Analog FPV requires Android build {receiver.panel.incremental}. These goggles report {build}.</p>
+    {/if}
+    {#if !live}
+      {@render feedback()}
+      {#if installed}
+        <OverviewTabs {tab} showLogs={false} disabled={busy} select={(next) => {
+          if (next === "logs" || next === tab) return;
+          tab = next;
+          confirmRemove = false;
+          message = "";
+        }} />
+      {/if}
+    {/if}
+    {#if tab === "more"}
+      <div class="card">
+        <h3>Recovery</h3>
+        <p class="muted">If a session was interrupted, stop the display mods and return to the stock radio and screen.</p>
+        <div><button disabled={busy} onclick={() => run(restoreStock)}><Icon name="refresh" size={18} /> Restore stock radio and screen</button></div>
+      </div>
+      <div class="card danger-zone">
+        <h3>Uninstall</h3>
+        <p class="muted">Restore the stock radio and screen, then remove this build’s receiver, helpers and display mods.</p>
+        <div class="row">
+          {#if confirmRemove}
+            <button class="danger" disabled={busy} onclick={() => run(remove)}>Confirm removal</button>
+            <button class="ghost" disabled={busy} onclick={() => confirmRemove = false}>Cancel</button>
+          {:else}
+            <button class="danger" disabled={busy} onclick={() => confirmRemove = true}><Icon name="trash" size={18} /> Remove receiver</button>
+          {/if}
+        </div>
+      </div>
+    {:else}
+      <div class="card mod">
+        <ModHeader name="Analog FPV" version={manifest?.version ?? ""} summary="Tune in this tab. Watch video here and in the goggles.">
+          <span class="pill" class:ok={installed} class:idle={!installed}>{installed ? "Installed" : "Not installed"}</span>
+        </ModHeader>
+        {#if !installed}
+          <p>Install and test the receiver, then install the radio helpers and display mods in temporary storage.</p>
+          <p class="small muted">Starting analog temporarily changes the radio. TWGlass reads the stock images from your goggles and keeps a copy in this tab until you disconnect.</p>
+          <div><button class="primary" disabled={busy || !panelBuild} onclick={() => run(install)}>
+            <Icon name="download" size={18} /> Install &amp; test receiver
+          </button></div>
+        {:else if live}
+          <p role="status">{stopping ? "Stopping…" : message || "Waiting for video…"}</p>
+          <canvas bind:this={picture} aria-label="Goggles 2 analog preview"></canvas>
+        {:else}
+          <div class="settings">
+            <section class="stack">
+              <h3>Display test</h3>
+              <label class="control">Display path
+                <select bind:value={route} disabled={busy} onchange={() => { tested = visible = false; message = ""; }}>
+                  <option value="sdr-view">Fullscreen</option>
+                  <option value="video0">VIDEO0 (experimental)</option>
                 </select>
               </label>
-              <p class="small muted">A channel change requires Stop, then Start again: the radio runs a patched image and reloads over LK (about 30 seconds).</p>
-            </details>
-            <div class="row">
-              <button class="primary" disabled={busy || !visible || !panelBuild} onclick={() => run(startNative)}>Start analog</button>
-              <button disabled={busy || !panelBuild} onclick={() => run(testDisplay)}>Test display · {receiver.panel.benchMs / 1000}s</button>
-            </div>
-            {#if !visible}
-              <p class="small muted">Run Test display first; the stock wallpaper can cover the live layer on some builds.</p>
-            {/if}
+              <p class="small muted">Watch for a moving white bar in both eyes. Wait for the normal screen to return.</p>
+              <div><button class:primary={!tested} disabled={busy || !panelBuild} onclick={() => run(testDisplay)}>
+                <Icon name="image" size={18} /> Test display · {receiver.panel.benchMs / 1000}s
+              </button></div>
+              {#if tested}
+                <label class="check"><input type="checkbox" disabled={busy} bind:checked={visible} onchange={() => message = ""} /> I saw the moving bar in both eyes and the normal screen returned.</label>
+              {/if}
+            </section>
+            <section class="stack">
+              <h3>Internal Pigeon radio</h3>
+              <div class="fields">
+                <label class="control">Receive frequency (MHz)
+                  <input type="number" min={PIGEON_FREQ_MIN} max={PIGEON_FREQ_MAX} step="1" bind:value={frequency} disabled={busy} />
+                </label>
+                <label class="control">Input rate (FM-S8)
+                  <select bind:value={rate} disabled={busy}>
+                    <option value="color">Color · 15.36 MS/s</option>
+                    <option value="mono">Mono · 7.68 MS/s</option>
+                  </select>
+                </label>
+              </div>
+              <label class="control">TBIE key (32 hex characters)
+                <input type="password" autocomplete="off" spellcheck="false" placeholder="TBIE-2020-02" bind:value={keyInput} disabled={busy} aria-describedby="g2-key-hint" />
+              </label>
+              <p class="small muted" id="g2-key-hint">Use the public o-gs key from your firmware-tools checkout. It stays in this tab.</p>
+              <details>
+                <summary>Advanced</summary>
+                <label class="check"><input type="checkbox" bind:checked={lockTables} disabled={busy} /> Pin all 5.8 GHz search tables (experimental)</label>
+              </details>
+            </section>
           </div>
-        </details>
+          <div class="row start">
+            <button class="primary" disabled={busy || !visible || !panelBuild} onclick={() => run(startNative)}>
+              <Icon name="play" size={18} /> Start analog
+            </button>
+            <p class="small muted">
+              {#if !tested}Test the display before starting analog.
+              {:else if !visible}Confirm the display test above to continue.
+              {:else}To change channels, stop and start again. The radio takes about 30 seconds to reload.{/if}
+            </p>
+          </div>
+        {/if}
       </div>
-      {#if tested}
-        <label class="row"><input type="checkbox" disabled={busy} bind:checked={visible} /> I saw the moving bar in both eyes and the normal screen returned.</label>
-      {/if}
-      <details>
-        <summary>Recovery</summary>
-        <p class="small muted">Use if a previous session was interrupted. Stops the display mods, returns the stock Pigeon radio and restarts the normal UI.</p>
-        <button disabled={busy} onclick={() => run(restoreStock)}>Restore stock radio and screen</button>
-      </details>
-    </div>
-  {/if}
-  {#if !live}
-    <div class="row">
-      {#if confirmRemove}
-        <button disabled={busy} onclick={() => run(remove)}>Confirm removal</button>
-        <button disabled={busy} onclick={() => confirmRemove = false}>Cancel</button>
-      {:else}
-        <button disabled={busy} onclick={disconnect}>Disconnect</button>
-        {#if installed}<button disabled={busy} onclick={() => confirmRemove = true}>Remove receiver</button>{/if}
-      {/if}
-    </div>
-  {/if}
+    {/if}
+  </div>
 {/if}
-{#if message && !error && !live}<p role="status">{message}</p>{/if}
-{#if error}<p class="note bad" role="alert">{error}</p>{/if}
+
+{#snippet feedback()}
+  {#if error}
+    <div class="note bad" role="alert" use:reveal>
+      <Icon name="alert" /> <span>{error}</span>
+      {#if installed && tab === "mods"}<span class="small">For an interrupted session, open More → Recovery.</span>{/if}
+    </div>
+  {:else if message}
+    <p class="note info" role="status">{message}</p>
+  {/if}
+{/snippet}
 
 <style>
-  canvas { width: 100%; height: auto; aspect-ratio: 4/3; background: #000; }
-  select, input[type="number"], input[type="password"] { max-width: 100%; }
-  input[type="number"], input[type="password"] { width: 15rem; }
-  .stack { gap: 12px; }
-  code { overflow-wrap: anywhere; }
+  .settings { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 24px; }
+  .settings section { align-content: start; gap: 12px; min-width: 0; }
+  .settings section + section { border-left: 1px solid var(--line); padding-left: 24px; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); }
+  .control, select, input { min-width: 0; }
+  .start { gap: 16px; border-top: 1px solid var(--line); padding-top: 16px; }
+  .start p { flex: 1 1 260px; }
+  canvas { width: min(100%, 80vh); justify-self: center; aspect-ratio: 4/3; background: #000; border-radius: var(--r-sm); }
+  @media (max-width: 760px) {
+    .settings { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+    .settings section + section { border: 0; padding: 18px 0 0; border-top: 1px solid var(--line); }
+    .start { gap: 10px; }
+  }
 </style>

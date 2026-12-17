@@ -5,10 +5,11 @@
   const titles = { running: "Mods are running", starting: "Mods are starting", paused: "Mods are paused",
     stopped: "Mods are stopped", lost: "Lost the goggles", ready: "Goggles connected" };
 
-  let { phase, busy, adb, disconnect, summary, actions, chips, progress, children }: {
+  let { phase, busy, adb, usbTitle, disconnect, summary, actions, chips, progress, children }: {
     phase: keyof typeof titles;
     busy: boolean;
     adb: boolean;
+    usbTitle?: string;
     disconnect: () => void;
     summary: Snippet;
     actions: Snippet;
@@ -34,7 +35,7 @@
     {@render chips()}
     <span class="chip conn" class:warn={phase === "lost"}
       title={phase === "lost" ? "No answer right now. Check the cable and USB port or close other programs using the goggles."
-        : adb ? "Over ADB" : "Over the control link"}>
+        : usbTitle ?? (adb ? "Over ADB" : "Over the control link")}>
       <Icon name={phase === "lost" ? "unlink" : "plug"} size={15} /> USB{phase === "lost" ? " · no answer" : adb ? " · ADB" : ""}
       <button class="link" onclick={disconnect} disabled={busy}
         title="Release the USB connection for other programs. Nothing on the goggles changes.">Disconnect</button></span>
