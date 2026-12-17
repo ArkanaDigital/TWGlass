@@ -11,6 +11,7 @@ import { platform, rootTarget, targets } from "../../core/src/targets.ts";
 import * as A from "../../../mods/analog/web/n3analog.ts";
 import { AdbDevice, adbDevices, connectDevice } from "./adb.ts";
 import { buildN3Analog, findNdk, ndkMissing } from "./build.ts";
+import { shows } from "./commands.ts";
 import { commands, DEV, ROOT, type Args, type Out } from "./registry.ts";
 
 const cfg = A.n3AnalogConfig;
@@ -246,5 +247,10 @@ const n3: Record<string, N3Run> = {
 
 for (const [name, run] of Object.entries(n3)) {
   const g3 = commands[name];
-  commands[name] = { ...g3, run: async (a, out) => { const dev = await n3Device(a); return dev ? run(a, out, dev) : g3.run(a, out); } };
+  commands[name] = { ...g3, run: async (a, out) => {
+    // looking for an N3 calls adb: what Goggles 3's command refuses before any device access is refused before it here too
+    if (name === "config") shows(a, "show-secrets");
+    const dev = await n3Device(a);
+    return dev ? run(a, out, dev) : g3.run(a, out);
+  } };
 }
