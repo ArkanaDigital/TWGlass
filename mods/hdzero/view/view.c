@@ -56,6 +56,7 @@
 #include "../guard.h"
 #include "scale.h"
 #include "picture.h"
+#include "retry.h"
 #include "decode.h"
 #include "../channel_conf.h"
 #include "../quickbar.h"
@@ -214,7 +215,7 @@ typedef struct {
     int      screen_ok;
     pthread_mutex_t screen_mu;
     int      freq_mhz;
-    hdz_band_t band;
+    int      band;                  /* -1 while Auto has not picked a decoder yet */
     hdz_frontend_t *fe;             /* of the current tune; on_live_frame runs on its worker */
     uint64_t shown_frames;
     uint64_t last_frame_us;
@@ -331,7 +332,7 @@ static void draw_status_screen(live_ctx_t *ctx, const char *headline, hud_color_
     hud_fill(Y, UV, W, H, S, px, py, 6, 408, edge);
     hud_text_c(Y, UV, W, H, S, ix, py + 42, 4, "HDZERO FPV", edge);
     snprintf(t, sizeof t, "%s   %d MHZ    %s", label, ctx->freq_mhz,
-             ctx->band == HDZ_BAND_NARROW ? "NARROW" : "WIDE");
+             ctx->band < 0 ? "AUTO" : ctx->band == HDZ_BAND_NARROW ? "NARROW" : "WIDE");
     hud_text(Y, W, H, S, ix + iw - hud_text_w(t, 3), py + 46, 3, t, 200);
     hud_fill(Y, UV, W, H, S, ix, py + 100, iw, 2, HUD_LINE);
     hud_text_c(Y, UV, W, H, S, ix, py + 140, 5, headline, tone);
@@ -1018,7 +1019,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
     __atomic_store_n(&g_show_osd, access(cfg_path, F_OK) == 0 ? set.osd : show_osd, __ATOMIC_RELAXED);
     __atomic_store_n(&g_diversity, access(cfg_path, F_OK) == 0 ? set.diversity : 1, __ATOMIC_RELAXED);
 
-    live_ctx_t lctx = { .freq_mhz = freq_mhz, .band = band };
+    live_ctx_t lctx = { .freq_mhz = freq_mhz, .band = band_sel };
     pthread_mutex_init(&lctx.screen_mu, NULL);
     int restore = 0, failed = 1;
     if (keys_start() < 0) goto out_screen;
@@ -1033,7 +1034,8 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
     pin_core(3);
 
     char detail[96];
-    snprintf(detail, sizeof detail, "%s %d MHz (%s)", hdz_ch_label(freq_mhz), freq_mhz, hdz_band_name(band));
+    snprintf(detail, sizeof detail, "%s %d MHz (%s)", hdz_ch_label(freq_mhz), freq_mhz,
+             auto_band ? "auto" : hdz_band_name(band));
     write_home_status("amber", "Starting", detail, "Start", 0);
 
     if (g_stop || !hdz_permitted(HDZ_READY)) goto out_screen;
@@ -1064,21 +1066,26 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
 
     int ch_idx = hdz_ch_index(freq_mhz);
     if (ch_idx < 0) ch_idx = 0;
-    int again = 0, retried_ring = 0;
+    hdz_retry again = HDZ_STAY;
+    int retried_ring = 0, ant = 2;
     int cur_gain = gain_db; /* kept over a new antenna: the AGC took seconds to come back up */
 
     failed = 0;
     while (!g_stop) {
+        if (lctx.freq_mhz != freq_mhz) {
+            again = HDZ_STAY;
+            retried_ring = 0;
+            if (auto_band) band = HDZ_BAND_WIDE;
+        }
         lctx.freq_mhz = freq_mhz;
         __atomic_store_n(&g_current, ch_idx, __ATOMIC_RELEASE);
         lctx.tuned_us = now_us();
         hud_update_state(0u, cur_gain, 2, 0, 0.0, ch_idx);
-        snprintf(detail, sizeof detail, "%s %d MHz (%s)", hdz_ch_label(freq_mhz), freq_mhz, hdz_band_name(band));
         if (!again) {
+            lctx.band = band_sel;
             draw_status_screen(&lctx, "TUNING", HUD_WHITE, NULL, NULL);
             cur_gain = gain_db;
         }
-        again = 0;
         radio_gain(cur_gain);
         if (radio_tune(freq_mhz) < 0) {
             failed = 1;
@@ -1089,8 +1096,14 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
         }
         const int cur_div = __atomic_load_n(&g_diversity, __ATOMIC_RELAXED);
         __atomic_store_n(&g_div_changed, 0, __ATOMIC_RELAXED);
-        int ant = 2;
-        if (auto_band || !cur_div) probe_channel(freq_mhz, auto_band, band, &ant, &band);
+        if (again == HDZ_ALTERNATE) {
+            /* A weak or ambiguous probe can keep picking the same wrong band.
+             * Try the other decoder directly on the current antenna. */
+            band = band == HDZ_BAND_WIDE ? HDZ_BAND_NARROW : HDZ_BAND_WIDE;
+        } else if (auto_band || !cur_div) {
+            probe_channel(freq_mhz, auto_band, band, &ant, &band);
+        }
+        again = HDZ_STAY;
         lctx.band = band;
         snprintf(detail, sizeof detail, "%s %d MHz (%s)", hdz_ch_label(freq_mhz), freq_mhz, hdz_band_name(band));
         const int eff_bw = (rf_bw == 20 || rf_bw == 27 || rf_bw == 270 || rf_bw == 30) ? rf_bw : (band == HDZ_BAND_WIDE ? 27 : 20);
@@ -1245,7 +1258,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 if (!retried_ring && rst.packed && rst.ring_lost * 4u > rst.packed) {
                     fprintf(stderr, "hdzero: high initial ring loss (%.0f%%), restarting stream\n",
                             rst.ring_lost * 100.0 / (double)(rst.packed + rst.ring_lost));
-                    again = 1;
+                    again = HDZ_RESTART;
                     retried_ring = 1;
                     radio_done();
                     break;
@@ -1336,6 +1349,12 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
             }
             if (have_ast) {
                 const int locked = ast.locked;
+                if (locked) locked_us = now;
+                else {
+                    const uint64_t last = __atomic_load_n(&lctx.last_frame_us, __ATOMIC_ACQUIRE);
+                    again = hdz_retry_after_loss(auto_band, now, locked_us, last);
+                    if (again) break;
+                }
                 const uint64_t agc_period = locked ? 1500000u : 150000u;
                 if ((last_peak >= 1850u && now - last_agc >= 100000u) || now - last_agc >= agc_period) {
                     last_agc = now;
@@ -1348,8 +1367,6 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                         ng = cur_gain + 6;
                     if (ng < RADIO_GAIN_MIN) ng = RADIO_GAIN_MIN;
                     if (ng > 35) ng = 35;
-                    if (locked) locked_us = now;
-                    else if (now - locked_us > 3000000u) { again = 1; break; }
                     if (ng != cur_gain) { cur_gain = ng; radio_gain(cur_gain); }
                 }
             }

@@ -2,7 +2,8 @@
 
 **Alpha, bench only.** This optional receiver targets DJI Goggles 3 (`zv902`) on
 firmware `01.00.1600`, build `38460`. [RAM bench tests](../../docs/safety.md#hdzero-fpv-on-goggles-3)
-confirmed CPU and DSP reception at 540p90 on L4. The first supported Lowband channel
+confirmed CPU and DSP reception at 540p90 on L4. We also confirmed 540p60
+Narrow on the installed CPU receiver. The first supported Lowband channel
 is L4 (5473 MHz). L1 through L3 are below the receiver range. Keep aircraft
 disarmed. Scanning and viewing interrupt the DJI video and control links.
 
@@ -31,7 +32,10 @@ all alpha mods and currently exceeds TWGlass's 3 MiB code budget.
 ## On the goggles
 
 1. Exit Analog first. In **Mods → HDZero FPV**, choose **Receiver** and **RF Band**.
-   CPU with Auto probes the selected channel. Sparrow2 DSP needs **Wide** or
+   Use **Narrow** for 540p60 and **Wide** for 540p90. This sets the
+   receiver bandwidth. Set the camera mode separately. CPU with Auto
+   probes the channel and tries the other bandwidth after three seconds
+   without lock or a new picture. Sparrow2 DSP needs **Wide** or
    **Narrow**, or a detection from **Search** in the current channel picker.
    A saved scan is for reference only. Reopen the channel picker after changing
    either setting. Use CPU for the cleaner picture. On our G3, **Sparrow2 DSP → Wide**
@@ -41,7 +45,8 @@ all alpha mods and currently exceeds TWGlass's 3 MiB code budget.
    or push **Right** for the channel grid. Select a channel and press **OK**.
    A search uses the CPU receiver with either setting.
 3. Push **Up** over live video for the quick bar. Move **Left/Right** between
-   controls and **Up/Down** to change band or channel. Press **OK** to tune
+   controls and **Up/Down** to change the channel group (such as L or R)
+   or channel number. Press **OK** to tune
    or **Back** to cancel. **Exit HDZero** and **Search** each need a second
    **OK** within five seconds. The bar closes after ten seconds of inactivity.
 4. **Back** cancels a search or exits live video when the bar is closed.

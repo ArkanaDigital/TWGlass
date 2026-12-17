@@ -3,6 +3,7 @@
 #include <sys/wait.h>
 #include "../guard.h"
 #include "../launch.h"
+#include "../view/retry.h"
 
 static void bands(void)
 {
@@ -25,6 +26,17 @@ static void bands(void)
     char cpu[] = "engine=CPU\nband=Wide\n";
     cfg = hdz_config(cpu);
     assert(!cfg.dsp && !strcmp(hdz_tune_band(cfg, 1, 1), "wide"));
+
+    /* A silent manual tune restarts on its own band. Auto tries the other
+     * decoder only after both lock and the last displayed picture are stale. */
+    const uint64_t start = 10000000u, due = start + 3000000u;
+    assert(hdz_retry_after_loss(0, due, start, 0) == HDZ_RESTART);
+    assert(hdz_retry_after_loss(1, due-1, start, 0) == HDZ_STAY);
+    assert(hdz_retry_after_loss(1, due, start, 0) == HDZ_ALTERNATE);
+    assert(hdz_retry_after_loss(1, due, start+1, 0) == HDZ_STAY);
+    assert(hdz_retry_after_loss(1, due, start, start+1) == HDZ_STAY);
+    assert(hdz_retry_after_loss(1, due, start, due+1) == HDZ_STAY);
+    assert(hdz_retry_after_loss(1, due+1, start, start+1) == HDZ_ALTERNATE);
 }
 
 static void permit(void)

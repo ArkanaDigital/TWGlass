@@ -59,6 +59,13 @@ reported 90 frames/s and the viewer submitted about 72 frames/s. Newer
 frames replaced intermediate frames before submission. The HUD showed a
 left OLED warm warning at 46–47 °C during the bench session.
 
+On 2026-12-17 the G3 running `0.3.0-hdzero-tile` with CPU and **RF Band →
+Narrow** locked on L4 at 5473 MHz. The operator confirmed a live 540p60
+picture. One receiver report showed 471 pictures decoded and 467 submitted
+to the display. The installed Select Aircraft bitmap matched the package and
+the menu reported adding the HDZERO row. Its appearance still needs visual
+review. The later CPU Auto retry on the other bandwidth has host tests only.
+
 ### HDZero 0.3.0 picture timing and DSP startup
 
 We compared two RAM builds on the same G3 with L4, 540p90 Wide, CPU diversity,
