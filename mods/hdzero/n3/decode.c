@@ -8,12 +8,14 @@
 #include <inttypes.h>
 #include <math.h>
 #include <poll.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 #include "decode.h"
@@ -54,6 +56,107 @@ typedef struct {
     uint64_t deadline, next, last_picture;
     int busy, stream, panel;
 } result_t;
+
+// The kernel's totals per thread: time on a CPU and time runnable without one.
+// They tell a decoder that needs more CPU from one kept off the cores.
+enum { READER, TRACKER, ROTATOR, EQUALIZER, PRESENTER, ROLES };
+static uint64_t thread_ns[ROLES][2];
+static int frontend_tid[2];
+
+static int own_tid(void) {
+#ifdef __linux__
+    return (int)syscall(SYS_gettid);
+#else
+    return 0;
+#endif
+}
+
+// Each role is added by one thread at a time and read after that thread ended.
+static void thread_cost(int role, int tid) {
+    char path[48], line[64], *waited;
+    snprintf(path, sizeof path, "/proc/self/task/%d/schedstat", tid);
+    FILE *f = tid ? fopen(path, "r") : NULL;
+    if (!f) return;
+    if (fgets(line, sizeof line, f)) {
+        thread_ns[role][0] += strtoull(line, &waited, 10);
+        thread_ns[role][1] += strtoull(waited, NULL, 10);
+    }
+    fclose(f);
+}
+
+// As on G3 the sample path runs ahead of the goggles' other programs and the
+// pictures do not: short of CPU, show fewer frames instead of losing samples.
+// At nice -15 each thread waited about as long for a CPU as it ran (N3 bench
+// 2026-12-18, docs/safety.md). N3's kernel ends a real-time thread that runs
+// about 950 ms of a second, so each role keeps Analog's budget
+// (s2_sdr_daemon.c): SCHED_FIFO 2, below the radio's USB reader, until it has
+// used 700 ms of a second, then nice -15 for the rest of that second.
+typedef struct { uint64_t from, used, last, next; int on; } budget_t;
+// A role has one thread at a time and keeps its budget across restarts.
+static budget_t budgets[ROLES];
+static _Thread_local budget_t *budget;
+static int realtime;
+static unsigned over_budget;
+
+static uint64_t thread_cpu_us(void) {
+    struct timespec ts = {0};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+}
+
+static void sample_path(int role) {
+    if (!realtime) return;
+    // A thread started by a real-time one begins at nice 0 (SCHED_RESET_ON_FORK).
+    setpriority(PRIO_PROCESS, 0, -15);
+#ifdef __linux__
+    // G3's layout: the frontend pins its rotator to core 3 and its equalizer
+    // to core 2, and core 0 stays free for DJI's services and the pictures.
+    // Unpinned, N3 showed 345 pictures in 8 s instead of 372 (bench 2026-12-18).
+    if (role <= TRACKER) {
+        cpu_set_t cs;
+        CPU_ZERO(&cs);
+        CPU_SET(role == TRACKER ? 1 : 3, &cs);
+        sched_setaffinity(0, sizeof cs, &cs);
+    }
+#endif
+    budget = &budgets[role];
+    budget->last = thread_cpu_us();
+    budget->on = 0;
+    budget->next = 0;
+}
+
+// Called from every loop of the sample path, the frontend's two included.
+void hdz_n3_tick(void) {
+    budget_t *b = budget;
+    if (!b) return;
+    uint64_t now = hdz_mono_us();
+    if (now < b->next) return;
+    b->next = now + 50000u;
+    uint64_t cpu = thread_cpu_us();
+    b->used += cpu - b->last;
+    b->last = cpu;
+    if (now - b->from >= 1000000u) {
+        b->from = now;
+        b->used = 0;
+    }
+    int on = b->used <= 700000u;
+    if (on == b->on) return;
+#ifdef __linux__
+    struct sched_param sp = { .sched_priority = on ? 2 : 0 };
+    // Without the right to do this the thread stays at nice -15.
+    if (sched_setscheduler(0, (on ? SCHED_FIFO : SCHED_OTHER) | SCHED_RESET_ON_FORK, &sp)) return;
+    b->on = on;
+    if (!on) __atomic_fetch_add(&over_budget, 1, __ATOMIC_RELAXED);
+#endif
+}
+
+// Called by the frontend's two threads as they start (hdzero.ts), with G3's
+// core number: 3 for the rotator, 2 for the equalizer. The first tick raises
+// the thread, after the frontend's own check for a priority to raise to 6.
+void hdz_n3_thread(int core) {
+    __atomic_store_n(&frontend_tid[core == 2], own_tid(), __ATOMIC_RELAXED);
+    sample_path(core == 2 ? EQUALIZER : ROTATOR);
+}
 
 static int continuous, requested_stop, disconnected;
 static int finished(const result_t *r) {
@@ -145,6 +248,7 @@ static void *show_pictures(void *ctx) {
         pthread_cond_signal(&p->cv);
     }
     pthread_mutex_unlock(&p->mu);
+    thread_cost(PRESENTER, own_tid());
     return NULL;
 }
 
@@ -176,18 +280,21 @@ typedef struct {
 
 static void *track_iq(void *ctx) {
     iq_pipe_t *p = ctx;
+    sample_path(TRACKER);
     pthread_mutex_lock(&p->mu);
     for (;;) {
         while (p->rd == p->wr && !p->done) pthread_cond_wait(&p->cv, &p->mu);
         if (p->rd == p->wr) break;
         unsigned i = p->rd % IQ_SLOTS;
         pthread_mutex_unlock(&p->mu);
+        hdz_n3_tick();
         hdz_frontend_push_resampled(p->fe, p->slots[i].data, p->slots[i].count, picture, p->result);
         pthread_mutex_lock(&p->mu);
         ++p->rd;
         pthread_cond_signal(&p->cv);
     }
     pthread_mutex_unlock(&p->mu);
+    thread_cost(TRACKER, own_tid());
     return NULL;
 }
 
@@ -241,6 +348,7 @@ static int replay_iq(FILE *in, size_t remaining, format_t fmt, unsigned rate, hd
         queued >= (int)(HDZ_WIRE_TOTAL / 4u))
         trim = ((unsigned)queued - HDZ_PAIRS) / HDZ_PACKET_BYTES;
     while (remaining && !finished(r)) {
+        hdz_n3_tick();
         if (fmt == IQP && !h.n) {
             uint16_t next = h.seq + 1u;
             unsigned antenna = IQP_FMT_ANT(h.fmt);
@@ -379,7 +487,12 @@ static int replay(FILE *in, size_t bytes, format_t fmt, unsigned rate, hdz_band_
         if (!fe) return -1;
         if (fmt != SYMBOLS) hdz_frontend_start_thread(fe);
         rc = fmt == SYMBOLS ? replay_symbols(in, bytes, fe, r) : replay_iq(in, bytes, fmt, rate, band, fe, r, &resume);
-        if (fmt != SYMBOLS) hdz_frontend_drain(fe);
+        if (fmt != SYMBOLS) {
+            hdz_frontend_drain(fe);
+            // Both threads idle here until destroy joins them.
+            for (int i = 0; i < 2; ++i)
+                thread_cost(ROTATOR + i, __atomic_exchange_n(&frontend_tid[i], 0, __ATOMIC_RELAXED));
+        }
         if (status) {
             hdz_status_t current;
             hdz_frontend_status(fe, &current);
@@ -613,7 +726,7 @@ int main(int argc, char **argv) {
     hdz_status_t status = {0};
     // DJI's services keep the N3's four cores busy. At nice 0 the decoder fell
     // behind the sample clock in some sessions and never caught up (bench
-    // 2026-12-17); the threads started below inherit the level Analog uses.
+    // 2026-12-17); the picture threads started below inherit the level Analog uses.
     if (live || onboard) setpriority(PRIO_PROCESS, 0, -15);
     decoder_start(&r.worker);
     static picture_pipe_t pictures = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
@@ -622,6 +735,9 @@ int main(int argc, char **argv) {
         r.pictures = &pictures;
         if (pthread_create(&presenter, NULL, show_pictures, &r)) r.pictures = NULL;
     }
+    // Only with a picture thread: otherwise the equalizer would decode pictures in real time too.
+    realtime = (live || onboard) && r.pictures;
+    sample_path(READER);
     double start = now_ms();
     if (stream && !continuous && !onboard && fmt == IQP) r.deadline = hdz_mono_us() + N3_BENCH_MS * 1000u;
     int invalid = replay(in, bytes, fmt, rate, band, &r, &status);
@@ -684,13 +800,25 @@ int main(int argc, char **argv) {
                ",\"published\":%u,\"resets\":%u,\"packets\":%u,\"gaps\":%u,\"discarded\":%u"
                ",\"partial\":%u,\"replaced\":%" PRIu64 ",\"locked\":%s,\"evm_db\":%s"
                "%s%s,\"cp\":%.4f,\"pilots\":%.4f,\"input_ms\":%.3f,\"decode_ms\":%.3f"
-               ",\"track_us\":%" PRIu64 ",\"rot_us\":%" PRIu64 ",\"eq_us\":%" PRIu64 ",\"wait_us\":%" PRIu64 "}\n",
+               ",\"track_us\":%" PRIu64 ",\"rot_us\":%" PRIu64 ",\"eq_us\":%" PRIu64 ",\"wait_us\":%" PRIu64,
                r.first.w, r.first.h, r.frames ? r.first.name : "", r.frames, status.dropped, r.published, r.resets,
                r.packets, r.gaps, r.discarded, r.partial, r.replaced, status.locked ? "true" : "false", evm,
                live ? ",\"engine\":\"CPU\",\"band\":\"Narrow\",\"picture_fresh\":" : "",
                !live ? "" : fresh ? "true" : "false",
                isfinite(status.acq_cp) ? status.acq_cp : 0, isfinite(status.acq_pil) ? status.acq_pil : 0,
                input_ms, elapsed, status.track_us, status.rot_us, status.eq_us, status.wait_us);
+        // [on a CPU, waiting for one] in ms. cpu_ms covers the process, row helper included.
+        // over_budget counts the seconds a sample thread ended at nice -15.
+        static const char *const roles[ROLES] = { "reader", "tracker", "rotator", "equalizer", "presenter" };
+        struct timespec cpu = {0};
+        clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cpu);
+        thread_cost(READER, own_tid());
+        printf(",\"cpu_ms\":%" PRIu64 ",\"over_budget\":%u,\"thread_ms\":{",
+               (uint64_t)cpu.tv_sec * 1000u + (uint64_t)cpu.tv_nsec / 1000000u, over_budget);
+        for (int i = 0; i < ROLES; ++i)
+            printf("%s\"%s\":[%" PRIu64 ",%" PRIu64 "]", i ? "," : "", roles[i],
+                   thread_ns[i][0] / 1000000u, thread_ns[i][1] / 1000000u);
+        puts("}}");
     }
     free(r.preview);
     return rc;
