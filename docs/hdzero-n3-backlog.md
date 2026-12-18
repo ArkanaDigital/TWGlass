@@ -40,7 +40,9 @@ picture is found: the N3 receive path that the Analog set-up leaves passes
 stream shows it. A third of the carriers never reach the decoder, so no
 change to the decoder can give a clean picture.
 [Continue here](#work-in-order) with the wider receive path. The sample
-level, the 0.5 MHz offset and CPU time are ruled out.
+level, the 0.5 MHz offset and CPU time are ruled out. A way to a 20 MHz
+path is found: the radio's second scan slot. It still needs the add-on to
+halve the sample rate before a picture can be tried.
 
 **On this N3.** The installed receiver is the site bundle of `ebf5077`
 with this branch's `s2_sdr_daemon` and test decoder. The radio's files are
@@ -139,14 +141,43 @@ binaries are outside Git. The pinned receiver source archive is in `third_party/
   four receivers. `n3_ab_keep2` stops tunes from taking. `n3_ab_profile1`
   changes neither rate nor width. Do not repeat these.
 
-  Next: find in the radio's own program what a 20 MHz first slot needs.
-  G3's receiver names the words it uses there: the rate per bandwidth code
-  (30,720,000 next to 61,440,000 and 15,360,000), the receiver count at
-  20 MHz and the search hold. The same values should mark the same places
-  in the N3 program, which the add-on's register read can fetch during a
-  session. If the first slot cannot do 20 MHz, the route is G3's other
-  receiver, which demodulates in the radio. A wide stream needs a 2:1
-  reduction in the add-on, which has about 700 bytes of room left.
+  **Found on 18 December: the second slot does 20 MHz.** After a normal
+  tune, let the search change to its second slot once and hold it there.
+  The stream then runs at 30.72 MS/s and is flat to ±9.6 MHz, with
+  receivers 2 and 3 running. The [record](safety.md#n3-hdzero-continuous-receiver)
+  has the measurement. The trial changed two words of the search routine
+  through the add-on's register write and put them back after 0.7 s:
+  - 0x73029da4, stock `f0f1fbb0`: the slot the search wants, from its tick
+    counter. `bf002001` makes it the second slot.
+  - 0x73029db0, held `7320e050`, stock `7320d040`: the set-up's search
+    hold. The stock word lets the search change slot.
+  Both words are checked before the change. The daemon's request for
+  20 MHz already sets the second slot's code, and the tune writes the
+  channel to both slots.
+
+  Still to do, in order:
+  1. Put that step into `hdz_live` after the tune, with the checks, and
+     confirm the stock words by reading them once more after the session.
+  2. Halve the rate in the add-on's HDZero packet path
+     ([radio_iqp.h](../mods/hdzero/n3/radio_iqp.h), `run_iq_field_fm` in
+     s2_ap_hook.c): every second sample, 16 bytes of ring for each sample
+     sent, and the peak scan at the same step. The decoder then still gets
+     15.36 MS/s and nothing behind the add-on changes. Dropping samples
+     without a filter folds only noise from 7.7 to 9.6 MHz. The add-on has
+     about 700 bytes of room, and this changes one of the radio's files,
+     so build it in CI and test that bundle.
+  3. Record with the VTX on L4: the Narrow signal must show from -7.9 to
+     +6.9 MHz. Then check lock, EVM and pictures.
+  4. Check the level. Noise read an RMS of 89 counts on the second slot
+     against 3.5 on the first, so the gain differs there.
+
+  How the radio's program was read, for the next question about it: the
+  search routine and the scan words through the add-on's register read
+  during a session (addresses from 0x73018000 and 0x71200000 up). The main
+  program below 0x71200000 must not be read that way while the radio runs.
+  Read it through the loader's console during set-up, `dw <address>
+  <bytes>`, after the stock images are staged. The stock image files on
+  the goggles cannot be read as they are.
 - [ ] **Make the tune take.** After about half of the set-ups the radio
   ignores every tune request for 16 to more than 33 s, then takes the next
   one. On 18 December that cost three onboard starts 10, 7 and all 12

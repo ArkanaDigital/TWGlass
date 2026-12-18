@@ -651,8 +651,37 @@ daemon's request for 20 MHz changes byte 2 of that word and nothing else.
 
 After every trial the receiver requested DJI mode, the status read idle
 DJI O4, the option files were removed and the committed build was
-installed again. None of these settings widens the path. What sets the
-bandwidth of the first scan slot in the radio's own program is not known.
+installed again. None of these settings widens the path.
+
+**Twenty megahertz on the second scan slot, 2026-12-18.** To see why, the
+part of the radio's program that runs the channel search was read through
+the add-on's register read during a session, and two ranges of its main
+program through the loader's console during set-up, with a trial copy of
+the set-up script. None of these copies is in Git. A first attempt read
+the main program through the add-on while the radio ran. That stopped the
+radio, as the note at the daemon's `readmem` command warns. The reset to
+DJI mode brought it back.
+
+- The search alternates between its two slots every 480 counts of its timer and steps a
+  gain index three times in each. The set-up's search hold freezes both,
+  on the first slot. `n3_ab_profile1` forces that gain index and
+  `n3_ab_keep2` changes a state byte of the receive windows. Neither
+  concerns the bandwidth.
+- The main program maps the bandwidth code to the sample rate as on G3:
+  4 gives 15.36 MS/s and 5 gives 30.72 MS/s.
+
+In the trial the daemon tuned as usual, then let the search go to its
+second slot once and held it there: two words of the search routine
+changed for 0.7 s and put back, in RAM only. Receivers 2 and 3 kept
+running. In the next 8 s the add-on delivered 20,160 packets, where
+15.36 MS/s yields 15,040 at most, and reported 2,153 ring overruns: the
+radio filled the ring faster than the add-on read it. The recording is
+flat within 2 dB from -9.6 to +9.6 MHz at 30.72 MS/s and 20 dB down from
+±10.5 MHz. So the second slot gives a 20 MHz path on L4. The recording
+held wideband noise at an RMS of 89 counts and no HDZero-shaped signal;
+whether the transmitter was on is not known. A picture through this path
+is not shown yet: the add-on must first halve the rate. After the trial
+the status read idle DJI O4 and the committed build was installed again.
 
 A Linux test substituted a synthetic IQ44 sender for the radio and ran the
 standalone decoder through its private pipe. A new 540p60 frame reached
