@@ -115,6 +115,21 @@ binaries are outside Git. The pinned receiver source archive is in `third_party/
   Start from the goggles and read the decoder's report in
   `sdr-daemon.log` after the stop. Have the operator say what the panel
   showed. Keep raw captures, identifiers and private logs out of Git.
+- [ ] **Make the tune take.** After about half of the set-ups the radio
+  ignores every tune request for 16 to more than 33 s, then takes the next
+  one. On 18 December that cost three onboard starts 10, 7 and all 12
+  requests; the last ended the session before any sample. When the first
+  request takes, the first sample arrives about 31 s after the start.
+  Tried on the bench without effect and removed again: setting 10 MHz and
+  20 MHz again before each retry, and a tune to a channel 37 MHz away at
+  10 MHz first. The loop in
+  [s2_sdr_daemon.c](../mods/analog/n3/analog-n3/sdr/s2_sdr_daemon.c)
+  (`hdz_live`) now retries 24 times, so a slow radio makes a slow start
+  instead of a failed one. Still open: what the radio does in that time.
+  Read its channel register between requests without tuning again, to see
+  whether it takes the first request late or needs a new one. Test with
+  `./tg dev n3-hdzero --live --bench --json`, which needs no VTX to show
+  the tune attempts in `sdr-daemon.log`.
 - [x] **Check the 0.5 MHz offset.** Measured: `carrier_hz` was -497.5 kHz.
   `out/n3/hdzero-540p60-test.cs16` rotated by that offset, packed with
   [pack.c](../mods/hdzero/n3/pack.c) and replayed on the N3

@@ -454,8 +454,8 @@ saw no motion. The next reader drops queued whole packets after a reset
 when at least a quarter epoch is waiting. Replay without the panel on
 this build took 288 ms for the same 250 ms sequence. The test runs show
 variable CPU headroom. The receiver retries tuning immediately
-after a miss, then at three-second intervals up to 12 attempts within
-the existing setup deadline. The [USB diagnostics](../mods/hdzero/README.md#n3-live-receiver-bench-test)
+after a miss, then at three-second intervals up to 24 attempts (12 until
+2026-12-18) within the existing setup deadline. The [USB diagnostics](../mods/hdzero/README.md#n3-live-receiver-bench-test)
 still stage a temporary decoder, need USB through the restore check and
 verify the original channel.
 
@@ -586,6 +586,32 @@ the N3, had overflowed twice; four repeats did not.
 Not tested: the status screen with the radio and a transmitter, the exit
 controls over it, a gap while a picture is held, and the daemon's own
 request for four epochs.
+
+**L4 start with that build, 2026-12-18.** The operator started the onboard
+receiver once. None of the 12 tune requests reached L4. The receiver
+logged the failed tune, the decoder ended without input and the receiver
+requested DJI mode. No sample reached the decoder, so no status screen
+appeared. In the three onboard starts of this day 27 of 29 tune requests
+missed.
+
+**Tune after set-up, six bench runs, 2026-12-18.** With the operator's
+go-ahead the CLI ran six eight-second sessions (`--live --bench`) with
+trial builds of the daemon. In four the first tune request took, and the
+run ended 39 to 47 s after its start: about 31 s to the first sample. In
+two the radio ignored every request for about 20 to 30 s and then took
+the next one. Neither remedy tried in those two changed that: setting
+10 MHz and 20 MHz again before each retry (eight requests ignored), and
+tuning to a channel 37 MHz away at 10 MHz first (six ignored). Both are
+removed again. The retry limit is now 24, which reaches about to the
+set-up deadline. Why the radio ignores tunes after some set-ups is not
+known.
+
+In all six the daemon got its four-epoch pipe and skipped no packet. The
+radio reported one ring gap in at least three runs. The decoder locked in
+the first run only, with 9 pictures in 8 s; the transmitter seems to have
+been off afterwards. In those runs about half of the packets had scale 0
+and half scale 3, a peak of 41 to 80 counts, and the samples spread over
+0.8 of a 4-bit step. The level with the transmitter on is not measured yet.
 
 A Linux test substituted a synthetic IQ44 sender for the radio and ran the
 standalone decoder through its private pipe. A new 540p60 frame reached
