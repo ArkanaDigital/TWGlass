@@ -2775,13 +2775,17 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
     uint32_t fill_pending = 0u, fill_at_total = 0u;
     /* snap above 6 ms + 4096 samples (latency cap), never past the 2.1 ms lap margin */
     uint32_t snap_at = snap_bytes + (4096u << samp_shift);
-    uint32_t lap_margin = 32768u << samp_shift;
+    /* HDZero at 30.72 MSPS: the 512 KiB ring holds 2.13 ms and each watchdog yield costs up to 1 ms.
+     * With the usual snap point (1.13 ms there) the ring overran at 292 of about 320 yields in 8 s
+     * (N3 bench 2026-12-18), so let the backlog run to the lap margin, as the CP path does. */
+    uint32_t lap_margin = ((iqp & half_rate) ? 8192u : 32768u) << samp_shift;
 #if !defined(TARGET_G3_1400) && defined(ENABLE_CP_OFFLOAD)
     if (use_cp && lap_margin > (ring_len >> 1)) lap_margin = ring_len >> 1;
     /* CP: the 1 ms yields and TX preemption put m7lag at ~1 ms; snapping at 1.27 ms dropped samples on
      * every yield. Let the backlog run to the lap margin before snapping. */
     if (use_cp && ring_len > lap_margin) snap_at = ring_len - lap_margin;
 #endif
+    if ((iqp & half_rate) && ring_len > lap_margin) snap_at = ring_len - lap_margin;
     if (ring_len > lap_margin && snap_at > ring_len - lap_margin) snap_at = ring_len - lap_margin;
     int32_t  off_env = 0;
     int      off_env_ok = 0;
@@ -2948,7 +2952,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
 #endif
         } else if (dma_frozen) {
             if (avail_samps < unit_samps) break;
-        } else if (!capped && avail_samps < (iqp ? tx_target : 512u) && avail_samps < rem_samps) {
+        } else if (!capped && avail_samps < (iqp ? tx_target << half_rate : 512u) && avail_samps < rem_samps) {
             if (++stalls >= 512u) {
                 uint32_t now_tk = XTASK_GET_TICK();
                 if (!stalling) {
@@ -2978,7 +2982,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
         } else {
         take = avail_samps;
         if (take > rem_samps) take = rem_samps;
-        uint32_t max_take = use_dsp ? DSP_MAX_CHUNK : (full_rate ? 8192u : 8184u);
+        uint32_t max_take = use_dsp ? DSP_MAX_CHUNK : (full_rate ? 8192u << (iqp & half_rate) : 8184u);
         if (take > max_take) take = max_take;
         {
             uint32_t slot_rem_out = tx_target - tx_fill;
@@ -3014,8 +3018,11 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
         uint32_t n_out   = half_rate ? (take >> 1) : (full_rate ? take : ((take / 3u) << 1));
 #ifdef N3_HDZERO_IQP
         if (iqp) {
-            hdz_radio_packet(out_ptr32, hdz_seq++, chunk_src, take, (const uint32_t *)(uintptr_t)ring_base);
-            take = n_out = HDZ_PAIRS;
+            /* half_rate: the ring runs at 30.72 MSPS (second scan slot), two samples per pair sent */
+            hdz_radio_packet_at(out_ptr32, hdz_seq++, chunk_src, take >> half_rate,
+                                (const uint32_t *)(uintptr_t)ring_base, half_rate);
+            n_out = HDZ_PAIRS;
+            take = HDZ_PAIRS << half_rate;
         } else
 #endif
         if (fill_n) {
@@ -3896,13 +3903,14 @@ static void odji_sdr_task(void *arg)
         }
 #ifdef N3_HDZERO_IQP
         case CMD_HDZ_IQP:
-            if (req->a0 != HDZ_WIRE_TOTAL || req->a1 || req->a2 || req->a3) {
+            if (req->a0 != HDZ_WIRE_TOTAL || req->a1 > 1u || req->a2 || req->a3) {
                 send_rsp(opened, CMD_HDZ_IQP, 1u, NULL, 0u);
                 break;
             }
             /* Fixed ANT2, 15.36 MS/s, warm receive ring, 24 KiB USB requests (4096): the pair that
              * streamed without a gap on the N3 bench (2026-12-17). 2 KiB requests were not re-tested. */
-            run_iq_field_fm(opened, HDZ_WIRE_TOTAL, 0u, 0u, HDZ_RX_FLAG | 65536u | 8u | 4096u);
+            /* a1 = 1: the radio is on its second scan slot, 30.72 MSPS in the ring (flag 32768) */
+            run_iq_field_fm(opened, HDZ_WIRE_TOTAL, 0u, 0u, HDZ_RX_FLAG | 65536u | 8u | 4096u | (req->a1 ? 32768u : 0u));
             break;
 #endif
         case CMD_IQ_FIELD_FM: {
