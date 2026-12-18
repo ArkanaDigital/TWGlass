@@ -21,6 +21,7 @@
 #include "decode.h"
 #include "display.h"
 #include "hdz_frontend.h"
+#include "hdz_hud.h"
 #include "iq_pack.h"
 #include "picture.h"
 #include "probe.h"
@@ -49,7 +50,9 @@ typedef struct {
     picture_pipe_t *pictures;
     uint8_t *preview;
     hdz_mode_t first;
-    unsigned frames, published, resets, packets, gaps, discarded, partial, shifts;
+    unsigned frames, published, resets, packets, gaps, discarded, partial, notices, counted;
+    unsigned scale[IQP_SHIFT_MAX_IQ44 + 1], levels;
+    double level[2];
     uint64_t replaced;
     size_t pairs;
     hdz_n3_display_t display;
@@ -180,7 +183,9 @@ static int controller_gone(uint64_t now) {
 
 // Only the owner of the display may close it.
 static void release_picture(result_t *r) {
-    r->published += r->display.seq;
+    // The display also counted the status screens, which are not pictures.
+    r->published += r->display.seq - (r->notices - r->counted);
+    r->counted = r->notices;
     if (hdz_n3_close(&r->display)) __atomic_store_n(&r->busy, 4, __ATOMIC_RELAXED);
     __atomic_store_n(&r->last_picture, 0, __ATOMIC_RELAXED);
 }
@@ -230,19 +235,66 @@ static void picture(void *ctx, const uint8_t *cells, size_t n, const hdz_mode_t 
     pthread_mutex_unlock(&p->mu);
 }
 
+// G3's status screen at N3's 720 x 536, for the time without a picture.
+// DJI's wallpaper would show through otherwise (N3 live run 2026-12-18).
+static void notice(result_t *r) {
+#define MHZ_(x) #x
+#define MHZ(x) MHZ_(x)
+    enum { W = 720, H = 536, PX = 60, PY = 128, PW = 600, PH = 280, IX = PX + 28, IW = PW - 56 };
+    static const char channel[] = MHZ(N3_CHANNEL_MHZ) " MHZ   NARROW";
+    if (finished(r)) return;
+    uint8_t *y = scratch, *uv = scratch + W * H;
+    const hud_color_t edge = { 190, 92, 150 };
+    const int lost = r->frames != 0;
+    hud_fill(y, uv, W, H, W, 0, 0, W, H, (hud_color_t){ 27, 132, 126 });
+    hud_fill(y, uv, W, H, W, PX, PY, PW, PH, (hud_color_t){ 44, 136, 122 });
+    hud_fill(y, uv, W, H, W, PX, PY, 4, PH, edge);
+    hud_text_c(y, uv, W, H, W, IX, PY + 28, 3, "HDZERO FPV", edge);
+    hud_text(y, W, H, W, IX + IW - hud_text_w(channel, 2), PY + 32, 2, channel, 200);
+    hud_fill(y, uv, W, H, W, IX, PY + 72, IW, 2, HUD_LINE);
+    hud_text_c(y, uv, W, H, W, IX, PY + 104, 4, lost ? "PICTURE LOST" : "SEARCHING", lost ? HUD_RED : HUD_AMBER);
+    hud_text(y, W, H, W, IX, PY + 160, 2, lost ? "CHECK VTX CHANNEL AND POWER" : "SET THE VTX TO 540P60 NARROW", 200);
+    hud_fill(y, uv, W, H, W, IX, PY + 208, IW, 2, HUD_LINE);
+    hud_text(y, W, H, W, IX, PY + 232, 2, "BACK  EXIT", 175);
+    __atomic_store_n(&r->busy, hdz_n3_frame(&r->display, scratch, W, H), __ATOMIC_RELAXED);
+    if (!r->busy) ++r->notices;
+    __atomic_store_n(&r->last_picture, 0, __ATOMIC_RELAXED);
+#undef MHZ
+#undef MHZ_
+}
+
+// The picture thread keeps the panel for the whole stream. As on G3 the last
+// picture stays for N3_HOLD_MS, then the status screen replaces it, so a
+// frozen picture never passes for live video for longer.
 static void *show_pictures(void *ctx) {
     result_t *r = ctx;
     picture_pipe_t *p = r->pictures;
+    int noticed = 0;
     pthread_mutex_lock(&p->mu);
     for (;;) {
-        while (!p->queue.pending && !p->stop) pthread_cond_wait(&p->cv, &p->mu);
-        if (!p->queue.pending) break; // On clean EOF, finish the last picture.
-        unsigned i = picture_take(&p->queue);
+        int lost = 0;
+        while (!p->queue.pending && !p->stop && !lost) {
+            // No picture yet counts as lost: the stream starts on the status screen.
+            uint64_t now = hdz_mono_us(), until = __atomic_load_n(&r->last_picture, __ATOMIC_RELAXED) + N3_HOLD_MS * 1000u;
+            if (noticed) pthread_cond_wait(&p->cv, &p->mu);
+            else if (now >= until) lost = 1;
+            else {
+                struct timespec t;
+                clock_gettime(CLOCK_REALTIME, &t);
+                uint64_t ns = (uint64_t)t.tv_nsec + (until - now) * 1000u;
+                t.tv_sec += ns / 1000000000u;
+                t.tv_nsec = ns % 1000000000u;
+                pthread_cond_timedwait(&p->cv, &p->mu, &t);
+            }
+        }
+        if (!p->queue.pending && (p->stop || !lost)) break; // On clean EOF, finish the last picture.
+        unsigned i = p->queue.pending ? picture_take(&p->queue) : PIC_SLOTS;
         p->active = 1;
         pthread_mutex_unlock(&p->mu);
-        render(r, p->slot[i].cells, &p->slot[i].mode, p->slot[i].ready);
-        // Under sustained load the reader may never see an idle worker.
-        if (stale(r->last_picture)) release_picture(r);
+        if (i == PIC_SLOTS) notice(r);
+        else render(r, p->slot[i].cells, &p->slot[i].mode, p->slot[i].ready);
+        // A picture that came too late to show leaves the panel as it was.
+        noticed = i == PIC_SLOTS || (noticed && !__atomic_load_n(&r->last_picture, __ATOMIC_RELAXED));
         pthread_mutex_lock(&p->mu);
         p->active = 0;
         pthread_cond_signal(&p->cv);
@@ -252,17 +304,16 @@ static void *show_pictures(void *ctx) {
     return NULL;
 }
 
-// A gap invalidates all pending work. Never let a late picture reopen the
-// presenter after release. The frontend has drained before we get here.
+// A gap invalidates all pending work. The frontend has drained before we
+// get here. The picture thread keeps the panel and its hold; without one,
+// never let a late picture reopen the presenter after release.
 static void reset_picture(result_t *r) {
     picture_pipe_t *p = r->pictures;
-    if (p) {
-        pthread_mutex_lock(&p->mu);
-        p->queue.pending = 0;
-        while (p->active) pthread_cond_wait(&p->cv, &p->mu);
-        pthread_mutex_unlock(&p->mu);
-    }
-    release_picture(r);
+    if (!p) { release_picture(r); return; }
+    pthread_mutex_lock(&p->mu);
+    p->queue.pending = 0;
+    while (p->active) pthread_cond_wait(&p->cv, &p->mu);
+    pthread_mutex_unlock(&p->mu);
 }
 
 // Each N3 packet spans 0.53 ms. Keep draining the radio while the tracker
@@ -296,6 +347,23 @@ static void *track_iq(void *ctx) {
     pthread_mutex_unlock(&p->mu);
     thread_cost(TRACKER, own_tid());
     return NULL;
+}
+
+// How much of the 4-bit range the radio's samples use: their spread and their
+// offset, in steps. A spread under one step leaves the picture one or two levels.
+static void level(result_t *r, const uint8_t *iq, size_t n) {
+    long si = 0, sq = 0, ss = 0, m = 0;
+    for (size_t k = 0; k < n; k += 8, ++m) {
+        int i = 2 * ((int8_t)iq[k] >> 4) + 1, q = 2 * ((int8_t)(iq[k] << 4) >> 4) + 1; // half steps
+        si += i;
+        sq += q;
+        ss += i * i + q * q;
+    }
+    if (!m) return;
+    double mi = (double)si / m, mq = (double)sq / m, var = (double)ss / m - mi * mi - mq * mq;
+    r->level[0] += sqrt(var > 0 ? var / 2 : 0) / 2;
+    r->level[1] += sqrt(mi * mi + mq * mq) / 2;
+    ++r->levels;
 }
 
 // A disconnected producer must release the panel even if it stops halfway
@@ -363,7 +431,7 @@ static int replay_iq(FILE *in, size_t remaining, format_t fmt, unsigned rate, hd
                 break;
             }
             remaining -= sizeof h;
-            r->shifts |= 1u << h.shift;
+            ++r->scale[h.shift];
             int gap = h.lost || (h.fmt & IQP_FMT_PAUSE) ||
                       (pairs && (h.seq != next || IQP_FMT_ANT(h.fmt) != antenna));
             gaps += gap;
@@ -376,21 +444,19 @@ static int replay_iq(FILE *in, size_t remaining, format_t fmt, unsigned rate, hd
                 rc = 1;
                 break;
             }
-            uint64_t last = __atomic_load_n(&r->last_picture, __ATOMIC_RELAXED);
-            if (stale(last)) {
-                // A quiet panel alone does not break the sample clock. Let the
-                // tracker keep its lock while retiring the previous picture.
-                picture_pipe_t *out = r->pictures;
-                if (!out) { *resume = h; rc = 1; break; }
-                pthread_mutex_lock(&out->mu);
-                if (!out->active && r->last_picture == last) release_picture(r);
-                pthread_mutex_unlock(&out->mu);
+            // A quiet panel alone does not break the sample clock: the picture
+            // thread retires its own picture. Without one only a restart can.
+            if (!r->pictures && stale(__atomic_load_n(&r->last_picture, __ATOMIC_RELAXED))) {
+                *resume = h;
+                rc = 1;
+                break;
             }
         }
         size_t n = fmt == IQP ? (h.n < PAIRS ? h.n : PAIRS) : (remaining < sizeof iq ? remaining : sizeof iq);
         if (read_block(in, iq, n, r) != 1) break;
         remaining -= n;
         if (fmt == IQP) {
+            if (!(packets & 63u)) level(r, (const uint8_t *)iq, n);
             h.n -= n;
             if (!h.n) ++packets;
             if (trim && n == HDZ_PAIRS) {
@@ -814,11 +880,15 @@ int main(int argc, char **argv) {
         struct timespec cpu = {0};
         clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cpu);
         thread_cost(READER, own_tid());
-        // shift: the lowest and highest packet scale. A packet's largest raw
-        // sample was at most 10 << shift. carrier_hz: the offset the tracker found.
-        printf(",\"carrier_hz\":%.0f,\"snr_db\":%.1f,\"shift\":[%d,%d]",
+        // carrier_hz: the offset the tracker found. level: spread and offset of
+        // the samples in 4-bit steps, from one packet in 64. shift: packets per
+        // scale 0 to 12; a packet's largest raw sample was at most 10 << scale.
+        // notices: how often the status screen came up, the start included.
+        printf(",\"carrier_hz\":%.0f,\"snr_db\":%.1f,\"level\":[%.2f,%.2f],\"shift\":[",
                isfinite(status.carrier_hz) ? status.carrier_hz : 0, isfinite(status.snr_db) ? status.snr_db : 0,
-               r.shifts ? __builtin_ctz(r.shifts) : 0, r.shifts ? 31 - __builtin_clz(r.shifts) : 0);
+               r.levels ? r.level[0] / r.levels : 0, r.levels ? r.level[1] / r.levels : 0);
+        for (unsigned i = 0; i <= IQP_SHIFT_MAX_IQ44; ++i) printf("%s%u", i ? "," : "", r.scale[i]);
+        printf("],\"notices\":%u", r.notices);
         printf(",\"cpu_ms\":%" PRIu64 ",\"over_budget\":%u,\"thread_ms\":{",
                (uint64_t)cpu.tv_sec * 1000u + (uint64_t)cpu.tv_nsec / 1000000u, over_budget);
         for (int i = 0; i < ROLES; ++i)

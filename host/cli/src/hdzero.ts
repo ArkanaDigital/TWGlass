@@ -89,6 +89,7 @@ export async function n3HDZeroSources(local: string, tmp: string) {
   const { panel } = targets.zv300.analog.decoder;
   return ["-I", join(local, "../analog/n3/analog-n3/mods/mods/sdr-view"),
     `-DN3_BENCH_MS=${panel.benchMs}`, `-DN3_IDLE_MS=${targets.zv300.hdzeroReplay.idleMs}`,
+    `-DN3_HOLD_MS=${targets.zv300.hdzeroReplay.holdMs}`, `-DN3_CHANNEL_MHZ=${targets.zv300.hdzeroReplay.channelMHz}`,
     `-DN3_STOP_FILE=${JSON.stringify(targets.zv300.hdzeroReplay.stopFile)}`,
     `-DN3_IQP_FIFO=${JSON.stringify(targets.zv300.hdzeroReplay.fifo)}`,
     `-DN3_COMMANDS=${JSON.stringify(targets.zv300.analog.n3Analog.commands)}`,
