@@ -47,6 +47,10 @@ static void radio(void) {
         assert(!memcmp(words + 1, expected, PAIRS));
         assert(words[0] == 0xa55a1234u && words[PAIRS / 4 + 1] == 0xa55a1234u);
     }
+    // Every second sample gives the bytes of the even pairs.
+    hdz_n3_pack_iq44(expected, src, PAIRS / 2, 16, 3);
+    hdz_radio_pack2(words + 1, src, PAIRS / 2, 3);
+    assert(!memcmp(words + 1, expected, PAIRS / 2));
 }
 
 static void ring_wrap(void) {
@@ -57,6 +61,13 @@ static void ring_wrap(void) {
     assert(packet[0] == 0x31505149 && packet[1] == 0x0c22ffff);
     assert(packet[2] == HDZ_PAIRS && packet[3] == 0);
     assert(packet[4] == 0 && packet[5] == 0x78);
+    // The same packet from a ring at twice the rate. The sample between is not used.
+    static uint32_t tail2[16], head2[(HDZ_PAIRS - 4)*4];
+    tail2[0] = 0x00010002;
+    tail2[2] = 0x7fff7fff;
+    head2[0] = 0x80007fff;
+    hdz_radio_packet_at(packet, 65535, tail2, 4, head2, 1);
+    assert(packet[1] == 0x0c22ffff && packet[4] == 0 && packet[5] == 0x78);
 }
 
 int main(void) {
