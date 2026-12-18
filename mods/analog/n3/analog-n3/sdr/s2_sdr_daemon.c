@@ -4909,11 +4909,13 @@ static void hdz_live(sdr_cmd_cursor *cursor, u64 t_start, u32 frames, int contin
     if (ensure_analog_rf(&fd) || hdz_cancelled(journal, cursor, deadline)) { hdz_log("radio setup ended, fd", (u64)(fd >= 0), 0); goto restore; }
     // N3 takes its bandwidth at tune time. Keep the 20 MHz filter and
     // 15.36 MS/s sample clock independent of the saved Analog preset.
-    // N3 sometimes still reports the startup frequency on the fifth try.
-    // Retry immediately after the initial miss like Analog, then warm the
-    // receive stream between attempts within the original setup deadline.
+    // After about half of the setups N3 ignores every tune for a while: 16 to
+    // more than 33 s on 2026-12-18, also a tune to a neighbour at 10 MHz. Then
+    // the first one takes. Retry immediately after the initial miss like
+    // Analog, then warm the receive stream between attempts until about the
+    // setup deadline: 12 attempts ended one session with a third of it left.
     static u8 warm[65536];
-    for (unsigned attempt = 0; attempt < 12u; ++attempt) {
+    for (unsigned attempt = 0; attempt < 24u; ++attempt) {
         write_analog_status(0, -110, frames, (u32)((now_us() - t_start) / 1000000ULL));
         if (attempt > 1u)
             for (u64 until = now_us() + 3000000ULL; now_us() < until;)
