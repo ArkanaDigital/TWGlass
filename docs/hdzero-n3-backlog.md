@@ -41,8 +41,9 @@ stream shows it. A third of the carriers never reach the decoder, so no
 change to the decoder can give a clean picture.
 [Continue here](#work-in-order) with the wider receive path. The sample
 level, the 0.5 MHz offset and CPU time are ruled out. A way to a 20 MHz
-path is found: the radio's second scan slot. It still needs the add-on to
-halve the sample rate before a picture can be tried.
+path is found and built: the radio's second scan slot, with the add-on
+sending every second sample. It runs without a gap on the bench. A picture
+through it has not been tried yet: that needs the VTX on.
 
 **On this N3.** The installed receiver is the site bundle of `ebf5077`
 with this branch's `s2_sdr_daemon` and test decoder. The radio's files are
@@ -155,21 +156,25 @@ binaries are outside Git. The pinned receiver source archive is in `third_party/
   20 MHz already sets the second slot's code, and the tune writes the
   channel to both slots.
 
+  In the tree since then, tested on the N3 without a transmitter: the
+  daemon makes that change after the tune (`hdz_second_slot`), fixes the
+  search gain at its first index, and asks the add-on for every second
+  sample (`hdz_radio_pack2` in [radio_iqp.h](../mods/hdzero/n3/radio_iqp.h)).
+  The decoder still gets 15.36 MS/s. Five 8 s runs had no ring overrun and
+  no gap.
+
   Still to do, in order:
-  1. Put that step into `hdz_live` after the tune, with the checks, and
-     confirm the stock words by reading them once more after the session.
-  2. Halve the rate in the add-on's HDZero packet path
-     ([radio_iqp.h](../mods/hdzero/n3/radio_iqp.h), `run_iq_field_fm` in
-     s2_ap_hook.c): every second sample, 16 bytes of ring for each sample
-     sent, and the peak scan at the same step. The decoder then still gets
-     15.36 MS/s and nothing behind the add-on changes. Dropping samples
-     without a filter folds only noise from 7.7 to 9.6 MHz. The add-on has
-     about 700 bytes of room, and this changes one of the radio's files,
-     so build it in CI and test that bundle.
-  3. Record with the VTX on L4: the Narrow signal must show from -7.9 to
-     +6.9 MHz. Then check lock, EVM and pictures.
-  4. Check the level. Noise read an RMS of 89 counts on the second slot
-     against 3.5 on the first, so the gain differs there.
+  1. Run it with the VTX on L4. A recording must show the Narrow signal
+     from -7.9 to +6.9 MHz. Then check lock, EVM and pictures.
+  2. Test the add-on as CI builds it. The trials used a laptop build with
+     another compiler version.
+  3. Control the gain. The first index suits a transmitter at bench
+     distance; the third reads noise 34 dB higher and is what range needs.
+  4. Dropping every second sample folds the noise from 7.68 to 9.6 MHz
+     into the outer quarter of the band, 2.5 dB more there. A half-band
+     filter in the add-on would remove that if the M7 has the time.
+  5. The session cannot read which slot the radio is on. It infers a
+     missed change from the epoch time. Find the search's state in RAM.
 
   How the radio's program was read, for the next question about it: the
   search routine and the scan words through the add-on's register read

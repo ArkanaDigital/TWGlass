@@ -683,6 +683,29 @@ whether the transmitter was on is not known. A picture through this path
 is not shown yet: the add-on must first halve the rate. After the trial
 the status read idle DJI O4 and the committed build was installed again.
 
+**Wide stream through the add-on, 2026-12-18.** The daemon now moves the
+search to its second slot after the tune, fixes the search gain at its
+first index and asks the add-on for every second sample, so the decoder
+still gets 15.36 MS/s. The add-on for these runs was built on the laptop
+with Arm GCC 16, not by CI. On the N3, without a transmitter:
+
+- **Overruns.** The first build overran the ring 292 times in 8 s, about
+  once per watchdog yield of the add-on: the 512 KiB ring holds 2.13 ms at
+  30.72 MS/s. With the snap point moved to the lap margin there were none.
+- **Continuity.** Five 8 s runs then carried 470 epochs each, with no ring
+  lap, no overrun and no skipped packet.
+- **Gain.** The search has three gains and the hold kept whichever was
+  current: two runs read noise at an RMS of 1.3 and 90 counts. Fixed at
+  each index in turn, noise read 1.9, 2.5 and 96 counts.
+- **Spectrum.** After halving, the noise is flat and about 2.5 dB higher
+  beyond ±5.8 MHz, where the band from 7.68 to 9.6 MHz folds in.
+- **Decoder.** It ran 8 s on that stream without a gap and, with no
+  transmitter, without lock.
+
+Not tested: a transmitter through this path, so no picture yet; the add-on
+as CI builds it; sessions longer than 8 s; and DJI video and control
+afterwards, beyond the status reading idle DJI O4.
+
 A Linux test substituted a synthetic IQ44 sender for the radio and ran the
 standalone decoder through its private pipe. A new 540p60 frame reached
 SHM3 after 10.5 seconds. Closing the sender released the presenter and
