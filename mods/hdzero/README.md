@@ -244,8 +244,9 @@ the stream as the test decoder does, so the same conditions apply. Build it
 for the goggles with the NDK and run it in a private folder:
 `./capture <stream FIFO> <command file> <packets> <out.iqp>`, with both
 paths from the [target contract](../../contract/targets.json). Then
-`node n3/spectrum.mjs <out.iqp>` prints the level and the spectrum on the
-host. Keep recordings out of Git.
+`node n3/spectrum.mjs <out.iqp> [bands] [samples per second]` prints the
+level and the spectrum on the host. The rate defaults to 15.36 MS/s. Keep
+recordings out of Git.
 
 ## Sources and checks
 
