@@ -129,8 +129,11 @@ discards the incomplete picture, resets synchronization and starts again at
 the next complete packet. Separate snapshots cannot form a continuous stream.
 For live IQP with the panel enabled, a picture worker runs the NV12 decoder
 and submits frames to SHM3. While it draws, only the newest complete frame
-waits. A gap cancels pending work. If IQ continues without a fresh picture,
-the display clears after 250 ms and the tracker keeps processing samples.
+waits. A gap cancels pending work. The worker keeps the panel for the whole
+stream. It starts on a status screen. If IQ continues without a fresh
+picture, the last one stays for 1.5 s as on G3, then the status screen
+replaces it and the tracker keeps processing samples. `notices` counts the
+status screens, the first included.
 [pack.c](n3/pack.c) produces bench input from a
 continuous CS16 recording on a little-endian host. Build it with the pinned
 receiver's `view/` directory on the include path.
@@ -148,10 +151,12 @@ not that it needs more of them. In a live session the four sample threads
 run SCHED_FIFO 2 within the Analog decoder's CPU budget and the picture
 thread stays at nice -15: short of CPU, the N3 shows fewer pictures
 instead of losing samples. `over_budget` counts the seconds in which a
-sample thread used up that budget and finished at nice -15. `shift` gives
-the lowest and highest scale of the radio's packets: a packet's largest raw
-sample was at most `10 << shift`. `carrier_hz` and `snr_db` are the
-tracker's carrier offset and signal-to-noise ratio at the end of the run. With `--panel` each complete frame goes straight to the idle
+sample thread used up that budget and finished at nice -15. `shift` counts
+the radio's packets per scale 0 to 12: a packet's largest raw sample was at
+most `10 << scale`. `level` gives the spread and the offset of the samples
+in 4-bit steps, from one packet in 64; the synthetic test card reads 3.29
+and 0.11. `carrier_hz` and `snr_db` are the tracker's carrier offset and
+signal-to-noise ratio at the end of the run. With `--panel` each complete frame goes straight to the idle
 presenter, without replay or artificial pacing. The normal N3 Analog build
 does not advertise a continuous IQ source.
 
@@ -215,8 +220,9 @@ On a verified bench receiver, use one of these CLI commands.
 Both require an idle DJI session,
 no recording, a known previous channel, and neither a presenter file nor a
 stream FIFO left on the goggles. In continuous mode the receiver stops after
-two seconds without progress. The decoder stops after 250 ms without input
-and releases a picture older than 250 ms even if samples keep arriving.
+two seconds without progress. The decoder stops after 250 ms without input.
+A picture older than 1.5 s gives way to the status screen even if samples
+keep arriving.
 Verify DJI video and control after the session.
 
 A stream reports complete `packets`, `gaps` and `resets` alongside frame

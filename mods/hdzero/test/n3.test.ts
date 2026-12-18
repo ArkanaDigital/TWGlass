@@ -382,28 +382,31 @@ linuxC.test("N3 HDZero publishes synthetic 540p60 through the live FIFO across a
     assert.ok(failed.frames > 0 && failed.published > 0);
     assert.equal(existsSync(video), false);
 
-    // Keep the IQ clock continuous after the picture disappears. The stale
-    // panel must close before EOF without spending a tracker reset.
-    const quiet = spawn(bin, ["narrow", "iqp", "15360000", "-", "-", "--panel"], { timeout: 3000 });
+    // Keep the IQ clock continuous after the picture disappears. The panel
+    // must stay, change to the status screen after the hold and spend no
+    // tracker reset.
+    const quiet = spawn(bin, ["narrow", "iqp", "15360000", "-", "-", "--panel"], { timeout: 8000 });
     const ended = once(quiet, "close");
     let report = "";
     quiet.stdout.setEncoding("utf8").on("data", chunk => { report += chunk; });
     quiet.stdin.write(packed);
     const silence = Buffer.alloc(16 + 8192);
     packed.copy(silence, 0, 0, 16);
-    let shown = false;
-    for (let seq = 96; seq < 116; seq++) {
+    const last = 96 + Math.ceil((targets.zv300.hdzeroReplay.holdMs + 600) / 30);
+    for (let seq = 96; seq < last; seq++) {
       silence.writeUInt16LE(seq, 4);
       quiet.stdin.write(Buffer.from(silence));
       await delay(30);
-      shown ||= existsSync(video);
     }
-    const retired = !existsSync(video);
+    const kept = existsSync(video);
     quiet.stdin.end();
     assert.equal((await ended)[0], 0);
-    assert.ok(shown && retired);
+    assert.ok(kept);
+    assert.equal(existsSync(video), false);
     const loss = JSON.parse(report);
-    assert.deepEqual([loss.packets, loss.gaps, loss.resets], [116, 0, 0]);
+    assert.deepEqual([loss.packets, loss.gaps, loss.resets], [last, 0, 0]);
+    // One status screen after the hold, and one at the start unless the first picture came sooner.
+    assert.ok(loss.notices === 1 || loss.notices === 2);
     assert.ok(loss.published > 0 && loss.partial >= 0 && loss.replaced >= 0);
 
     // Exercise more than 32 resets over the course of a long session.
