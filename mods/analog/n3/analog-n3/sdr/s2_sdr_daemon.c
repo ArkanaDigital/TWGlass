@@ -4928,11 +4928,15 @@ static void hdz_live(sdr_cmd_cursor *cursor, u64 t_start, u32 frames, int contin
     }
     if (rsp.status || tuned[0] != nf) { hdz_log("tune failed, requested and actual", nf, tuned[0]); goto restore; }
     __atomic_store_n(&g_hdz_tuning, 0, __ATOMIC_RELAXED);
-    // Two epochs where the kernel supports it: a full pipe costs the decoder
-    // its lock. A paced test signal filled up to 25 packets on N3, or 50 when
-    // each epoch arrived at once; one epoch holds 31 (bench 2026-12-18).
-    s64 size = sc6(SYS_fcntl, fifo, F_SETPIPE_SZ, 2u * HDZ_WIRE_TOTAL, 0, 0, 0);
+    // As many epochs as the kernel gives, up to four: a full pipe costs the
+    // decoder its lock. With the radio a two-epoch pipe overflowed three times
+    // in 121 s, by about 54 packets each time (N3 2026-12-18): the decoder
+    // had stopped for some 60 ms. It catches up faster than the samples arrive.
+    s64 size = -1;
+    for (u32 epochs = 4u; size < 0 && epochs; epochs >>= 1)
+        size = sc6(SYS_fcntl, fifo, F_SETPIPE_SZ, epochs * HDZ_WIRE_TOTAL, 0, 0, 0);
     if (size < 0) size = sc6(SYS_fcntl, fifo, F_GETPIPE_SZ, 0, 0, 0, 0);
+    hdz_log("pipe bytes", size > 0 ? (u64)size : 0u, 0);
     g_hdz_capacity = size > 0 ? (u32)size : 0u;
     g_hdz_offset = 0u;
     g_usb_2k_framing = g_spec_disabled = g_hdz_drop = 0;
