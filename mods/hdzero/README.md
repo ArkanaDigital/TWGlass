@@ -238,6 +238,15 @@ After a broken stream the report retains counts from before the failure.
 The daemon writes
 one `hdzero:` line per stage to `/data/local/tmp/odji/sdr-daemon.log`.
 
+To look at the samples themselves, [capture.c](n3/capture.c) records the
+start of one eight-second stream on the goggles. It asks the receiver for
+the stream as the test decoder does, so the same conditions apply. Build it
+for the goggles with the NDK and run it in a private folder:
+`./capture <stream FIFO> <command file> <packets> <out.iqp>`, with both
+paths from the [target contract](../../contract/targets.json). Then
+`node n3/spectrum.mjs <out.iqp>` prints the level and the spectrum on the
+host. Keep recordings out of Git.
+
 ## Sources and checks
 
 TWGlass includes the [unmodified source archive](../../third_party/tinkerglass-mod-hdzero-2fe579a2b441f63706706b657ecc95fc0a518a08.zip)
