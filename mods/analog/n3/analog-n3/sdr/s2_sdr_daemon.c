@@ -4873,6 +4873,36 @@ static void hdz_log(const char *stage, u64 a, s64 b)
 extern int hdz_start_decoder(int *pid);
 extern int hdz_finish_decoder(int pid);
 
+// The radio's search has two scan slots. The first passes 10 MHz and the
+// set-up holds the search there; the second passes 20 MHz at 30.72 MS/s,
+// which a Narrow signal needs (N3 bench 2026-12-18, docs/safety.md). Let the
+// search change slot once, then hold it again. Both words are checked first,
+// live in the radio's RAM and return with its reset.
+#define N3_SLOT_PICK 0x73029da4u  // the slot the search wants, from its timer
+#define N3_SLOT_HOLD 0x73029db0u  // the set-up script's search hold
+#define N3_SEARCH_GAIN 0x73029c64u  // loads the gain index for the next receive window
+static int hdz_second_slot(int fd)
+{
+    struct odji_rsp rsp;
+    u32 pick = 0u, hold = 0u, rb = 0u;
+    if (s2_cmd(fd, CMD_R32, N3_SLOT_PICK, 1u, 0, 0, &rsp, &pick, 4u, 1000) ||
+        s2_cmd(fd, CMD_R32, N3_SLOT_HOLD, 1u, 0, 0, &rsp, &hold, 4u, 1000)) return -1;
+    if (pick != 0xf0f1fbb0u || hold != 0x7320e050u) return 0;
+    // The search steps through three gains and the hold keeps whichever is
+    // current. On the second slot noise read an RMS of 1.9, 2.5 and 96 counts
+    // for the three (bench 2026-12-18). Fix the first, the lowest: the third
+    // would overload on a transmitter at bench distance. Range needs more.
+    if (s2_cmd(fd, CMD_R32, N3_SEARCH_GAIN, 1u, 0, 0, &rsp, &rb, 4u, 1000)) return -1;
+    if (rb == 0x7ba29906u && s2_cmd(fd, CMD_W32, N3_SEARCH_GAIN, 0x22009906u, 0, 0, &rsp, &rb, 4u, 3000)) return -1;
+    // Always the second slot, and the stock branch that lets the slot change.
+    int rc = s2_cmd(fd, CMD_W32, N3_SLOT_PICK, 0xbf002001u, 0, 0, &rsp, &rb, 4u, 3000) ||
+             s2_cmd(fd, CMD_W32, N3_SLOT_HOLD, 0x7320d040u, 0, 0, &rsp, &rb, 4u, 3000);
+    if (!rc) sleep_ms(700u);
+    rc |= s2_cmd(fd, CMD_W32, N3_SLOT_HOLD, hold, 0, 0, &rsp, &rb, 4u, 3000) ||
+          s2_cmd(fd, CMD_W32, N3_SLOT_PICK, pick, 0, 0, &rsp, &rb, 4u, 3000);
+    return rc ? -1 : 1;
+}
+
 static void hdz_live(sdr_cmd_cursor *cursor, u64 t_start, u32 frames, int continuous, int onboard)
 {
     int child = -1;
@@ -4907,8 +4937,8 @@ static void hdz_live(sdr_cmd_cursor *cursor, u64 t_start, u32 frames, int contin
     u32 bw = 0u, tuned[2] = {0}, epoch = 0;
     g_stream_err_site = 0u;
     if (ensure_analog_rf(&fd) || hdz_cancelled(journal, cursor, deadline)) { hdz_log("radio setup ended, fd", (u64)(fd >= 0), 0); goto restore; }
-    // N3 takes its bandwidth at tune time. Keep the 20 MHz filter and
-    // 15.36 MS/s sample clock independent of the saved Analog preset.
+    // The request for 20 MHz sets the code of the radio's second scan slot,
+    // and the tune writes the channel to both slots.
     // After about half of the setups N3 ignores every tune for a while: 16 to
     // more than 33 s on 2026-12-18, also a tune to a neighbour at 10 MHz. Then
     // the first one takes. Retry immediately after the initial miss like
@@ -4929,6 +4959,9 @@ static void hdz_live(sdr_cmd_cursor *cursor, u64 t_start, u32 frames, int contin
         if (!rsp.status && tuned[0] == nf) break;
     }
     if (rsp.status || tuned[0] != nf) { hdz_log("tune failed, requested and actual", nf, tuned[0]); goto restore; }
+    int wide = hdz_second_slot(fd);
+    hdz_log("second scan slot", (u64)(wide > 0), wide);
+    if (wide < 0 || hdz_cancelled(journal, cursor, deadline)) goto restore;
     __atomic_store_n(&g_hdz_tuning, 0, __ATOMIC_RELAXED);
     // As many epochs as the kernel gives, up to four: a full pipe costs the
     // decoder its lock. With the radio a two-epoch pipe overflowed three times
@@ -4945,11 +4978,19 @@ static void hdz_live(sdr_cmd_cursor *cursor, u64 t_start, u32 frames, int contin
     g_hdz_skipped = 0u;
     mset(g_hdz_why, 0, sizeof g_hdz_why);
     const u64 began = now_us();
+    u64 mark = began;
     deadline = began + (continuous ? N3_STALLED_MS : N3_BENCH_MS) * 1000ULL;
     for (; !g_hdz_drop && !hdz_cancelled(journal, cursor, deadline); ++epoch) {
         if (!(epoch & 31u)) write_analog_status(0, -110, frames, (u32)((now_us() - t_start) / 1000000ULL));
         const u32 skipped = g_hdz_skipped;
-        if (s2_cmd_stream_to_ring(fd, CMD_HDZ_IQP, HDZ_WIRE_TOTAL, 0, 0, 0, &rsp, 3000)) break;
+        if (s2_cmd_stream_to_ring(fd, CMD_HDZ_IQP, HDZ_WIRE_TOTAL, (u32)wide, 0, 0, &rsp, 3000)) break;
+        // An epoch is 17 ms of samples. At twice that the search did not
+        // change slot and the add-on halves a 15.36 MS/s ring: go back.
+        if (epoch == 8u) mark = now_us();
+        if (wide && epoch == 16u && now_us() - mark > 8u * 26000u) {
+            hdz_log("second slot not reached, ms for 8 epochs", (now_us() - mark) / 1000ULL, 0);
+            wide = 0;
+        }
         // Only progress extends a continuous session. A hung decoder can
         // leave its FIFO open while every full packet gets skipped.
         if (continuous && g_hdz_skipped - skipped < HDZ_PACKETS)
