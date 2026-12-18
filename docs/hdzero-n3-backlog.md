@@ -36,8 +36,10 @@ candidates rejected, EVM -9.4 dB. See the
 
 **Where it stands.** Stream continuity is fixed. Picture quality is the
 open problem, and it lies in the sample stream, not in CPU time. The
-decoder measured a carrier offset of -497.5 kHz. [Continue here](#work-in-order)
-with the re-centring item.
+decoder measured a carrier offset of -497.5 kHz, but a test card with that
+offset decodes cleanly, so the offset alone is not the cause.
+[Continue here](#work-in-order) with the packet level: read `level` and
+`shift` from the next live run.
 
 **On this N3.** The installed receiver is the site bundle of `ebf5077`
 with this branch's `s2_sdr_daemon` and test decoder. The radio's files are
@@ -113,42 +115,43 @@ binaries are outside Git. The pinned receiver source archive is in `third_party/
   Start from the goggles and read the decoder's report in
   `sdr-daemon.log` after the stop. Have the operator say what the panel
   showed. Keep raw captures, identifiers and private logs out of Git.
-- [ ] **Re-centre the stream by 0.5 MHz.** Measured: `carrier_hz` was
-  -497.5 kHz. Not yet shown: that this costs the pictures. First rotate
-  `out/n3/hdzero-540p60-test.cs16` by that offset, pack it with
-  [pack.c](../mods/hdzero/n3/pack.c) and replay it on the N3
-  (`./tg dev n3-hdzero narrow 15360000 <file.iqp>`). If EVM and rejected
-  pictures match the live run, add a mixer to the resampler's
-  packed-sample path through a build patch in
-  [hdzero.ts](../host/cli/src/hdzero.ts). Upstream mixes only CS16 input,
-  after DC removal. At 15.36 MS/s a 500 kHz oscillator repeats every 768
-  samples, so a table will do. Turn it on from the offset the tracker
-  reports and restart the frontend once, so centred test signals keep
-  working. The other route is G3's: shift in the radio, which changes the
-  radio's files.
+- [x] **Check the 0.5 MHz offset.** Measured: `carrier_hz` was -497.5 kHz.
+  `out/n3/hdzero-540p60-test.cs16` rotated by that offset, packed with
+  [pack.c](../mods/hdzero/n3/pack.c) and replayed on the N3
+  (`./tg dev n3-hdzero narrow 15360000 <file.iqp>`) decoded as well as the
+  centred card. The offset alone does not cost the pictures and the decoder
+  needs no mixer for it. The test does not model the radio's own filters.
+  If the band edge matters after all, upstream mixes only CS16 input, and
+  G3 shifts in the radio.
 - [ ] **Measure the packet level.** `shift` ranged from 0 to 7 in the live
-  run, which a lowest and a highest value cannot explain. Report a count
-  per shift. The radio picks each packet's scale from the raw peak, without
-  removing DC and without smoothing, and aims lower than the G3 rule the
-  host packer uses. The Analog notes record DC steps every 0.5 ms on this
-  radio. Pack a test card with the radio's own rule
-  ([radio_iqp.h](../mods/hdzero/n3/radio_iqp.h)) for a host test before
-  changing the rule, which also changes the radio's files.
+  run. The report now counts packets per scale and gives `level`: the
+  spread and the offset of the samples in 4-bit steps. The test card reads
+  3.29 and 0.11. Read both from the next live run. A spread under one step
+  means the picture has one or two levels: the radio picks each packet's
+  scale from the raw peak, without removing DC and without smoothing, and
+  aims lower than the G3 rule the host packer uses. The Analog notes
+  record DC steps every 0.5 ms on this radio. Pack a test card with the
+  radio's own rule ([radio_iqp.h](../mods/hdzero/n3/radio_iqp.h)) for a
+  host test before changing the rule, which also changes the radio's files.
 - [ ] **Set the receive gain.** The HDZero session sends none, so the radio
   keeps DJI's value. The Analog receiver raises it after every tune and
   steps it down near overload. Decide from the level counts above. A fixed
   higher gain can overload on a transmitter at bench distance.
-- [ ] **Keep the panel through short losses.** On 18 December the operator
-  saw DJI's wallpaper and screensaver flash between the noisy pictures. The
-  N3 decoder gives the panel back after 250 ms without a fresh picture
-  (`idleMs` in [targets.json](../contract/targets.json)) and at every gap,
-  and it has no screen of its own. G3 holds the last picture for 1.5 s and
-  then draws a status screen. Fewer rejected pictures will remove most
-  flashes. Decide separately whether N3 holds the last picture longer or
-  draws a status screen: a frozen picture must not pass for live video.
-- [ ] **Explain the remaining pipe skips.** 161 packets in three gaps. Log
-  the pipe size the daemon got. Check whether the reader waits for the
-  tracker while it searches without lock.
+- [x] **Keep the panel through short losses.** On 18 December the operator
+  saw DJI's wallpaper and screensaver flash between the noisy pictures: the
+  decoder gave the panel back after 250 ms without a fresh picture and at
+  every gap. It now keeps the panel for the whole stream, holds the last
+  picture for 1.5 s (`holdMs` in [targets.json](../contract/targets.json))
+  as G3 does, and then draws G3's status screen. Checked on the N3 without
+  a radio. Still open: the same with the VTX, the exit controls over the
+  status screen, and a status screen during radio set-up, when the panel
+  still shows DJI's wallpaper for most of a minute.
+- [ ] **Explain the remaining pipe skips.** 161 packets in three gaps: the
+  decoder had stopped for about 60 ms each time. The daemon now asks for
+  up to four epochs, which covers such a stop, and logs the size it got.
+  Still open: what stops the decoder. The sample threads are pinned, so a
+  higher real-time priority on their core holds them. Check also whether
+  the reader waits for the tracker while it searches without lock.
 - [ ] **Shorten the start.** Each session reloads the radio through the
   Analog set-up script, whose fixed waits add up to about 13 s, and each
   exit reloads it again. Analog starts on the same script took 34 to 47 s.
