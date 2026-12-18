@@ -702,9 +702,32 @@ with Arm GCC 16, not by CI. On the N3, without a transmitter:
 - **Decoder.** It ran 8 s on that stream without a gap and, with no
   transmitter, without lock.
 
-Not tested: a transmitter through this path, so no picture yet; the add-on
-as CI builds it; sessions longer than 8 s; and DJI video and control
-afterwards, beyond the status reading idle DJI O4.
+**Transmitter through the wide path, 2026-12-18.** With the VTX on L4, 8 s
+bench runs with the laptop-built add-on:
+
+- **First run.** Lock, EVM -14.0 dB, pilots 0.91, SNR 18.2 dB, carrier
+  offset -498.5 kHz. 46 pictures shown, 273 incomplete, 146 rejected, one
+  gap. A recording shows the Narrow signal from -7.9 to +6.9 MHz, with the
+  notch at its centre: the whole signal is in the samples.
+- **Level.** The samples spread over 2.4 of the 4-bit steps, and 18 dB is
+  what that spread allows; thermal noise is about 38 dB down. With the
+  add-on's peak target raised from 10 to 14 steps the spread was 3.2 steps,
+  the EVM -15.8 dB and the pilots 0.97. That run showed 20 pictures, with
+  428 incomplete, 20 rejected, 3 gaps and 71 packets skipped at the pipe.
+- **Operator.** Half of each picture was visible, late and slow, and the
+  other half was noise.
+- **Replay.** The recording of the first run replayed through the decoder
+  without the radio gave lock, pilots 0.97, holes 0.014 and 59 incomplete
+  frames of 60. So the incomplete pictures come with the samples, not with
+  timing on the goggles. In that recording the radio's 1 ms pulses are
+  exactly 15,360 samples apart and raise the power of their 33 samples by
+  0.5 dB. Shifted to the centre on the host, it still gave no complete
+  frame.
+
+Not tested: the add-on as CI builds it; sessions longer than 8 s; an
+onboard start with this build; the exit controls; and DJI video and
+control afterwards, beyond the status reading idle DJI O4. Why the frames
+arrive incomplete is not known.
 
 A Linux test substituted a synthetic IQ44 sender for the radio and ran the
 standalone decoder through its private pipe. A new 540p60 frame reached
