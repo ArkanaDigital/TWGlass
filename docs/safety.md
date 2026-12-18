@@ -631,7 +631,28 @@ Narrow occupies 14.76 MHz, centred 0.5 MHz below the tuner. About a third
 of its carriers never reach the decoder. That explains the rejected
 pictures; CPU time, the sample level and the offset do not. Asking for
 20 MHz before the tune does not widen the path on N3, as the radio add-on's
-own note of 2026-12-12 says. No wider receive setting has been tried on N3.
+own note of 2026-12-12 says.
+
+**Wider receive setting, bench trials, 2026-12-18.** A trial build of the
+daemon read the radio's scan words through the add-on's register read and
+could write the bandwidth word. None of it is in the tree. After set-up
+the bandwidth word read 0x00040402, the two scan slots held channels
+0x0a00 and 0x0a42, and receivers 2 and 3 ran while 0 and 1 did not. The
+daemon's request for 20 MHz changes byte 2 of that word and nothing else.
+
+- **Byte 1 set to 5 as well (0x00050502).** All four receivers stopped, no
+  stream could start and the tune did not take. This is the radio stop
+  noted on 2026-12-12.
+- **`n3_ab_keep2`**, the set-up script's bench option, alone and together
+  with `n3_ab_profile1`. The script applied it, and then no tune took
+  within the set-up time, 20 requests in each of the two runs.
+- **`n3_ab_profile1` alone.** Applied; the tune took, the stream ran at
+  15.36 MS/s and its spectrum was unchanged, flat to ±4.8 MHz.
+
+After every trial the receiver requested DJI mode, the status read idle
+DJI O4, the option files were removed and the committed build was
+installed again. None of these settings widens the path. What sets the
+bandwidth of the first scan slot in the radio's own program is not known.
 
 A Linux test substituted a synthetic IQ44 sender for the radio and ran the
 standalone decoder through its private pipe. A new 540p60 frame reached

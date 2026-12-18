@@ -130,6 +130,23 @@ binaries are outside Git. The pinned receiver source archive is in `third_party/
   rate. Measure each attempt with [capture.c](../mods/hdzero/n3/capture.c)
   and [spectrum.mjs](../mods/hdzero/n3/spectrum.mjs): the spectrum must be
   flat to ±7.4 MHz around a point 0.5 MHz below the tuner.
+
+  Tried on 18 December, [without success](safety.md#n3-hdzero-continuous-receiver).
+  The bandwidth word (stock 0x00050402) reads as one code per scan slot:
+  byte 1 for the first slot, 10 MHz, and byte 2 for the second, 20 MHz. G3
+  has the same pair. The radio stays on the first slot, so the daemon's
+  request, which sets byte 2, does nothing. Setting byte 1 to 5 stops all
+  four receivers. `n3_ab_keep2` stops tunes from taking. `n3_ab_profile1`
+  changes neither rate nor width. Do not repeat these.
+
+  Next: find in the radio's own program what a 20 MHz first slot needs.
+  G3's receiver names the words it uses there: the rate per bandwidth code
+  (30,720,000 next to 61,440,000 and 15,360,000), the receiver count at
+  20 MHz and the search hold. The same values should mark the same places
+  in the N3 program, which the add-on's register read can fetch during a
+  session. If the first slot cannot do 20 MHz, the route is G3's other
+  receiver, which demodulates in the radio. A wide stream needs a 2:1
+  reduction in the add-on, which has about 700 bytes of room left.
 - [ ] **Make the tune take.** After about half of the set-ups the radio
   ignores every tune request for 16 to more than 33 s, then takes the next
   one. On 18 December that cost three onboard starts 10, 7 and all 12
