@@ -22,8 +22,11 @@ static inline unsigned hdz_radio_shift_at(const volatile uint32_t *src, uint32_t
         if (x > peak) peak = x;
         if (y > peak) peak = y;
     }
+    // A peak of up to 10 steps left the samples a spread of 2.4 steps, and the
+    // decoder's SNR sat at the 18 dB that this spread allows (N3 with a
+    // transmitter, 2026-12-18). The test card, packed with G3's rule, has 3.3.
     unsigned shift = 0;
-    while ((peak >> shift) > 10u) ++shift;
+    while ((peak >> shift) > 14u) ++shift;
     return shift;
 }
 
