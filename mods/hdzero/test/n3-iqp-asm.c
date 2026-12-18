@@ -26,6 +26,15 @@ int main(void)
             bad += b[i] != (nib((int16_t)src[2*i], shift) << 4 | nib((int16_t)(src[2*i] >> 16), shift));
         bad += out[0] != GUARD || out[PAIRS / 4 + 1] != GUARD;
     }
+    // Every second sample (hdz_radio_pack2) gives the bytes of the even pairs.
+    for (unsigned shift = 0; shift <= 12; shift += 4) {
+        out[0] = out[PAIRS / 8 + 1] = GUARD;
+        hdz_radio_pack2(out + 1, src, PAIRS / 2, shift);
+        const uint8_t *b = (const uint8_t *)(out + 1);
+        for (int i = 0; i < PAIRS / 2; ++i)
+            bad += b[i] != (nib((int16_t)src[4*i], shift) << 4 | nib((int16_t)(src[4*i] >> 16), shift));
+        bad += out[0] != GUARD || out[PAIRS / 8 + 1] != GUARD;
+    }
     // A count off the four-pair grid ends after the word it started, as the C loop does.
     out[3] = GUARD;
     hdz_radio_pack(out + 1, src, 6, 0);
