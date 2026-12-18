@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Spectrum and level statistics of an N3 IQP recording (IQ44, 15.36 MS/s).
-// usage: node spectrum.mjs <file.iqp> [bands]
+// usage: node spectrum.mjs <file.iqp> [bands] [samples per second]
 import { readFileSync } from "node:fs";
 
 const file = readFileSync(process.argv[2]);
 const BANDS = Number(process.argv[3] ?? 32);
-const PACKET = 8192, HEADER = 16, PAIRS = PACKET - HEADER, FS = 15.36e6, N = 1024;
+const FS = Number(process.argv[4] ?? 15.36e6);
+const PACKET = 8192, HEADER = 16, PAIRS = PACKET - HEADER, N = 1024;
 const packets = Math.floor(file.length / PACKET);
 const re = new Float32Array(packets * PAIRS), im = new Float32Array(packets * PAIRS);
 const shifts = new Array(13).fill(0);
@@ -60,12 +61,15 @@ function fft(ar, ai) {
 const win = Float64Array.from({ length: N }, (_, k) => 0.5 - 0.5 * Math.cos(2 * Math.PI * k / N));
 const psd = new Float64Array(N);
 let segs = 0;
-for (let s = 0; s + N <= n; s += N * 4) {
-  const ar = new Float64Array(N), ai = new Float64Array(N);
-  for (let k = 0; k < N; k++) { ar[k] = (re[s + k] - mr) * win[k]; ai[k] = (im[s + k] - mi) * win[k]; }
-  fft(ar, ai);
-  for (let k = 0; k < N; k++) psd[k] += ar[k] * ar[k] + ai[k] * ai[k];
-  segs++;
+// Segments stay inside one packet: the radio may have dropped samples between packets.
+for (let p = 0; p < packets; p += 2) {
+  for (let s = p * PAIRS; s + N <= (p + 1) * PAIRS; s += N) {
+    const ar = new Float64Array(N), ai = new Float64Array(N);
+    for (let k = 0; k < N; k++) { ar[k] = (re[s + k] - mr) * win[k]; ai[k] = (im[s + k] - mi) * win[k]; }
+    fft(ar, ai);
+    for (let k = 0; k < N; k++) psd[k] += ar[k] * ar[k] + ai[k] * ai[k];
+    segs++;
+  }
 }
 // bands from -FS/2 to +FS/2
 const per = N / BANDS, out = [];
