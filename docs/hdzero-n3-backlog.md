@@ -34,12 +34,13 @@ in 34.5 s. The picture stayed poor: 149 pictures in 121 s, 1,643
 candidates rejected, EVM -9.4 dB. See the
 [bench record](safety.md#n3-hdzero-continuous-receiver).
 
-**Where it stands.** Stream continuity is fixed. Picture quality is the
-open problem, and it lies in the sample stream, not in CPU time. The
-decoder measured a carrier offset of -497.5 kHz, but a test card with that
-offset decodes cleanly, so the offset alone is not the cause.
-[Continue here](#work-in-order) with the packet level: read `level` and
-`shift` from the next live run.
+**Where it stands.** Stream continuity is fixed. The cause of the poor
+picture is found: the N3 receive path that the Analog set-up leaves passes
+10 MHz, and HDZero Narrow occupies 14.76 MHz. A recording of the live
+stream shows it. A third of the carriers never reach the decoder, so no
+change to the decoder can give a clean picture.
+[Continue here](#work-in-order) with the wider receive path. The sample
+level, the 0.5 MHz offset and CPU time are ruled out.
 
 **On this N3.** The installed receiver is the site bundle of `ebf5077`
 with this branch's `s2_sdr_daemon` and test decoder. The radio's files are
@@ -53,7 +54,7 @@ earlier receiver back.
 | G3, build 38460 | Operator confirmed video on L4 with CPU and RF Band set to Narrow. Earlier 540p90 Wide worked on CPU and DSP. | Check the new Auto fallback and the appearance of the Select Aircraft tile. |
 | N3 display | The operator saw a moving synthetic pattern and the DJI wallpaper on exit. The eight-second replay submitted 235 pictures. | Sustained camera motion. |
 | N3 recorded radio | A contiguous 4.67 ms region of one L4 capture yielded Narrow prefix and pilot lock with a shorter acquisition window. No complete frame. | Never concatenate snapshots. |
-| N3 live stream | Four runs without a VTX each carried 8.00 s of samples without gaps and returned to the original DJI channel. With the VTX on L4 and the scheduling build the stream ran 121 s with 3 gaps, but only 149 pictures passed. | A clean picture: re-centring, sample level and gain. Then stop controls and USB-free operation. |
+| N3 live stream | Four runs without a VTX each carried 8.00 s of samples without gaps and returned to the original DJI channel. With the VTX on L4 and the scheduling build the stream ran 121 s with 3 gaps, but only 149 pictures passed. | A clean picture, which needs a receive path of 15 MHz instead of 10. Then stop controls and USB-free operation. |
 | Linux host | The IQ44 feeder sent 384 packets with a deliberate sequence gap. The decoder reset once and submitted 11 synthetic 540p60 pictures. A longer FIFO simulation submitted 5,004 pictures and a fresh frame after 125 seconds. See the [host test notes](safety.md#n3-hdzero-continuous-receiver). | The physical radio, USB path and panel together with a VTX. |
 
 The G3 currently runs the tile build with CPU/Narrow. Commit `1ea61f0`
@@ -115,6 +116,20 @@ binaries are outside Git. The pinned receiver source archive is in `third_party/
   Start from the goggles and read the decoder's report in
   `sdr-daemon.log` after the stop. Have the operator say what the panel
   showed. Keep raw captures, identifiers and private logs out of Git.
+- [ ] **Get 15 MHz through the N3 radio.** This decides whether N3 can show
+  HDZero at all. Measured on 18 December with the VTX on L4: the stream is
+  flat from -4.8 to +4.8 MHz and 20 dB down from ±5.3 MHz, with a good
+  level (RMS 128 counts, 2.4 of the 4-bit steps). The daemon asks for
+  20 MHz before the tune, but on N3 that changes nothing: see the note in
+  `set_bw_code` in [s2_ap_hook.c](../mods/analog/n3/analog-n3/sdr/s2_ap_hook.c),
+  where the wider setting stopped the radio at every stream start. Leads:
+  G3 receives Narrow with its radio at 20 MHz and 30.72 MS/s, reduced to
+  20.48 MS/s (upstream `view/radio.h`), and the Analog receiver has an
+  untested 20 MHz path for N3 (`set-rxbw 20`, `FM_FLAG_WIDE20`). A wider
+  stream also changes the packet rate, the pipe and the decoder's input
+  rate. Measure each attempt with [capture.c](../mods/hdzero/n3/capture.c)
+  and [spectrum.mjs](../mods/hdzero/n3/spectrum.mjs): the spectrum must be
+  flat to ±7.4 MHz around a point 0.5 MHz below the tuner.
 - [ ] **Make the tune take.** After about half of the set-ups the radio
   ignores every tune request for 16 to more than 33 s, then takes the next
   one. On 18 December that cost three onboard starts 10, 7 and all 12
@@ -138,20 +153,17 @@ binaries are outside Git. The pinned receiver source archive is in `third_party/
   needs no mixer for it. The test does not model the radio's own filters.
   If the band edge matters after all, upstream mixes only CS16 input, and
   G3 shifts in the radio.
-- [ ] **Measure the packet level.** `shift` ranged from 0 to 7 in the live
-  run. The report now counts packets per scale and gives `level`: the
-  spread and the offset of the samples in 4-bit steps. The test card reads
-  3.29 and 0.11. Read both from the next live run. A spread under one step
-  means the picture has one or two levels: the radio picks each packet's
-  scale from the raw peak, without removing DC and without smoothing, and
-  aims lower than the G3 rule the host packer uses. The Analog notes
-  record DC steps every 0.5 ms on this radio. Pack a test card with the
-  radio's own rule ([radio_iqp.h](../mods/hdzero/n3/radio_iqp.h)) for a
-  host test before changing the rule, which also changes the radio's files.
+- [x] **Measure the packet level.** The report counts packets per scale
+  and gives `level`: the spread and the offset of the samples in 4-bit
+  steps. With the VTX on L4 at bench distance the spread was 2.36 steps
+  (test card: 3.29) and 89 % of the packets had scale 5 or 6. The level is
+  good. Without a transmitter half of the packets carry a peak of 41 to 80
+  counts, well below the signal.
 - [ ] **Set the receive gain.** The HDZero session sends none, so the radio
-  keeps DJI's value. The Analog receiver raises it after every tune and
-  steps it down near overload. Decide from the level counts above. A fixed
-  higher gain can overload on a transmitter at bench distance.
+  keeps DJI's value. At bench distance that gave an RMS of 128 counts
+  against a floor of about 2.5, so nothing is needed there. Range is
+  untested: the Analog receiver raises the gain after every tune and steps
+  it down near overload.
 - [x] **Keep the panel through short losses.** On 18 December the operator
   saw DJI's wallpaper and screensaver flash between the noisy pictures: the
   decoder gave the panel back after 250 ms without a fresh picture and at

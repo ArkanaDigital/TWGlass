@@ -611,7 +611,27 @@ radio reported one ring gap in at least three runs. The decoder locked in
 the first run only, with 9 pictures in 8 s; the transmitter seems to have
 been off afterwards. In those runs about half of the packets had scale 0
 and half scale 3, a peak of 41 to 80 counts, and the samples spread over
-0.8 of a 4-bit step. The level with the transmitter on is not measured yet.
+0.8 of a 4-bit step.
+
+**Level and spectrum with the transmitter on L4, 2026-12-18.** One more
+eight-second bench run: the first tune took, no gap, lock, 21 pictures,
+212 candidates rejected, 64 incomplete, EVM -10.0 dB, SNR 14.8 dB, carrier
+offset -498.3 kHz. The samples spread over 2.36 steps with an offset of
+0.30, and 89 % of the packets had scale 5 or 6. So the level is good and
+the 4-bit range is used.
+
+A recording of the first second of another such stream (1,880 packets, no
+gap, kept out of Git) gave a sample RMS of 128 counts, with 0.6 % of the
+samples at the 4-bit limit. Its spectrum is flat within 4 dB from -4.8 to
++4.8 MHz around the tuner, 6 dB down at ±5.0 MHz and 20 dB down from
+±5.3 MHz outwards, where only the 4-bit noise remains.
+
+So the receive path that the Analog set-up leaves passes 10 MHz. HDZero
+Narrow occupies 14.76 MHz, centred 0.5 MHz below the tuner. About a third
+of its carriers never reach the decoder. That explains the rejected
+pictures; CPU time, the sample level and the offset do not. Asking for
+20 MHz before the tune does not widen the path on N3, as the radio add-on's
+own note of 2026-12-12 says. No wider receive setting has been tried on N3.
 
 A Linux test substituted a synthetic IQ44 sender for the radio and ran the
 standalone decoder through its private pipe. A new 540p60 frame reached
