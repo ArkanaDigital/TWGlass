@@ -433,7 +433,8 @@ the HDZero picture. The web app can send the same request, then disconnect.
 **Back → OK → OK** or the web **Stop HDZero** command ends the stream.
 The receiver closes the pipe, waits for the child and requests DJI mode.
 It stops on two seconds without transfer progress. The decoder stops
-after 250 ms without input and clears stale pictures even if IQ continues.
+after 250 ms without input. If IQ continues without a fresh picture, a
+status screen replaces the last one after 1.5 s.
 
 **N3 bench, 2026-12-17, firmware 01.00.0900.** The operator installed
 Analog + HDZero from the local web app. The first two onboard starts
@@ -553,13 +554,38 @@ after 250 ms without a fresh picture.
 The offset matches the radio's channel grid, which sits 0.5 MHz above whole
 megahertz. G3 shifts the stream in the radio. The N3 stream is not shifted,
 and the decoder's resampler has a mixer only for CS16 input, so one edge of
-the Narrow signal lies outside the resampler's pass band. That this edge
-causes the rejected pictures is an inference: it is not yet reproduced with
-a shifted test signal.
+the Narrow signal lies outside the resampler's pass band. A test did not
+confirm that this costs the pictures: the synthetic test card rotated by
+the same offset decoded on the N3 as well as the centred one, with 14
+pictures, none rejected, and an EVM of -17.1 dB against -17.4 dB. The test
+does not model the radio's own filters. The cause of the rejected pictures
+is still open. The report now carries the sample level (`level`, and
+`shift` per scale) for the next run.
 
 Not tested with this build: the daemon's own pipe request (the log does not
 print the size it got), a thread that needs more than the real 700 ms
 budget, temperatures, and DJI video and control after a session.
+
+**Hold and status screen, same N3 without a radio, 2026-12-18.** The
+picture thread now keeps the panel for the whole stream. It starts on a
+status screen, keeps the last picture for 1.5 s as G3 does, then shows the
+status screen again. The bench sender alternated 5 s of empty packets with
+the 250 ms test sequence for 16 s. The decoder showed the status screen
+three times, at the start and 1.5 s after each of two passes, and 28
+pictures, with no gap or reset. Screenshots of the panel showed
+"SEARCHING" before the first picture and "PICTURE LOST" after it. An 8 s
+continuous run showed 369 pictures and the one status screen at the start.
+Afterwards the presenter file was gone and the status read idle DJI O4.
+
+The daemon now asks for a pipe of up to four epochs and logs the size it
+got. The bench sender got four epochs as root on this N3. That pipe held
+at most 16 of 127 packets with even spacing and 46 with whole epochs. One
+8 s run with the two-epoch pipe, started right after files were copied to
+the N3, had overflowed twice; four repeats did not.
+
+Not tested: the status screen with the radio and a transmitter, the exit
+controls over it, a gap while a picture is held, and the daemon's own
+request for four epochs.
 
 A Linux test substituted a synthetic IQ44 sender for the radio and ran the
 standalone decoder through its private pipe. A new 540p60 frame reached
