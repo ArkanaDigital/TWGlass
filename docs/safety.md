@@ -66,6 +66,63 @@ to the display. The installed Select Aircraft bitmap matched the package and
 the menu reported adding the HDZERO row. Its appearance still needs visual
 review. The later CPU Auto retry on the other bandwidth has host tests only.
 
+### HDZero CPU reception under simulated interference
+
+**Host replay only.** These changes still need a bench check on both G3 and
+N3. The CPU receiver now gives faded pilots less weight, uses known pilot
+signs to resolve phase reversals across a fade and updates the equalizer
+every eight symbols. The approach follows the
+[OpenOFDM receiver in fpvdangy/dji-g3-hdzero](https://github.com/fpvdangy/dji-g3-hdzero/tree/f0a3a9134e04165c61877ecd4f9db490dd71d53c/view).
+The DSP demodulator is unchanged.
+
+When VTX status is missing, the shared mode reader can mistake a 540p90
+header for 1080p30 and stay in its initial 720p60 mode. TWGlass now uses the gap
+between observed headers (284 or 285 symbols) to distinguish 540p90 after
+the existing three startup votes. Explicit status still wins. On a clean
+540p90 clip with status disabled, TWGlass recovered 19 complete frames.
+Both previous receivers recovered zero. The 960x720p60 mode still needs status.
+
+We counted full-length frame callbacks on the same 250 ms synthetic clips,
+one fresh single-stream G3 CPU frontend per case. This excludes antenna
+combining and video decoding. The 4-bit row is a separate set.
+
+| Input | Cases | TWGlass `92e08dd` | OpenOFDM `f0a3a91` | TWGlass updated |
+| --- | ---: | ---: | ---: | ---: |
+| Wide 720p60 | 57 | 731 | 751 | 751 |
+| Wide 540p90 | 57 | 940 | 1,039 | 1,104 |
+| Narrow 540p60 | 57 | 695 | 752 | 751 |
+| Total | 171 | 2,366 | 2,542 | 2,606 |
+| 4-bit I and Q, all three modes | 36 | 381 | 511 | 569 |
+
+All three ended locked on every primary clip. A full frame can still contain
+errors. With a 7-sample echo rotating at 90 Hz on 540p90, the old and updated
+receivers returned 10 and 19 frames. On average 62.0% and 14.3% of their
+cells differed from the corresponding clean replay, respectively. OpenOFDM
+returned no complete frame in that case. Under ARM64 emulation the same
+case also gave 10, 19 and zero. No panel timing or live RF was measured.
+
+The N3 CPU frontend with its shorter acquisition window returned 751
+complete frames across the 57 Narrow cases, up from 696. The 12 additional
+4-bit Narrow cases went from 138 to 168. This excludes the N3 radio,
+packet transport, worker scheduling and display.
+
+Replay used the [fpvDROID test transmitter](https://github.com/Auburn/fpvDROID/tree/bb1a06afccedd6b8b5908754195d70ddf3c42217)
+at 27 MS/s Wide and 15.36 MS/s Narrow after host resampling. Each receiver
+used eight averaging cycles and 8,192-sample CS16 blocks. For each mode we
+tested a clean clip, 12 static echoes, 12 rotating echoes, 12 skips and 12
+repeats of 6–1,900 samples, four outages of 0.5–30 ms and four noise levels.
+Echo delays were 1, 3, 7, 13, 19 and 23 samples. Static echo gains were
+0.65 and 0.95. Rotating echoes used gain 0.9 at 12 and 90 Hz with 8% RMS
+noise (NumPy RandomState seed 21). The additional clips used delays of
+2–23 samples, random phase, gain 0.55–1, rotation ±100 Hz and 4–19% RMS
+noise (seed 146). Each I and Q value was rounded in steps of half the
+standard deviation and clamped to the signed four-bit range.
+
+Median process CPU time for clean clips rose by 5.8% (720p60), 6.1%
+(540p90) and 8.5% (540p60) over the old receiver on one pinned x86-64 core
+(Clang, `-O3 -ffast-math`, 21 interleaved runs after warmup). Measure
+processing headroom on the goggles before drawing conclusions about latency.
+
 ### HDZero 0.3.0 picture timing and DSP startup
 
 The **Left** shortcut in the G3 channel list edits the same receiver and

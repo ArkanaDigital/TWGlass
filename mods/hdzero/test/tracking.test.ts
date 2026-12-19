@@ -4,7 +4,18 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { prepareHDZero } from "../../../host/cli/src/hdzero.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
-import { ccSanitized, hostC } from "../../../host/testing.ts";
+import { ccSanitized, hostC, linuxC } from "../../../host/testing.ts";
+
+linuxC.test("HDZero CPU tracks fades and identifies 540p90 when VTX status is missing", async t => {
+  const dir = fileURLToPath(new URL(".", import.meta.url));
+  const tmp = tmpDir("tg-hdz-pilots-");
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const view = join(await prepareHDZero(join(dir, ".."), tmp), "view");
+  const bin = join(tmp, "pilots");
+  ccSanitized(bin, join(dir, "pilots_test.c"), ["-O3", "-ffast-math", "-std=gnu11", "-I", view,
+    "-ffunction-sections", "-Wl,--gc-sections", join(view, "hdz_tables.c")], ["-lm"]);
+  execFileSync(bin, { cwd: tmp, timeout: 5000 });
+});
 
 hostC.test("HDZero reports DSP antenna levels and tracks pilots without accumulating timing bias", async () => {
   const dir = fileURLToPath(new URL(".", import.meta.url));

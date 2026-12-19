@@ -61,7 +61,67 @@ export async function prepareHDZero(local: string, tmp: string): Promise<string>
                     ${tx}`);
   cpSync(local, dir, { recursive: true });
   cpSync(join(local, "..", "analog", "view", "g3_analog_hud.h"), join(dir, "view", "g3_analog_hud.h"));
+  prepareCpuTracking(join(dir, "view"));
   return dir;
+}
+
+function prepareCpuTracking(view: string) {
+  // Keep the pinned FFT, scalar/NEON pilot gathering and recovery state machine.
+  // Both CPU paths use the same weighted fit between gathering and recovery.
+  const fe = join(view, "hdz_frontend.c");
+  const track = "static void fe_track(hdz_frontend_t *fe) {";
+  patch(fe, track, '#include "pilots.h"\n' + track);
+  patch(fe, "float g0, c0, coherence, g1, c1;", "double c, g;");
+  patch(fe, "eps = vdupq_n_f32(1e-30f), wph_v =", "wph_v =");
+  patch(fe, `const float32x4_t pp = vfmaq_f32(vmulq_f32(pr, pr), pi, pi);
+            const float32x4_t mgv = fe_neon_div1(fe_neon_sqrt1(vfmaq_f32(vmulq_f32(zr, zr), zi, zi)), vaddq_f32(pp, eps));`,
+    "const float32x4_t mgv = fe_neon_sqrt1(vfmaq_f32(vmulq_f32(zr, zr), zi, zi));");
+  patch(fe, `float pp = pr * pr + pi * pi;
+            mg[i] = sqrtf(zr * zr + zi * zi) / (pp + 1e-30f);`, "mg[i] = sqrtf(zr * zr + zi * zi);");
+  const source = readFileSync(fe, "utf8");
+  const start = source.indexOf("        float num = 0.0f;", source.indexOf(track));
+  const scalar = source.indexOf("#else", start);
+  const end = source.indexOf("        float num = 0.0f;", scalar);
+  const recovery = source.indexOf("        fe->bad = good ?", end);
+  if (start < 0 || scalar < start || end < scalar || recovery < end) throw new Error("Unexpected HDZero pilot fit");
+  patch(fe, source.slice(start, recovery), source.slice(scalar, end) + `#endif
+        int good = hdz_pilot_fit(g_lay.pil_k, phi, mg, &c, &g), was_good = (fe->bad == 0);
+`);
+  patch(fe, "alpha = vdupq_n_f32(1.0f / 64.0f)", "alpha = vdupq_n_f32(HDZ_PILOT_ALPHA)");
+  for (const part of ["re", "im"]) {
+    const ref = `- fe->pref[i].${part}) * `;
+    patch(fe, ref + "(1.0f / 64.0f)", ref + "HDZ_PILOT_ALPHA");
+  }
+
+  // Refresh every two comb cycles and anchor the channel signs to the
+  // continual pilots of the symbol being equalized.
+  patch(fe, "#define GAIN_EVERY   32", "#define GAIN_EVERY   8");
+  patch(fe, "hdz_channel_gain(h2r, h2i, cnt, dc,", `float pilots[24][2];
+        for (int i = 0; i < 24; ++i) {
+            hdz_cf_t p = in_band_at(then, g_lay.pil[i] - B0);
+            pilots[i][0] = p.re * HDZ_PILOT_SIGNS[i];
+            pilots[i][1] = p.im * HDZ_PILOT_SIGNS[i];
+        }
+        hdz_channel_gain(h2r, h2i, cnt, pilots, dc,`);
+  const channel = join(view, "hdz_channel.c");
+  for (const file of [channel, join(view, "hdz_channel.h")])
+    patch(file, "float dc, hdz_band_t band,", "const float pilots[][2], float dc, hdz_band_t band,");
+  const gain = readFileSync(channel, "utf8");
+  const first = gain.indexOf("static void unwrap_half(");
+  const rot = gain.indexOf("static void unwrap_rot(", first);
+  const last = gain.indexOf("\n}", rot);
+  if (first < 0 || rot < first || last < rot) throw new Error("Unexpected HDZero channel estimator");
+  patch(channel, gain.slice(first, last + 2), '#include "pilot_signs.h"');
+  patch(channel, "unwrap_rot(ur, ui, turn);", "pilot_signs(amp, ur, ui, turn, pilots);");
+
+  // With no status packet, 540p90 and 1080p30 look alike at symbols 43–50.
+  // Vote only on real header gaps. Keep the original vote count and VTX priority.
+  const frame = "uint64_t frame = (uint64_t)said->frame;";
+  patch(fe, frame, `const uint64_t fast = HDZ_MODE_540P90.frame;
+    if (said == &HDZ_MODE_1080P30 && (gap == fast || gap == fast + 1)) said = &HDZ_MODE_540P90;
+    ${frame}`);
+  patch(fe, "vm->agreed = (said == vm_mode(vm)) ||", `vm->agreed = (said == vm_mode(vm)) ||
+                 (said == &HDZ_MODE_1080P30 && vm_mode(vm) == &HDZ_MODE_540P90) ||`);
 }
 
 // The N3 decoder links only the portable input, demodulation and picture code.
