@@ -366,7 +366,10 @@ static int popup_present(tg_ui *ui) {
         ui->damage = (tg_popup_rect){0};
     }
     const uint32_t *card = ui->px + (size_t)h->y * TG_UI_W + h->x;
-    if (tg_popup_write_region(h, card, TG_UI_W, r, inset) && !ui->pushed++) ui_log(ui, 'I', "first popup frame");
+    if (tg_popup_write_region(h, card, TG_UI_W, r, inset)) {
+        tg_popup_wake(&h->seq);
+        if (!ui->pushed++) ui_log(ui, 'I', "first popup frame");
+    }
     return 0;
 }
 

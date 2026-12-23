@@ -4,12 +4,16 @@
 #ifndef TG_POPUP_SHARE_H
 #define TG_POPUP_SHARE_H
 
+#include <errno.h>
 #include <fcntl.h>
+#include <linux/futex.h>
 #include <stdint.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #define TG_POPUP_SEALS (F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL)
@@ -44,5 +48,15 @@ static inline int tg_popup_receive(int sock, uint64_t ino) {
         seals >= 0 && (seals & TG_POPUP_SEALS) == TG_POPUP_SEALS) return fd;
     close(fd);
     return -1;
+}
+
+/* Writer, after publishing a frame: end the reader's wait. */
+static inline void tg_popup_wake(uint32_t *seq) { syscall(SYS_futex, seq, FUTEX_WAKE, 1, NULL, NULL, 0); }
+
+/* Reader: sleep for t, or until the writer publishes a frame after `seen`, the sequence number read last.
+ * Where the kernel refuses the wait it is a plain sleep. */
+static inline void tg_popup_wait(const uint32_t *seq, uint32_t seen, const struct timespec *t) {
+    if (syscall(SYS_futex, seq, FUTEX_WAIT, seen, t, NULL, 0) < 0 && errno != EAGAIN && errno != ETIMEDOUT && errno != EINTR)
+        nanosleep(t, NULL);
 }
 #endif
