@@ -42,3 +42,11 @@ test("HDZero parallel decoding matches the serial decoder for every mode and sho
     join(view, "hdz_blocks.c"), join(view, "hdz_tables.c")], ["-lm", "-pthread"]);
   execFileSync(bin, { timeout: 30000 });
 });
+
+test("HDZero decodes a frame while it arrives, to the same picture, and drops one that never ends", async () => {
+  const mod = await prepareHDZero(join(dir, ".."), tmp);
+  const view = join(mod, "view"), bin = join(tmp, "strips_test");
+  ccSanitized(bin, join(dir, "strips_test.c"), ["-O2", "-std=gnu11", "-I", view,
+    join(view, "hdz_blocks.c"), join(view, "hdz_tables.c")], ["-lm", "-pthread"]);
+  execFileSync(bin, { timeout: 60000 });
+});

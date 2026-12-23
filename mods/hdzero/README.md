@@ -77,12 +77,16 @@ visible overlays, to a MOV file in DCIM. The file uses DJI's recorder timing.
 
 ## Picture timing
 
-The decoder keeps one complete frame pending while another is being decoded.
-New arrivals replace only the pending frame. Two threads share macroblock rows
-and finish both NV12 planes before drawing the OSD and submitting the picture.
+The decoder starts on a frame while its later rows are still arriving, eight
+macroblock rows at a time. The picture is the same as from a complete frame, and
+it is shown only once the frame is complete. A frame that arrives while another
+is being decoded waits, and a newer one replaces it. A frame that never
+completes is dropped. Two threads share the macroblock rows and then the
+scaling, and both NV12 planes are finished before the picture is submitted.
 The log reports two-second averages in microseconds for the frames submitted
 in that window (`pic_n`). Add `wait_us`, `idct_us` (including the OSD),
 `scale_us` and `push_us` for the time from complete frame to display submission.
+Work done before the frame is complete is not in them.
 This excludes camera exposure, reception, demodulation and panel scanout.
 
 The CPU path processes radio samples on the goggles' ARM cores. The DSP path

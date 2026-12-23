@@ -55,7 +55,7 @@
 #include "settings.h"
 #include "../guard.h"
 #include "scale.h"
-#include "picture.h"
+#include "strips.h"
 #include "retry.h"
 #include "decode.h"
 #include "../channel_conf.h"
@@ -372,28 +372,21 @@ typedef struct {
     unsigned count;
 } picture_times_t;
 typedef struct {
-    uint8_t          *cells[PIC_SLOTS];  /* HDZ_MAX_STREAM each */
-    const hdz_mode_t *mode[PIC_SLOTS];
+    strips_t          q;                 /* its lock also guards what follows */
     hdz_osd_t         osd[PIC_SLOTS];
-    size_t            n_cells[PIC_SLOTS];
     uint64_t          ready[PIC_SLOTS];
     picture_times_t   times;
-    picture_queue_t   queue;
-    int               stop;
-    uint64_t          replaced;
-    pthread_mutex_t   mu;
-    pthread_cond_t    cv;
     live_ctx_t       *lctx;
 } pic_worker_t;
 
 /* Window averages start when a complete frame arrives. They exclude the
  * camera, radio and the panel scan after submission. */
 static uint64_t picture_report(pic_worker_t *w, char *buf, size_t size) {
-    pthread_mutex_lock(&w->mu);
+    pthread_mutex_lock(&w->q.mu);
     const picture_times_t t = w->times;
-    const uint64_t replaced = w->replaced;
+    const uint64_t replaced = w->q.replaced;
     w->times = (picture_times_t){0};
-    pthread_mutex_unlock(&w->mu);
+    pthread_mutex_unlock(&w->q.mu);
     screen_stats_t display;
     screen_stats(&display);
     const unsigned n = t.count ? t.count : 1;
@@ -418,6 +411,19 @@ static void pin_core(int core) {
     sched_setaffinity(0, sizeof cs, &cs);
 }
 
+typedef struct {
+    const screen_buf_t *src, *dst;
+    int sw, sh, dw, dh, next;
+} scale_job;
+
+static void scale_bands(void *arg) {
+    enum { BANDS = 4 };
+    scale_job *j = arg;
+    for (int b; (b = __atomic_fetch_add(&j->next, 1, __ATOMIC_RELAXED)) < BANDS;)
+        hdz_scale_nv12(j->src->y, j->src->uv, j->src->stride, j->sw, j->sh,
+                       j->dst->y, j->dst->uv, j->dst->stride, j->dw, j->dh, b, BANDS);
+}
+
 static void *pic_worker_fn(void *arg) {
     pic_worker_t *w = (pic_worker_t *)arg;
     pin_core(-1);                                           /* free to run on Core 0 without inheriting caller affinity */
@@ -432,22 +438,22 @@ static void *pic_worker_fn(void *arg) {
     screen_buf_t src = { .y = pixels, .uv = pixels + ysize };
     decoder dec = {0};
     decoder_start(&dec);
-    for (;;) {
-        pthread_mutex_lock(&w->mu);
-        while (!w->queue.pending && !w->stop) pthread_cond_wait(&w->cv, &w->mu);
-        if (w->stop) {
-            pthread_mutex_unlock(&w->mu);
-            break;
-        }
-        const unsigned s = picture_take(&w->queue);
-        const hdz_mode_t *mode = w->mode[s];
-        const size_t nc = w->n_cells[s];
-        const uint64_t ready = w->ready[s];
-        pthread_mutex_unlock(&w->mu);
-
-        const uint64_t start = now_us();
+    for (int s; (s = strips_take(&w->q)) >= 0;) {
+        /* Decode what has arrived while the rest is on its way. What is measured below
+         * begins with the frame's end: the time its last symbol waits to be seen. */
+        const hdz_mode_t *mode = w->q.slot[s].mode;
         src.stride = (mode->w + 63) & ~63;
-        decode_picture(&dec, mode, w->cells[s], nc, src.y, src.uv, src.stride);
+        uint64_t start = 0;
+        int row = 0;
+        for (int whole = 0; !whole && row >= 0;) {
+            size_t size;
+            const int first = row;
+            row = strips_wait(&w->q, s, first, &size, &whole);
+            if (whole) start = now_us();
+            if (row > first) decode_part(&dec, mode, w->q.slot[s].cells, size, first, row, src.y, src.uv, src.stride);
+        }
+        if (row < 0) continue;
+        const uint64_t ready = w->ready[s];
         if (__atomic_load_n(&g_show_osd, __ATOMIC_RELAXED)) draw_osd(&src, mode, &w->osd[s]);
         const uint64_t decoded = now_us();
         int dw, dh;
@@ -458,7 +464,8 @@ static void *pic_worker_fn(void *arg) {
         screen_buf_t *dst = ctx->screen_ok && ctx->screen_w == dw && ctx->screen_h == dh ? screen_get() : NULL;
         pthread_mutex_unlock(&ctx->screen_mu);
         if (!dst) continue;
-        hdz_scale_nv12(src.y, src.uv, src.stride, mode->w, mode->h, dst->y, dst->uv, dst->stride, dw, dh);
+        scale_job scale = { &src, dst, mode->w, mode->h, dw, dh, 0 };
+        decoder_share(&dec, scale_bands, &scale);
         const uint64_t scaled = now_us();
         pthread_mutex_lock(&ctx->screen_mu);
         const int sent = screen_push(dst) == 0;
@@ -470,13 +477,13 @@ static void *pic_worker_fn(void *arg) {
         }
         pthread_mutex_unlock(&ctx->screen_mu);
         if (sent) {
-            pthread_mutex_lock(&w->mu);
+            pthread_mutex_lock(&w->q.mu);
             w->times.wait += start - ready;
             w->times.decode += decoded - start;
             w->times.scale += scaled - decoded;
             w->times.push += end - scaled;
             w->times.count++;
-            pthread_mutex_unlock(&w->mu);
+            pthread_mutex_unlock(&w->q.mu);
         }
     }
     decoder_stop(&dec);
@@ -485,20 +492,18 @@ static void *pic_worker_fn(void *arg) {
 }
 
 /* on the decoder's thread: the cells are only valid during the call */
+static void on_live_row(void *vctx, int row, const uint8_t *cells, size_t n_cells, const hdz_mode_t *mode) {
+    strips_row(&((pic_worker_t *)vctx)->q, row, cells, n_cells, mode);
+}
+
 static void on_live_frame(void *vctx, const uint8_t *cells, size_t n_cells, const hdz_mode_t *mode) {
     pic_worker_t *w = (pic_worker_t *)vctx;
     if (!mode) return;
     const uint64_t ready = now_us();
-    pthread_mutex_lock(&w->mu);
-    const unsigned s = picture_offer(&w->queue, &w->replaced);
-    const size_t lim = n_cells < HDZ_MAX_STREAM ? n_cells : HDZ_MAX_STREAM;
-    memcpy(w->cells[s], cells, lim);
-    w->n_cells[s] = lim;
+    const unsigned s = strips_whole(&w->q, cells, n_cells, mode);
     w->ready[s] = ready;
-    w->mode[s] = mode;
     w->osd[s] = *hdz_frontend_osd(w->lctx->fe);
-    pthread_cond_signal(&w->cv);
-    pthread_mutex_unlock(&w->mu);
+    strips_publish(&w->q);
 }
 
 /* ---- Replay ---- */
@@ -944,27 +949,27 @@ static void *fe_worker_fn(void *arg) {
 /* ---- Live receiver ---- */
 static int start_picture(pic_worker_t *pic, live_ctx_t *ctx, pthread_t *th) {
     memset(pic, 0, sizeof *pic);
-    pthread_mutex_init(&pic->mu, NULL);
-    pthread_cond_init(&pic->cv, NULL);
+    pthread_mutex_init(&pic->q.mu, NULL);
+    pthread_cond_init(&pic->q.cv, NULL);
     pic->lctx = ctx;
     for (int s = 0; s < PIC_SLOTS; s++) {
-        pic->cells[s] = malloc(HDZ_MAX_STREAM);
-        if (!pic->cells[s]) return 0;
+        pic->q.slot[s].cells = malloc(HDZ_MAX_STREAM);
+        if (!pic->q.slot[s].cells) return 0;
     }
     return pthread_create(th, NULL, pic_worker_fn, pic) == 0;
 }
 
 static void stop_picture(pic_worker_t *pic, pthread_t *th) {
     if (th) {
-        pthread_mutex_lock(&pic->mu);
-        pic->stop = 1;
-        pthread_cond_signal(&pic->cv);
-        pthread_mutex_unlock(&pic->mu);
+        pthread_mutex_lock(&pic->q.mu);
+        pic->q.stop = 1;
+        pthread_cond_signal(&pic->q.cv);
+        pthread_mutex_unlock(&pic->q.mu);
         pthread_join(*th, NULL);
     }
-    for (int s = 0; s < PIC_SLOTS; s++) free(pic->cells[s]);
-    pthread_mutex_destroy(&pic->mu);
-    pthread_cond_destroy(&pic->cv);
+    for (int s = 0; s < PIC_SLOTS; s++) free(pic->q.slot[s].cells);
+    pthread_mutex_destroy(&pic->q.mu);
+    pthread_cond_destroy(&pic->q.cv);
 }
 
 static int finish_live(live_ctx_t *ctx, int lock_fd, int restore, int failed) {
@@ -1179,6 +1184,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
         const int pic_started = start_picture(&pic, &lctx, &pic_th);
         int fe_started = 0, div_restart = 0;
         if (!pic_started) goto stop_workers;
+        hdz_frontend_set_row_cb(fe, on_live_row, &pic);
 
         /* Run unpack/DC on run_live main thread (prio 7) so fe_worker_fn (prio 6) only runs fe_track. */
         const int direct_iq44 = 0;
@@ -1561,6 +1567,7 @@ static int run_live_s2(int freq_mhz, int band_sel, int use_nco, int gain_db, int
             s2_radio_stop();
             break;
         }
+        hdz_frontend_set_row_cb(fe, on_live_row, &pic);
 
         static FILE *s2_dump;
         static int s2_dumped;
