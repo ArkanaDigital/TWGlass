@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #endif
 #include <assert.h>
+#include <pthread.h>
 #include <sys/mman.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,16 @@
 #include "tgc.h"
 #include "tg_popup_share.h"
 #include "../../display/uisound.h"
+
+/* core.display's wait on its read-only mapping: a new frame ends it long before the 10 s */
+static void *wait_frame(void *arg) {
+    const tg_popup_hdr *view = arg;
+    const struct timespec t = { 10, 0 };
+    int64_t t0 = tgc_mono_ms();
+    for (uint32_t seen = view->seq; __atomic_load_n(&view->seq, __ATOMIC_ACQUIRE) == seen && tgc_mono_ms() - t0 < 9000;)
+        tg_popup_wait(&view->seq, seen, &t);
+    return tgc_mono_ms() - t0 < 5000 ? arg : NULL;
+}
 
 int main(void) {
     unsigned down = 0;
@@ -90,8 +101,13 @@ int main(void) {
         uint32_t p = tg_popup_pixels(view)[i], a = p >> 24;
         assert((p & 255) <= a && (p >> 8 & 255) <= a && (p >> 16 & 255) <= a);
     }
+    pthread_t waiter;
+    void *woken;
+    assert(!pthread_create(&waiter, NULL, wait_frame, view));
+    tgc_sleep_ms(50);
     tg_ui_message(ui, "Applying…", NULL);
     tg_ui_present(ui);
+    assert(!pthread_join(waiter, &woken) && woken);
     int letters = 0;
     for (int y = 60; y < 140; y++) for (int x = 154; x < 450; x++)
         letters += tg_popup_pixels(view)[y * view->w + x] == 0xfff6f3ecu;

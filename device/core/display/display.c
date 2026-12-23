@@ -1185,7 +1185,7 @@ static void screencap(int scale) {
     }
 }
 
-/* ---- worker thread: lease + requests, every 20 ms ------------------------- */
+/* ---- worker thread: lease + requests, every 20 ms and at each popup frame -- */
 
 static void *worker(void *arg) {
     (void)arg;
@@ -1204,8 +1204,11 @@ static void *worker(void *arg) {
     int sound_warned = 0, sound_invalid_warned = 0;
     unlink(g_hidden);
     unlink(g_busy_path);
+    uint32_t seen = 0;                          /* the popup's sequence number before the last poll */
     for (;;) {
-        nanosleep(&ts, NULL);
+        if (g_pm) tg_popup_wait(&g_pm->map->seq, seen, &ts);
+        else nanosleep(&ts, NULL);
+        if (g_pm) seen = __atomic_load_n(&g_pm->map->seq, __ATOMIC_ACQUIRE);
         if (sound_fd >= 0) {
             if (!sound_play) sound_play = (ui_sound_player)dlsym(RTLD_DEFAULT, "buzzer_play");
             if (!sound_play && !sound_warned) {
