@@ -9,22 +9,24 @@ typedef struct {
     const uint8_t *cells;
     size_t size;
     uint8_t *y, *uv;
-    int stride, next;
+    int stride, next, end;
 } decode_job;
 
 typedef struct {
     pthread_t thread;
     pthread_mutex_t mu;
     pthread_cond_t cv;
-    decode_job *pending;
+    void (*run)(void *);
+    void *pending;                      /* the job run() takes its share of */
     int running, active, stop;
 } decoder;
 
 /* Each macroblock row owns eight Y and four UV lines. Take short runs so
  * the picture thread can finish alone if the radio needs the other cores. */
-static void decode_rows(decode_job *j) {
+static void decode_rows(void *arg) {
+    decode_job *j = arg;
     const size_t rc = hdz_mode_row_cells(j->mode);
-    const int rows = j->mode->rows;
+    const int rows = j->end;
     for (;;) {
         int first = __atomic_fetch_add(&j->next, 4, __ATOMIC_RELAXED);
         if (first >= rows) return;
@@ -43,11 +45,12 @@ static void *decode_helper(void *arg) {
     for (;;) {
         while (!d->pending && !d->stop) pthread_cond_wait(&d->cv, &d->mu);
         if (d->stop) break;
-        decode_job *j = d->pending;
+        void (*run)(void *) = d->run;
+        void *job = d->pending;
         d->pending = NULL;
         d->active = 1;
         pthread_mutex_unlock(&d->mu);
-        decode_rows(j);
+        run(job);
         pthread_mutex_lock(&d->mu);
         d->active = 0;
         pthread_cond_signal(&d->cv);
@@ -62,22 +65,35 @@ static void decoder_start(decoder *d) {
     d->running = pthread_create(&d->thread, NULL, decode_helper, d) == 0;
 }
 
-static void decode_picture(decoder *d, const hdz_mode_t *mode, const uint8_t *cells, size_t size,
-                           uint8_t *y, uint8_t *uv, int stride) {
+/* run() on both threads, each taking what is left of the job until there is no more. */
+static void decoder_share(decoder *d, void (*run)(void *), void *job) {
     if (!d->running) {
-        hdz_decode_frame_nv12(mode, cells, size, y, uv, stride);
+        run(job);
         return;
     }
-    decode_job j = { mode, cells, size, y, uv, stride, 0 };
     pthread_mutex_lock(&d->mu);
-    d->pending = &j;
+    d->run = run;
+    d->pending = job;
     pthread_cond_signal(&d->cv);
     pthread_mutex_unlock(&d->mu);
-    decode_rows(&j);
+    run(job);
     pthread_mutex_lock(&d->mu);
     d->pending = NULL;
     while (d->active) pthread_cond_wait(&d->cv, &d->mu);
     pthread_mutex_unlock(&d->mu);
+}
+
+/* Rows [first, end) of a picture. A single run has nothing to share with the helper. */
+static void decode_part(decoder *d, const hdz_mode_t *mode, const uint8_t *cells, size_t size,
+                        int first, int end, uint8_t *y, uint8_t *uv, int stride) {
+    decode_job j = { mode, cells, size, y, uv, stride, first, end };
+    if (end - first <= 4) decode_rows(&j);
+    else decoder_share(d, decode_rows, &j);
+}
+
+static inline void decode_picture(decoder *d, const hdz_mode_t *mode, const uint8_t *cells, size_t size,
+                                  uint8_t *y, uint8_t *uv, int stride) {
+    decode_part(d, mode, cells, size, 0, mode->rows, y, uv, stride);
 }
 
 static void decoder_stop(decoder *d) {

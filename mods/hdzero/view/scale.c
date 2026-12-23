@@ -52,10 +52,11 @@ static inline void twice(const uint8_t *src, uint8_t *dst, uint8_t *next, int sw
 #endif
 
 static void plane(const uint8_t *src, int ss, int sw, int sh,
-                  uint8_t *dst, int ds, int dw, int dh, int unit)
+                  uint8_t *dst, int ds, int dw, int dh, int unit, int part, int parts)
 {
+    const int top = dh * part / parts, end = dh * (part + 1) / parts;
     if (sw == dw && sh == dh) {
-        for (int y = 0; y < dh; y++) memcpy(dst + ds*y, src + ss*y, dw);
+        for (int y = top; y < end; y++) memcpy(dst + ds*y, src + ss*y, dw);
         return;
     }
 
@@ -77,11 +78,11 @@ static void plane(const uint8_t *src, int ss, int sw, int sh,
     }
 #endif
 
-    for (int y = 0; y < dh;) {
+    for (int y = top; y < end;) {
         const int row = sample(y, sh, dh);
         const uint8_t *s = src + ss*row;
         uint8_t *d = dst + ds*y;
-        uint8_t *next = y + 1 < dh && sample(y + 1, sh, dh) == row ? d + ds : NULL;
+        uint8_t *next = y + 1 < end && sample(y + 1, sh, dh) == row ? d + ds : NULL;
 #ifdef HDZ_NEON
         if (dw == 2*sw) {
             twice(s, d, next, sw, unit == 2);
@@ -105,8 +106,8 @@ static void plane(const uint8_t *src, int ss, int sw, int sh,
 }
 
 void hdz_scale_nv12(const uint8_t *sy, const uint8_t *suv, int ss, int sw, int sh,
-                    uint8_t *dy, uint8_t *duv, int ds, int dw, int dh)
+                    uint8_t *dy, uint8_t *duv, int ds, int dw, int dh, int part, int parts)
 {
-    plane(sy, ss, sw, sh, dy, ds, dw, dh, 1);
-    plane(suv, ss, sw, sh / 2, duv, ds, dw, dh / 2, 2);
+    plane(sy, ss, sw, sh, dy, ds, dw, dh, 1, part, parts);
+    plane(suv, ss, sw, sh / 2, duv, ds, dw, dh / 2, 2, part, parts);
 }

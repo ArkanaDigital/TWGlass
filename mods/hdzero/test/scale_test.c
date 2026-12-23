@@ -18,7 +18,7 @@ static void check_plane(const uint8_t *src, int ss, int sw, int sh,
     }
 }
 
-static void check_frame(int sw, int sh, int shape, int width, int height, int padded)
+static void check_frame(int sw, int sh, int shape, int width, int height, int padded, int parts)
 {
     int dw, dh;
     hdz_dimensions(sw, sh, shape, &dw, &dh);
@@ -33,7 +33,8 @@ static void check_frame(int sw, int sh, int shape, int width, int height, int pa
             src[ss * y + x] = (uint8_t)(x * 71 + y * 23);
     memset(dst, 0xcd, ds * dh * 3 / 2);
     uint8_t *suv = src + ss * sh, *duv = dst + ds * dh;
-    hdz_scale_nv12(src, suv, ss, sw, sh, dst, duv, ds, dw, dh);
+    for (int part = parts; part-- > 0;)
+        hdz_scale_nv12(src, suv, ss, sw, sh, dst, duv, ds, dw, dh, part, parts);
     check_plane(src, ss, sw, sh, dst, ds, dw, dh, 1);
     check_plane(suv, ss, sw, sh / 2, duv, ds, dw, dh / 2, 2);
     free(src);
@@ -42,13 +43,13 @@ static void check_frame(int sw, int sh, int shape, int width, int height, int pa
 
 int main(void)
 {
-    for (int pad = 0; pad <= 1; ++pad) {
+    for (int pad = 0; pad <= 1; ++pad) for (int parts = 1; parts <= 7; parts += 3) {
         const int modes[][2] = { {720, 536}, {960, 720}, {1440, 1080} };
         for (int i = 0; i < 3; ++i) {
             int w = modes[i][0], h = modes[i][1];
-            check_frame(w, h, HDZ_SHAPE_43, 1440, 1080, pad);
-            check_frame(w, h, HDZ_SHAPE_169, 1920, 1080, pad);
-            check_frame(w, h, HDZ_SHAPE_2X, 1440, h == 536 ? 1072 : 1080, pad);
+            check_frame(w, h, HDZ_SHAPE_43, 1440, 1080, pad, parts);
+            check_frame(w, h, HDZ_SHAPE_169, 1920, 1080, pad, parts);
+            check_frame(w, h, HDZ_SHAPE_2X, 1440, h == 536 ? 1072 : 1080, pad, parts);
         }
     }
     return 0;
