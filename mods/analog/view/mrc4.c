@@ -28,43 +28,31 @@ static inline uint8_t phase_of(int32_t yi, int32_t yq, const uint8_t *lut)
 /* The combined sample y = sum of W_a x_a with 8-bit weights (sum of |W| at most 255, so y fits 16 bits with no
  * saturation), then its phase byte from the table. On the goggles 16-bit weights and a 32-bit sum took 18 ns a sample
  * (2026-12-10); 8-bit weights lose a few hundredths of a dB (mrc4_test) and the MACs take 8 samples an instruction. */
-static inline uint8_t phase16(int32_t yi, int32_t yq, const uint8_t *lut) { return phase_of(yi, yq, lut); }
 #if defined(__aarch64__)
-#include <arm_neon.h>
+#include "neon.h"
 static void combine(const int8_t *s, int n, const int8_t W[8], const int16_t b[2], const uint8_t *lut, uint8_t *ph)
 {
     int k = 0;
     int8x8_t wr[4], wi[4];
     for (int a = 0; a < 4; a++) { wr[a] = vdup_n_s8(W[2 * a]); wi[a] = vdup_n_s8(W[2 * a + 1]); }
-    for (; k + 8 <= n; k += 8) {
-        const int16x8x4_t v = vld4q_s16((const int16_t *)(const void *)(s + 8 * k));
-        int16x8_t yi = vdupq_n_s16(b[0]), yq = vdupq_n_s16(b[1]);
-        for (int a = 0; a < 4; a++) {
-            const int8x8_t I = vmovn_s16(v.val[a]), Q = vshrn_n_s16(v.val[a], 8);
-            yi = vmlal_s8(yi, I, wr[a]); yi = vmlsl_s8(yi, Q, wi[a]);
-            yq = vmlal_s8(yq, Q, wr[a]); yq = vmlal_s8(yq, I, wi[a]);
+    for (; k + 16 <= n; k += 16) {
+        int16x8_t yi[2], yq[2];
+        for (int j = 0; j < 2; j++) {
+            const int16x8x4_t v = vld4q_s16((const int16_t *)(const void *)(s + 8 * (k + 8 * j)));
+            yi[j] = vdupq_n_s16(b[0]); yq[j] = vdupq_n_s16(b[1]);
+            for (int a = 0; a < 4; a++) {
+                const int8x8_t I = vmovn_s16(v.val[a]), Q = vshrn_n_s16(v.val[a], 8);
+                yi[j] = vmlal_s8(yi[j], I, wr[a]); yi[j] = vmlsl_s8(yi[j], Q, wi[a]);
+                yq[j] = vmlal_s8(yq[j], Q, wr[a]); yq[j] = vmlal_s8(yq[j], I, wi[a]);
+            }
         }
-        /* the table's index as iqp_phase_byte forms it, with the shift that brings |I|, |Q| under 64 */
-        const int16x8_t sg = vshrq_n_s16(yq, 15);
-        const int16x8_t fi = veorq_s16(yi, sg), fq = veorq_s16(yq, sg);
-        const uint16x8_t big = vorrq_u16(vreinterpretq_u16_s16(vabsq_s16(fi)), vreinterpretq_u16_s16(fq));
-        const int16x8_t sh = vnegq_s16(vmaxq_s16(vsubq_s16(vdupq_n_s16(10), vreinterpretq_s16_u16(vclzq_u16(big))), vdupq_n_s16(0)));
-        const uint16x8_t ri = vreinterpretq_u16_s16(vshlq_s16(fi, sh)), rq = vreinterpretq_u16_s16(vshlq_s16(fq, sh));
-        const uint16x8_t idx = vorrq_u16(vshlq_n_u16(vandq_u16(ri, vdupq_n_u16(127)), 6), vandq_u16(rq, vdupq_n_u16(63)));
-        const uint8x8_t neg = vmovn_u16(vandq_u16(vreinterpretq_u16_s16(sg), vdupq_n_u16(128)));
-        /* lane by lane into general registers: a store and reloads of it stalled the core */
-        uint8x8_t out = vdup_n_u8(0);
-        out = vset_lane_u8(lut[vgetq_lane_u16(idx, 0)], out, 0); out = vset_lane_u8(lut[vgetq_lane_u16(idx, 1)], out, 1);
-        out = vset_lane_u8(lut[vgetq_lane_u16(idx, 2)], out, 2); out = vset_lane_u8(lut[vgetq_lane_u16(idx, 3)], out, 3);
-        out = vset_lane_u8(lut[vgetq_lane_u16(idx, 4)], out, 4); out = vset_lane_u8(lut[vgetq_lane_u16(idx, 5)], out, 5);
-        out = vset_lane_u8(lut[vgetq_lane_u16(idx, 6)], out, 6); out = vset_lane_u8(lut[vgetq_lane_u16(idx, 7)], out, 7);
-        vst1_u8(ph + k, veor_u8(out, neg));
+        phase16(yi, yq, lut, ph + k);
     }
     for (; k < n; k++) {
         const int8_t *x = s + 8 * k;
         int32_t yi = b[0], yq = b[1];
         for (int a = 0; a < 4; a++) { yi += W[2 * a] * x[2 * a] - W[2 * a + 1] * x[2 * a + 1]; yq += W[2 * a] * x[2 * a + 1] + W[2 * a + 1] * x[2 * a]; }
-        ph[k] = phase16(yi, yq, lut);
+        ph[k] = phase_of(yi, yq, lut);
     }
 }
 #else
@@ -74,7 +62,7 @@ static void combine(const int8_t *s, int n, const int8_t W[8], const int16_t b[2
         const int8_t *x = s + 8 * k;
         int32_t yi = b[0], yq = b[1];
         for (int a = 0; a < 4; a++) { yi += W[2 * a] * x[2 * a] - W[2 * a + 1] * x[2 * a + 1]; yq += W[2 * a] * x[2 * a + 1] + W[2 * a + 1] * x[2 * a]; }
-        ph[k] = phase16(yi, yq, lut);
+        ph[k] = phase_of(yi, yq, lut);
     }
 }
 #endif

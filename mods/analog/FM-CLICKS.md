@@ -49,4 +49,5 @@ neighbours by a whole turn (hurt at 20 MHz, did not help the 10 MHz sync tips).
 
 Cortex-A55 cycles a sample (llvm-mca on the loops), against 14.9 for today's four-antenna combine: `Phase impulses` 1.6
 instead of 2.5 for `Single samples`; `channel_filter` +4.2. All three together about +3.3, roughly 1 % of the four
-cores at 15.36 MS/s. To be measured on the goggles.
+cores at 15.36 MS/s. To be measured on the goggles. Since then both take 16 samples at a time: in the
+same model the shipped filter's loop went from 14.0 to 8.1 cycles a sample and the combine's from 15.9 to 10.1.

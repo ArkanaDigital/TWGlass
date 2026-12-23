@@ -69,6 +69,13 @@ The combined checksum stayed at `ef6fa724`. AArch64 applies the phase map to
 Half-width chroma rows reduce each scaler from 1,731,328 to 1,178,368 bytes
 (540 KiB saved). The 4:3 timings were effectively unchanged.
 
+The next revision (2026-12-23, against `9124821`) builds the viewer for the Cortex-A55, looks up
+16 phases at a time in the channel filter and the combiner, and uses combined multiply-add
+instructions in the decoder. LLVM MCA 23 (`-mcpu=cortex-a55`) estimates 65 cycles per 8 samples
+for the channel filter's loop, before 112, and 81 for the combiner's, before 127. The decoder's
+loops drop by up to 15 %. Every phase byte, field and picture of synthetic NTSC and PAL streams
+stayed the same. The filter's plain C now agrees with its NEON code for samples at the 16-bit limit too.
+
 | N3, x86-64 Linux, GCC 11.4 -O3, 15 runs per build, 200 ms input | Before | After |
 | --- | ---: | ---: |
 | NTSC phase8 | 60.60 ms | 23.25 ms |
