@@ -171,6 +171,14 @@ drops or display skips. DSP showed more visible speckles. CPU remains the
 default. The 10.60 ms saving covers complete picture to display submission
 only. A new glass-to-glass measurement is still needed.
 
+The viewer has since changed and these tables describe the earlier build. It now
+decodes a frame in strips while the rest of it arrives, on both engines, and two
+threads share the scaling. Host tests compare every plane with the whole-frame
+decoder and cover incomplete, repeated and replaced frames. A host simulation
+at 90 frames/s with the CPU stage times above went from about 17.7 ms to 3 to 4 ms
+between a complete frame and its submission and replaced no picture. The
+simulation has no competing load. This build has **not run on the goggles**.
+
 The final RAM build also carries gain and antenna peaks to the HUD. DSP
 startup, loss of signal and exit were checked on the goggles. The updated
 signal readings have only synthetic coverage. At the end the receiver was
@@ -1086,6 +1094,14 @@ test compares frames read through the shared descriptor against full renders thr
 scrolling, wrapping and the Apply bar. It also checks the regular-file fallback. The timings
 above do not measure physical joystick latency.
 
+The Analog and HDZero channel pickers repainted their whole card on every move. They now
+repaint two rows, or two cells, the reading and the spectrum on the grid. On an Apple M2 Pro the median
+to draw and publish one move fell from 0.89 to 0.13 ms in the list and from 1.22 to 0.40 ms on
+the grid, with the same pixels in every frame. `core.display` also wakes when a popup frame is
+published instead of finding it at its next 20 ms poll. The host test compares the pickers
+with full paints and checks the wake through a read-only mapping. Neither change has been
+**timed or run on the goggles**.
+
 The TWGlass checks did not include a cold power cycle, flight, other firmware or end-to-end
 latency measurements. The validation history below belongs to the inherited platform.
 
@@ -1333,6 +1349,9 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Analog: the best of the four antennas, the slow DC correction | **validated on hardware** on the bench (2026-12-08): 120 starts and channel changes, 24 changes of gain and 60 s of picture without a lost sample, 1043 changes of antenna; after the changes for a running O4 aircraft again 60 starts, 24 changes of gain and 60 s; host-tested (`mods/analog/test/antenna.test.ts`) |
 | Analog: in flight | one short flight close to the pilot (2026-12-08, one battery): good picture |
 | Analog: from O4 to analog while the O4 aircraft stays on | **validated on hardware** (2026-12-08): 12 of 12 radio starts did not link with the aircraft; 5 of 5 switches from a running O4 picture needed one radio start, about 5 s; also by hand from the menu |
+| Analog: the NEON channel filter and combiner look up 16 phases at a time, the decoder uses combined multiply-add instructions, `analog_view` is built for the Cortex-A55 | Host-tested (`iqlp_test.c`, `mrc4_test.c`, `picture_test.c`). An offline comparison with the previous build and with plain C gave the same phase bytes, fields and pictures for synthetic NTSC and PAL with noise in three picture sizes. CPU load and heat on the goggles: **not yet measured** |
+| HDZero: frames decoded in strips while they arrive, on the CPU and DSP engines | host-tested (`mods/hdzero/test/strips_test.c`, `scale_test.c`); **not yet validated** on hardware |
+| Channel pickers that repaint only what moved; popup frames shown at once by core.display | host-tested (`device/core/settings/test/pane_driver.c`); **not yet validated** on hardware |
 | Analog: no screensaver; the UI starting with analog on and no O4 aircraft; the radio staying off O4's channels while the picture is paused | **validated on hardware** (2026-12-08, over USB): a forced screensaver closed 3 of 3 times, 5 of 5 starts, 6 of 6 pauses; 24 analog sessions in a row; 3 of 3 session stops left the stock radio and its service running. With an O4 Pro on, switching there and back and the channel list by hand. Not repeated without the cable |
 | Analog: refusing to leave O4 while its aircraft is armed | **validated on hardware** (2026-12-08, O4 Pro armed on the ground): ANALOG refused while armed, accepted once disarmed; the service's own refusal with a simulated aircraft. Not yet tested in flight, or with another aircraft |
 | Analog: lines written just before the panel draws them, the panel set to the camera's rate | **validated on hardware** on the bench (2026-12-08, one NTSC camera): about 27 ms from camera to eye (43 flashes), before about 42 (2 flashes); 12 of 12 starts from a recording set once; live more than 100 s without another setting; to O4 and back by hand. A cold start of the camera and a flight: **not yet tested** |
