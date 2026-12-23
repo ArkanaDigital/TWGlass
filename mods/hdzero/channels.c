@@ -102,7 +102,9 @@ static void list_build(view_t *v, int expanded)
             if (i != v->saved && !v->rows[i].hit) v->list[v->n++] = i;
 }
 
-static void draw(tg_ui *ui, const view_t *v, int sel, int seconds)
+static int item_of(int sel) { return sel ? sel + 1 : 0; }     /* past the header */
+
+static void draw(tg_ui *ui, const view_t *v, int sel, int from, int seconds)
 {
     char label[HDZ_NUM_CH][32], detail[HDZ_NUM_CH][48], search[72], status[48] = "", more[40];
     tg_ui_item items[HDZ_NUM_CH + 3];
@@ -140,9 +142,10 @@ static void draw(tg_ui *ui, const view_t *v, int sel, int seconds)
     };
     const tg_ui_screen screen = { .tabs = &tab, .ntabs = 1, .focus = 1,
         .head = { .title = "HDZero channels", .note = v->note, .note_failed = v->failed, .status = v->note ? NULL : status },
-        .live = live, .nlive = 2, .items = items, .n = n, .sel = sel ? sel + 1 : 0,
+        .live = live, .nlive = 2, .items = items, .n = n, .sel = item_of(sel),
         .hint = seconds >= 0 ? "BACK  stop" : "LEFT  settings    RIGHT  grid    BACK  close" };
-    tg_ui_pane(ui, &screen);
+    if (from >= 0) tg_ui_reselect(ui, &screen, item_of(from));
+    else tg_ui_pane(ui, &screen);
     tg_ui_present(ui);
 }
 
@@ -227,7 +230,7 @@ static int do_scan(tg_ui *ui, view_t *v, const char *scan_path)
             seconds = elapsed;
             load_rows(v, tmp);
             list_build(v, 0);
-            draw(ui, v, 0, seconds);
+            draw(ui, v, 0, -1, seconds);
         }
         int k = tg_ui_key(ui, 150);
         if (k == TG_UI_BACK || k == TG_UI_EXIT) {
@@ -271,14 +274,17 @@ int main(int argc, char **argv)
     tg_ui_key_sounds(ui);
     const char *band = NULL;
     int sel = 0, grid = -1, launch = -1;
+    int from = -1;     /* the row or cell the screen has selected, when only that changes (-1: more does) */
     /* Only the quick bar explicitly asks for a search on entry. */
     if (argc == 2 && !strcmp(argv[1], "--entry-search")) {
         if (do_scan(ui, &v, scan_path) < 0) { tg_ui_close(ui); return 0; }
         if (v.hits && v.fresh) sel = v.rows[v.list[0]].hit ? 1 : 2;
     }
     for (;;) {
-        if (grid >= 0) tg_grid_draw(ui, v.rows, HDZ_NUM_CH, grid, v.note, v.failed);
-        else draw(ui, &v, sel, -1);
+        if (grid >= 0) tg_grid_draw(ui, v.rows, HDZ_NUM_CH, grid, from, v.note, v.failed);
+        else draw(ui, &v, sel, from, -1);
+        const int noted = v.note != NULL;
+        from = -1;
         int k = tg_ui_key(ui, -1);
         v.note = NULL;
         v.failed = 0;
@@ -286,6 +292,7 @@ int main(int argc, char **argv)
         if (grid >= 0) {
             if (k == TG_UI_BACK) { grid = -1; continue; }
             if (k != TG_UI_OK) {
+                if (!noted) from = grid;
                 if (k == TG_UI_UP || k == TG_UI_DOWN || k == TG_UI_LEFT || k == TG_UI_RIGHT)
                     grid = tg_grid_move(v.rows, HDZ_NUM_CH, grid, k);
                 continue;
@@ -298,6 +305,7 @@ int main(int argc, char **argv)
             grid = sel && sel <= v.n ? v.list[sel - 1] : v.n ? v.list[0] : 0;
             continue;
         }
+        if (k != TG_UI_OK && !noted) from = sel;
         if (k == TG_UI_UP && sel > 0) sel--;
         else if (k == TG_UI_DOWN && sel < v.n + (v.n < HDZ_NUM_CH)) sel++;
         else if (k == TG_UI_OK) {
