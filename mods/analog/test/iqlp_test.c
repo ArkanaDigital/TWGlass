@@ -102,6 +102,17 @@ int main(void) {
     CHECK(worst <= 1, "a clean 2 MHz tone: the phase is off by up to %d / 256 from the input 3 samples before", worst);
     for (int k = 0; k < N; k++) sum = sum * 31u + a[k];
 
+    /* any I and Q, those at the 16-bit limits among them: 16 samples at a time (NEON) as one by one (frames of 8) */
+    for (int k = 0; k < N; k++) {
+        const uint32_t r = rnd();
+        yi[k] = r & 15 ? (int16_t)((int16_t)r >> (rnd() & 15)) : r & 16 ? 32767 : -32768;
+        yq[k] = r & 0xf00 ? (int16_t)((int16_t)(r >> 16) >> (rnd() & 15)) : r & 4096 ? 32767 : -32768;
+    }
+    filter(3966, a);
+    filter(8, b);
+    CHECK(!memcmp(a, b, N), "samples at the limits: frames of 3966 and of 8 give other streams");
+    for (int k = 0; k < N; k++) sum = sum * 31u + a[k];
+
     printf("checksum %08x\n", sum);
     if (fails) return 1;
     puts("iqlp: ok");

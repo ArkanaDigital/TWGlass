@@ -28,36 +28,17 @@ static inline uint8_t phase_of(int32_t yi, int32_t yq, const uint8_t *lut)
     const uint32_t big = (uint32_t)(fi < 0 ? -fi : fi) | (uint32_t)fq;
     uint32_t sh = 0;
     if (big > 63u) sh = 32u - (uint32_t)__builtin_clz(big) - 6u;
-    return (uint8_t)iqp_phase_byte(((uint32_t)yi & 0xffffu) | ((uint32_t)yq << 16), sh, lut);
+    /* not iqp_phase_byte: a component at the 16-bit limit needs a shift of 10, where Q's bits would reach I's index */
+    return (uint8_t)(lut[((uint32_t)(fi >> sh) & 127u) << 6 | ((uint32_t)fq >> sh & 63u)] ^ (sg & 128));
 }
 
 #if defined(__aarch64__)
-#include <arm_neon.h>
+#include "neon.h"
 static inline int16x8_t fir8(const int16_t *x)
 {
-    /* SQRDMLAH would save the adds, but it is ARMv8.1 and the build targets ARMv8.0 */
     int16x8_t y = vqrdmulhq_n_s16(vld1q_s16(x), TAP[0]);
-    y = vqaddq_s16(y, vqrdmulhq_n_s16(vhaddq_s16(vld1q_s16(x - 1), vld1q_s16(x + 1)), TAP[1]));
-    y = vqaddq_s16(y, vqrdmulhq_n_s16(vhaddq_s16(vld1q_s16(x - 2), vld1q_s16(x + 2)), TAP[2]));
-    y = vqaddq_s16(y, vqrdmulhq_n_s16(vhaddq_s16(vld1q_s16(x - 3), vld1q_s16(x + 3)), TAP[3]));
+    for (int j = 1; j < 4; j++) y = mla15(y, vhaddq_s16(vld1q_s16(x - j), vld1q_s16(x + j)), vdupq_n_s16(TAP[j]));
     return y;
-}
-/* as mrc4.c's combine forms the bytes */
-static inline uint8x8_t phase8(int16x8_t yi, int16x8_t yq, const uint8_t *lut)
-{
-    const int16x8_t sg = vshrq_n_s16(yq, 15);
-    const int16x8_t fi = veorq_s16(yi, sg), fq = veorq_s16(yq, sg);
-    const uint16x8_t big = vorrq_u16(vreinterpretq_u16_s16(vabsq_s16(fi)), vreinterpretq_u16_s16(fq));
-    const int16x8_t sh = vnegq_s16(vmaxq_s16(vsubq_s16(vdupq_n_s16(10), vreinterpretq_s16_u16(vclzq_u16(big))), vdupq_n_s16(0)));
-    const uint16x8_t ri = vreinterpretq_u16_s16(vshlq_s16(fi, sh)), rq = vreinterpretq_u16_s16(vshlq_s16(fq, sh));
-    const uint16x8_t idx = vorrq_u16(vshlq_n_u16(vandq_u16(ri, vdupq_n_u16(127)), 6), vandq_u16(rq, vdupq_n_u16(63)));
-    const uint8x8_t neg = vmovn_u16(vandq_u16(vreinterpretq_u16_s16(sg), vdupq_n_u16(128)));
-    uint8x8_t out = vdup_n_u8(0);
-    out = vset_lane_u8(lut[vgetq_lane_u16(idx, 0)], out, 0); out = vset_lane_u8(lut[vgetq_lane_u16(idx, 1)], out, 1);
-    out = vset_lane_u8(lut[vgetq_lane_u16(idx, 2)], out, 2); out = vset_lane_u8(lut[vgetq_lane_u16(idx, 3)], out, 3);
-    out = vset_lane_u8(lut[vgetq_lane_u16(idx, 4)], out, 4); out = vset_lane_u8(lut[vgetq_lane_u16(idx, 5)], out, 5);
-    out = vset_lane_u8(lut[vgetq_lane_u16(idx, 6)], out, 6); out = vset_lane_u8(lut[vgetq_lane_u16(idx, 7)], out, 7);
-    return veor_u8(out, neg);
 }
 #endif
 
@@ -72,7 +53,10 @@ void iqlp_phase(iqlp_t *s, int n, const uint8_t *lut, uint8_t *ph)
     const int16_t *xi = s->i + 5, *xq = s->q + 5;
     int k = 0;
 #if defined(__aarch64__)
-    for (; k + 8 <= n; k += 8) vst1_u8(ph + k, phase8(fir8(xi + k), fir8(xq + k), lut));
+    for (; k + 16 <= n; k += 16) {
+        const int16x8_t yi[2] = { fir8(xi + k), fir8(xi + k + 8) }, yq[2] = { fir8(xq + k), fir8(xq + k + 8) };
+        phase16(yi, yq, lut, ph + k);
+    }
 #endif
     for (; k < n; k++) ph[k] = phase_of(fir(xi + k), fir(xq + k), lut);
     memmove(s->i, s->i + n, 8 * sizeof *s->i);

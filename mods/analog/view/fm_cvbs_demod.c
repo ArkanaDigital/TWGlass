@@ -37,7 +37,7 @@
 #include <string.h>
 
 #if defined(__aarch64__) && !defined(CVBS_NO_NEON)
-#include <arm_neon.h>
+#include "neon.h"
 #define CVBS_NEON 1
 #else
 #define CVBS_NEON 0
@@ -460,11 +460,9 @@ static void luma_fir(const int16_t *x, int n, const int16_t *c, int K, int16_t *
             int16x8_t a3 = vhaddq_s16(vld1q_s16(x + m - 3), vld1q_s16(x + m + 3));
             int16x8_t b3 = vhaddq_s16(vld1q_s16(x + m + 5), vld1q_s16(x + m + 11));
             a0 = vqrdmulhq_s16(a0, c0); b0 = vqrdmulhq_s16(b0, c0);
-            a1 = vqrdmulhq_s16(a1, c1); b1 = vqrdmulhq_s16(b1, c1);
             a2 = vqrdmulhq_s16(a2, c2); b2 = vqrdmulhq_s16(b2, c2);
-            a3 = vqrdmulhq_s16(a3, c3); b3 = vqrdmulhq_s16(b3, c3);
-            a0 = vqaddq_s16(a0, a1); b0 = vqaddq_s16(b0, b1);
-            a2 = vqaddq_s16(a2, a3); b2 = vqaddq_s16(b2, b3);
+            a0 = mla15(a0, a1, c1); b0 = mla15(b0, b1, c1);
+            a2 = mla15(a2, a3, c3); b2 = mla15(b2, b3, c3);
             vst1q_s16(y + m,     vqaddq_s16(a0, a2));
             vst1q_s16(y + m + 8, vqaddq_s16(b0, b2));
         }
@@ -530,20 +528,20 @@ static void chroma_line(const int16_t *x, const chroma_cfg_t *c, int16_t *dr, in
             const int16x8x4_t a = vld4q_s16(x + 4 * k), b = vld4q_s16(x + 4 * k + 4);
             int16x8_t p = vqrdmulhq_s16(vhaddq_s16(a.val[0], b.val[3]), hc0);
             int16x8_t r = vqrdmulhq_s16(vhsubq_s16(a.val[0], b.val[3]), hs0);
-            p = vqaddq_s16(p, vqrdmulhq_s16(vhaddq_s16(a.val[1], b.val[2]), hc1));
-            r = vqaddq_s16(r, vqrdmulhq_s16(vhsubq_s16(a.val[1], b.val[2]), hs1));
-            p = vqaddq_s16(p, vqrdmulhq_s16(vhaddq_s16(a.val[2], b.val[1]), hc2));
-            r = vqaddq_s16(r, vqrdmulhq_s16(vhsubq_s16(a.val[2], b.val[1]), hs2));
-            p = vqaddq_s16(p, vqrdmulhq_s16(vhaddq_s16(a.val[3], b.val[0]), hc3));
-            r = vqaddq_s16(r, vqrdmulhq_s16(vhsubq_s16(a.val[3], b.val[0]), hs3));
+            p = mla15(p, vhaddq_s16(a.val[1], b.val[2]), hc1);
+            r = mla15(r, vhsubq_s16(a.val[1], b.val[2]), hs1);
+            p = mla15(p, vhaddq_s16(a.val[2], b.val[1]), hc2);
+            r = mla15(r, vhsubq_s16(a.val[2], b.val[1]), hs2);
+            p = mla15(p, vhaddq_s16(a.val[3], b.val[0]), hc3);
+            r = mla15(r, vhsubq_s16(a.val[3], b.val[0]), hs3);
             const int16x8_t lc = vld1q_s16(c->lo_c + k), ls = vld1q_s16(c->lo_s + k);
             int16x8_t u = vqsubq_s16(vqrdmulhq_s16(p, lc), vqrdmulhq_s16(r, ls));
-            int16x8_t v = vqaddq_s16(vqrdmulhq_s16(p, ls), vqrdmulhq_s16(r, lc));
+            int16x8_t v = mla15(vqrdmulhq_s16(p, ls), r, lc);
             u = vqshlq_s16(u, sh);
             v = vqshlq_s16(v, sh);
-            int16x8_t cr = vqaddq_s16(vqrdmulhq_s16(u, m0), vqrdmulhq_s16(v, m1));
-            int16x8_t cg = vqaddq_s16(vqrdmulhq_s16(u, m2), vqrdmulhq_s16(v, m3));
-            int16x8_t cb = vqaddq_s16(vqrdmulhq_s16(u, m4), vqrdmulhq_s16(v, m5));
+            int16x8_t cr = mla15(vqrdmulhq_s16(u, m0), v, m1);
+            int16x8_t cg = mla15(vqrdmulhq_s16(u, m2), v, m3);
+            int16x8_t cb = mla15(vqrdmulhq_s16(u, m4), v, m5);
             if (c->prev) {
                 const int16x8_t pr = vld1q_s16(c->prev[0] + k), pg = vld1q_s16(c->prev[1] + k), pb = vld1q_s16(c->prev[2] + k);
                 vst1q_s16(c->prev[0] + k, cr);
@@ -658,7 +656,7 @@ static void pixels_line(const int16_t *yb, const px_cfg_t *c, const int16_t *dr,
             const uint8x16_t ix = vld1q_u8(c->idx[g]); \
             const int16x8_t ya = vreinterpretq_s16_u8(vqtbl2q_u8(t, ix)); \
             const int16x8_t yn = vreinterpretq_s16_u8(vqtbl2q_u8(t, vaddq_u8(ix, two))); \
-            int16x8_t yv = vqaddq_s16(ya, vqrdmulhq_s16(vqsubq_s16(yn, ya), vld1q_s16(c->w[g]))); \
+            int16x8_t yv = mla15(ya, vqsubq_s16(yn, ya), vld1q_s16(c->w[g])); \
             yv = vqrdmulhq_s16(vqshlq_s16(vqsubq_s16(yv, blank), sy), my); \
             if (dr) { \
                 const uint8x16_t cx = vld1q_u8(c->cidx[g]); \
@@ -1080,7 +1078,7 @@ static void comb_luma(fm_cvbs_demod_t *d, int si, const int16_t *x, int i0, int 
     /* Two steps a turn, the second with the first one's outputs as its state: no register moves, and an in-order
      * core gets two independent chains of the running means to overlap. Separate loops with and without the
      * line before. */
-    const int16x8_t vb = vdupq_n_s16(blank), zero = vdupq_n_s16(0);
+    const int16x8_t vb = vdupq_n_s16(blank), vec = vdupq_n_s16(ec), zero = vdupq_n_s16(0);
     int16x8_t pc = zero, ps = zero, px = zero, r0 = zero, r1 = zero, r2 = zero, r3 = zero, q0 = zero, q1 = zero, q2 = zero, q3 = zero;
     int16x8_t pc_, ps_, px_, r0_, r1_, r2_, r3_, q0_, q1_, q2_, q3_;
 #define MEAN4X2(z, a0, a1, a2, a3, b0, b1, b2, b3, out) do { \
@@ -1092,14 +1090,14 @@ static void comb_luma(fm_cvbs_demod_t *d, int si, const int16_t *x, int i0, int 
             nx = vld1q_s16(xp + (i)); \
             const int16x8_t v = vqsubq_s16(nx, vb); \
             nc = vqsubq_s16(vqrdmulhq_n_s16(c, ec), vqrdmulhq_n_s16(s, es)); \
-            ns = vqaddq_s16(vqrdmulhq_n_s16(c, es), vqrdmulhq_n_s16(s, ec)); \
+            ns = mla15(vqrdmulhq_n_s16(c, es), s, vec); \
             int16x8_t u, w; \
             MEAN4X2(vqrdmulhq_s16(v, nc), r0, r1, r2, r3, s0_, s1_, s2_, s3_, u); \
             MEAN4X2(vqrdmulhq_s16(v, ns), q0, q1, q2, q3, t0_, t1_, t2_, t3_, w); \
             const int16x8_t mu = HAVE ? vhaddq_s16(u, vld1q_s16(pr + (i))) : u, mw = HAVE ? vhaddq_s16(w, vld1q_s16(pi_ + (i))) : w; \
             vst1q_s16(nr + (i), u); \
             vst1q_s16(ni + (i), w); \
-            const int16x8_t m = vqaddq_s16(vqrdmulhq_s16(mu, vextq_s16(pc, nc, 5)), vqrdmulhq_s16(mw, vextq_s16(ps, ns, 5))); \
+            const int16x8_t m = mla15(vqrdmulhq_s16(mu, vextq_s16(pc, nc, 5)), mw, vextq_s16(ps, ns, 5)); \
             vst1q_s16(t + (i), vqsubq_s16(vextq_s16(px, nx, 5), vqaddq_s16(m, m))); } while (0)
 #define COMB_LOOP(HAVE) do { \
         int i = 0; \
