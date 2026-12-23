@@ -5,6 +5,7 @@
 #endif
 #include <assert.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <sys/mman.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,7 @@
 #include "ui_internal.h"
 #include "tgc.h"
 #include "tg_popup_share.h"
+#include "tg_channel_grid.h"
 #include "../../display/uisound.h"
 
 /* core.display's wait on its read-only mapping: a new frame ends it long before the 10 s */
@@ -22,6 +24,53 @@ static void *wait_frame(void *arg) {
     for (uint32_t seen = view->seq; __atomic_load_n(&view->seq, __ATOMIC_ACQUIRE) == seen && tgc_mono_ms() - t0 < 9000;)
         tg_popup_wait(&view->seq, seen, &t);
     return tgc_mono_ms() - t0 < 5000 ? arg : NULL;
+}
+
+/* The channel pickers' opaque card: a moved selection leaves the pixels of a full paint. */
+static void pickers(const tg_ui_tab *tab) {
+    static char label[14][16];
+    tg_ui_item it[16] = { { .label = "Search again", .detail = "All channels", .kind = TG_ITEM_ACTION },
+                          { .label = "CHANNELS", .kind = TG_ITEM_HEADER } };
+    for (int i = 0; i < 14; i++) {
+        snprintf(label[i], sizeof label[i], "R%d", i + 1);
+        it[i + 2] = (tg_ui_item){ .label = label[i], .detail = "Video", .kind = i < 13 ? TG_ITEM_ACTION : TG_ITEM_SUBMENU,
+                                  .dot = i & 1 ? TG_UI_DOT_GREEN : TG_UI_DOT_GREY, .tag = i == 1 ? "last" : NULL };
+    }
+    tg_ui_screen s = { .head.title = "Channels", .focus = 1, .tabs = tab, .ntabs = 1, .hint = "BACK  close", .items = it, .n = 16 };
+    tg_ui *ui = tg_ui_open_popup("analog");
+    assert(ui && ui->popup && !ui->console);
+    tg_popup_hdr *ref = calloc(1, ui->popup_len);
+    assert(ref);
+    *ref = *ui->popup_map;
+    const size_t bytes = ui->popup_len - sizeof *ref;
+    tg_ui_pane(ui, &s);
+    tg_ui_present(ui);
+    for (int k = 0; k < 30; k++) {              /* down to the last row and back up */
+        const int old = s.sel, at = k < 15 ? k : 29 - k;
+        s.sel = at ? at + 1 : 0;
+        tg_ui_reselect(ui, &s, old);
+        tg_ui_present(ui);
+        tg_ui_pane(ui, &s);
+        tg_popup_write(ref, ui->px, TG_UI_W);
+        assert(!memcmp(tg_popup_pixels(ref), tg_popup_pixels(ui->popup_map), bytes));
+    }
+    for (int bands = 5; bands <= 11; bands += 6) {
+        tg_channel ch[88];
+        const int n = bands * 8;
+        for (int i = 0; i < n; i++)
+            ch[i] = (tg_channel){ .band = i / 8, .ch = i % 8, .freq = 5470 + 37 * i % 500, .dbm = -i, .hit = i % 5 == 0, .unseen = i % 3 == 0 };
+        int was = -1;
+        for (int at = 0; at < n; at = at * 2 + 1) {
+            tg_grid_draw(ui, ch, n, at, was, NULL, 0);
+            memset(ui->px, 0, (size_t)TG_UI_W * TG_UI_H * 4);
+            tg_grid_paint(ui, ch, n, at, "Channel grid", NULL, NULL, 0);
+            tg_popup_write(ref, ui->px, TG_UI_W);
+            assert(!memcmp(tg_popup_pixels(ref), tg_popup_pixels(ui->popup_map), bytes));
+            was = at;
+        }
+    }
+    free(ref);
+    tg_ui_close(ui);
 }
 
 int main(void) {
@@ -125,4 +174,5 @@ int main(void) {
     ui = tg_ui_open_pane("settings", &s);
     assert(ui && ui->popup && !fstat(ui->popup_fd, &st) && (size_t)st.st_size == ui->popup_len);
     tg_ui_close(ui);
+    pickers(&tab);
 }

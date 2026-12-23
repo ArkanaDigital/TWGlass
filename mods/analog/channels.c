@@ -272,7 +272,7 @@ typedef struct {
 
 static int item_of(int sel) { return sel ? sel + FIRST_CH - 1 : 0; }
 
-static void draw(tg_ui *ui, const conf_t *c, const scan_t *sc, const list_t *l, int sel, const view_t *v)
+static void draw(tg_ui *ui, const conf_t *c, const scan_t *sc, const list_t *l, int sel, int from, const view_t *v)
 {
     static char label[SCAN_MAX + 1][32], detail[SCAN_MAX + 1][48];
     static char status[48], search_detail[48], channel[16], more[24];
@@ -317,7 +317,8 @@ static void draw(tg_ui *ui, const conf_t *c, const scan_t *sc, const list_t *l, 
                                             .status = v->note ? NULL : status },
                                   .live = live, .nlive = 2, .items = items, .n = n, .sel = item_of(sel),
                                   .hint = v->searching >= 0 ? "BACK  stop" : sc->n ? "RIGHT  grid    BACK  close" : "BACK  close" };
-    tg_ui_pane(ui, &screen);
+    if (from >= 0) tg_ui_reselect(ui, &screen, item_of(from));
+    else tg_ui_pane(ui, &screen);
     tg_ui_present(ui);
 }
 
@@ -335,7 +336,7 @@ static int wait_search(tg_ui *ui, const char *scan_p, const conf_t *c, const sca
         int64_t gone = tgc_mono_ms() - t0;
         if ((int)(gone / 1000) != v.searching) {
             v.searching = (int)(gone / 1000);
-            draw(ui, c, sc, l, 0, &v);
+            draw(ui, c, sc, l, 0, -1, &v);
         }
         int k = tg_ui_key(ui, 200);
         if (k == TG_UI_EXIT || k == TG_UI_BACK) return -1;
@@ -437,10 +438,13 @@ int main(int argc, char **argv)
     }
 
     int grid = -1;
+    int from = -1;             /* the row or cell the screen has selected, when only that changes (-1: more does) */
     while (!declined) {
         const int last = list.n + (list.more ? 1 : 0);   /* the rows below the search */
-        if (grid >= 0) tg_grid_draw(ui, sc.e, sc.n, grid, v.note, v.failed);
-        else draw(ui, &c, &sc, &list, sel, &v);
+        if (grid >= 0) tg_grid_draw(ui, sc.e, sc.n, grid, from, v.note, v.failed);
+        else draw(ui, &c, &sc, &list, sel, from, &v);
+        const int noted = v.note != NULL;
+        from = -1;
         int k = tg_ui_key(ui, -1);
         v.note = NULL;
         v.failed = 0;
@@ -449,6 +453,7 @@ int main(int argc, char **argv)
         if (grid >= 0) {
             if (k == TG_UI_BACK) { grid = -1; continue; }
             if (k != TG_UI_OK) {
+                if (!noted) from = grid;
                 if (k == TG_UI_UP || k == TG_UI_DOWN || k == TG_UI_LEFT || k == TG_UI_RIGHT)
                     grid = tg_grid_move(sc.e, sc.n, grid, k);
                 continue;
@@ -463,6 +468,7 @@ int main(int argc, char **argv)
             }
             continue;
         }
+        if (k != TG_UI_OK && !noted) from = sel;
         if (k == TG_UI_UP && sel > 0) sel--;
         else if (k == TG_UI_DOWN && sel < last) sel++;
         else if (k == TG_UI_OK) {
@@ -553,7 +559,7 @@ int main(int argc, char **argv)
             tgc_log('E', "analog", "the radio was not restored after the search: %s", line);
             v.note = "Radio not restored";
             v.failed = 1;
-            draw(ui, &c, &sc, &list, sel, &v);
+            draw(ui, &c, &sc, &list, sel, -1, &v);
             tg_ui_key(ui, 3000);
         }
     }

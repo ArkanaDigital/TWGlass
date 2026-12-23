@@ -49,6 +49,11 @@ static inline int tg_popup_write_region(tg_popup_hdr *h, const uint32_t *card, i
         uint32_t *d = o + (size_t)y * h->w;
         int lo = -1, hi = -1;
         int direct = y >= inset && y < h->h - inset;
+        if (!direct) {                   /* an opaque row is its own premultiplied form */
+            uint32_t all = ~0u;
+            for (int x = area.x0; x < area.x1; x++) all &= s[x];
+            direct = all >> 24 == 255;
+        }
         if (direct) {
             size_t bytes = (size_t)(area.x1 - area.x0) * sizeof *d;
             if (first) {
