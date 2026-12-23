@@ -18,7 +18,8 @@ the existing channel, antenna and signal colours. See the [interactive preview](
 
 The console accepts fresh joystick presses
 as soon as it takes input and repaints changed rows during navigation. Confirmation
-buttons and picker rows update in place. See the [Goggles 3 measurements](docs/safety.md#console-rendering-under-analog-load).
+buttons and picker rows update in place. The channel pickers do the same, and a popup frame
+shows as soon as it is published. See the [Goggles 3 measurements](docs/safety.md#console-rendering-under-analog-load).
 
 A stock Goggles N3 can now be put into root ADB from TWGlass: `tg adb` and the site's
 **Enable USB debugging** use the unit's log-export handler, and `tg adb --persist` keeps ADB
