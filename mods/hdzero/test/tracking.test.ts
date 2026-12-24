@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { prepareHDZero } from "../../../host/cli/src/hdzero.ts";
@@ -28,4 +28,15 @@ hostC.test("HDZero reports DSP antenna levels and tracks pilots without accumula
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+hostC.test("HDZero CPU removes the radio's own carrier and locks with 32 ppm of crystal error", async t => {
+  const dir = fileURLToPath(new URL(".", import.meta.url));
+  const tmp = tmpDir("tg-hdz-carrier-");
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const view = join(await prepareHDZero(join(dir, ".."), tmp), "view");
+  const receiver = readdirSync(view).filter(f => /^hdz_\w+\.c$/.test(f)).map(f => join(view, f));
+  const bin = join(tmp, "carrier_test");
+  ccSanitized(bin, join(dir, "carrier_test.c"), ["-O3", "-ffast-math", "-std=gnu11", "-I", view, ...receiver], ["-lm", "-pthread"]);
+  execFileSync(bin, { timeout: 60_000 });
 });
