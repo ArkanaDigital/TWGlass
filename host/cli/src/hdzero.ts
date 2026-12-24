@@ -48,6 +48,10 @@ export async function prepareHDZero(local: string, tmp: string): Promise<string>
   patch(ap, "!ring_lapped && g_hdz_dem.locked", "!ring_lapped && fe.state == 2u && g_hdz_dem.locked");
   patch(join(dir, "hook/s2/s2_auto_fe.h"), "ring_mask, chunk_start_samp, rd_samp, wr_samp);",
     "ring_mask, (chunk_start_samp + 16u * S2_HDZ_TSYM) & ring_mask, rd_samp, wr_samp);");
+  // One sample in 256 gives the peak of the four combined antennas. It reads about a third
+  // low, and the scale chosen from it clipped the 6-bit samples.
+  patch(join(dir, "hook/hook.c"), "shift = iqp_pick_shift(fmt, g_pk_peak, shift);",
+    "shift = iqp_pick_shift(fmt, g_pk_peak * 3u / 2u, shift);");
   // During streaming the telemetry RPC is unavailable. Carry AGC and both
   // antenna peaks in reserved words of the completed chunk before USB takes it.
   const demod = '#include "s2/s2_hdz_demod.h"';
@@ -93,8 +97,8 @@ function prepareCpuTracking(view: string) {
     patch(fe, ref + "(1.0f / 64.0f)", ref + "HDZ_PILOT_ALPHA");
   }
 
-  // The signal sits 500 kHz below the radio's LO, 30 Narrow carriers off centre.
-  // Leave room for 32 ppm of crystal error beside that.
+  // Leave room for 32 ppm of crystal error even with the signal 500 kHz, 30 Narrow
+  // carriers, off centre. On Goggles 3 it arrives centred (docs/safety.md).
   patch(fe, "d in [-36..+36]", "d in [-44..+44]");
   patch(fe, "int d = -36; d <= 36;", "int d = -44; d <= 44;");
 

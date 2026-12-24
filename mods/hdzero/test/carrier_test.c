@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/* A virtual Goggles 3 radio in front of the pinned CPU receiver. Its LO sits 500 kHz above the channel and
- * leaks into the samples. The leak must be gone after the resampler, and the decoder must lock with 32 ppm
- * of crystal error on top. */
+/* A virtual Goggles 3 radio in front of the pinned CPU receiver. As the worst case its LO sits 500 kHz above the
+ * channel and leaks into the samples. The leak must be gone after the resampler, and the decoder must lock with
+ * 32 ppm of crystal error on top. The samples are those of diversity: 6 bits at 27 MS/s in both bands. */
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -54,19 +54,19 @@ static void transmit(int16_t *iq, size_t pairs, double fs, double chip, double o
 }
 
 static void check(hdz_band_t band, double crystal) {
-    const int narrow = band == HDZ_BAND_NARROW;
-    const uint32_t flags = HDZ_CPU_FLAGS(narrow ? RADIO_FLAGS_HDZ20 : RADIO_FLAGS_HDZ27_HW);
+    const uint32_t flags = hdz_live_flags(band, 1), one = hdz_live_flags(band, 0), rate = RADIO_RATE_HDZ27;
+    assert(flags & IQP_F_HDZ27_CP && one & IQP_F_HDZ30 && !(one & IQP_F_HDZ27_CP) && !((flags | one) & IQP_F_HDZ27_HW));
+    assert(!(flags & IQP_F_WIDE_RF) == (band == HDZ_BAND_NARROW));
     const double shift = flags & IQP_F_NCO_500K ? LO : 0, offset = shift - LO + crystal;
-    const double chip = narrow ? 17e6 : 27e6, fs = narrow ? 30.72e6 : 27e6;
-    const uint32_t rate = narrow ? RADIO_RATE_HDZ20 : RADIO_RATE_HDZ27;
-    const size_t in = narrow ? 12240 : 21152, out = narrow ? in / 3 * 2 : in;     /* a USB frame */
+    const double chip = hdz_band_msps(band) * 1e6, fs = rate;
+    const size_t in = 21152;                                    /* a USB frame */
     const size_t pairs = (size_t)(SYMBOLS * (double)T / chip * fs) / in * in;
 
     int16_t *iq = malloc(pairs * 2 * sizeof *iq);
-    uint8_t *packed = malloc(2 * out);
+    uint8_t *packed = malloc(2 * in);
     hdz_resampler_t rs;
     assert(iq && packed && !hdz_resampler_init(&rs, rate, 0, band));
-    hdz_cf_t *y = malloc(hdz_resampler_capacity(&rs, out) * sizeof *y);
+    hdz_cf_t *y = malloc(hdz_resampler_capacity(&rs, in) * sizeof *y);
     hdz_frontend_t *fe = hdz_frontend_create(rate, 0, 8, band);
     assert(y && fe);
     transmit(iq, pairs, fs, chip, offset, shift);
@@ -74,14 +74,8 @@ static void check(hdz_band_t band, double crystal) {
     double re = 0, im = 0, power = 0;
     size_t at = 0, summed = 0;
     for (size_t from = 0; from < pairs; from += in) {
-        size_t got;
-        if (narrow) {
-            hdz_pack_iq44_20m_ref(iq + 2 * from, in, 7, packed);
-            got = hdz_resampler_process_iq44(&rs, packed, out, 7, y);
-        } else {
-            hdz_pack_iq66_27m_ref(iq + 2 * from, in, 5, packed);
-            got = hdz_resampler_process_iq66(&rs, packed, out, 5, y);
-        }
+        hdz_pack_iq66_27m_ref(iq + 2 * from, in, 5, packed);
+        const size_t got = hdz_resampler_process_iq66(&rs, packed, in, 5, y);
         for (size_t i = 0; i < got; ++i, ++at) {
             if (at < SETTLED * T) continue;
             const double a = 2 * M_PI * fmod(shift / chip * (double)at, 1), c = cos(a), s = sin(a);
