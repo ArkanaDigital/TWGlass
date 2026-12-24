@@ -40,6 +40,7 @@
 #include "tg_radio.h"
 #include "tg_status.h"
 
+#include "cpu_radio.h"
 #include "hdz_blocks.h"
 #include "hdz_channels.h"
 #include "hdz_frontend.h"
@@ -770,7 +771,7 @@ static int run_scan(int gain_db, const char *hook_path, const char *out_path) {
 
     for (int i = 0; i < HDZ_NUM_CH && !g_stop; i++) {
         if (radio_tune(HDZ_CH[i].freq_mhz) < 0) goto close_radio;
-        if (radio_start(RADIO_ALL, RADIO_FLAGS_HDZ20) < 0) goto close_radio;
+        if (radio_start(RADIO_ALL, HDZ_CPU_FLAGS(RADIO_FLAGS_HDZ20)) < 0) goto close_radio;
 
         size_t got = 0;
         uint32_t peak_sum = 0, peak_n = 0;
@@ -833,7 +834,7 @@ static void probe_channel(int mhz, int auto_band, hdz_band_t fallback_band, int 
     const size_t cap = 65536u;
     int16_t *iq = auto_band ? (int16_t *)malloc(cap * 2u * sizeof *iq) : NULL;
     size_t got = 0;
-    if (radio_start(RADIO_ALL, RADIO_FLAGS_HDZ20) >= 0) {
+    if (radio_start(RADIO_ALL, HDZ_CPU_FLAGS(RADIO_FLAGS_HDZ20)) >= 0) {
         for (int i = 0; i < 120 && !g_stop; i++) {
             radio_frame_t *f = radio_next(200);
             if (!f) break;
@@ -1001,7 +1002,7 @@ static int finish_live(live_ctx_t *ctx, int lock_fd, int restore, int failed) {
     return failed;
 }
 
-static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain_db, int show_osd, const char *hook_path) {
+static int run_live(int freq_mhz, int band_sel, int rf_bw, int gain_db, int show_osd, const char *hook_path) {
     const int auto_band = (band_sel < 0);
     hdz_band_t band = auto_band ? HDZ_BAND_WIDE : (hdz_band_t)band_sel;
     const char *run_dir = getenv("TG_RUN_DIR");
@@ -1112,10 +1113,9 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
         lctx.band = band;
         snprintf(detail, sizeof detail, "%s %d MHz (%s)", hdz_ch_label(freq_mhz), freq_mhz, hdz_band_name(band));
         const int eff_bw = (rf_bw == 20 || rf_bw == 27 || rf_bw == 270 || rf_bw == 30) ? rf_bw : (band == HDZ_BAND_WIDE ? 27 : 20);
-        uint32_t r_flags = (eff_bw == 20) ? RADIO_FLAGS_HDZ20 :
-                           (eff_bw == 30) ? RADIO_FLAGS_HDZ30 :
-                           (eff_bw == 270) ? RADIO_FLAGS_HDZ27_CP : RADIO_FLAGS_HDZ27_HW;
-        if (!use_nco) r_flags &= ~IQP_F_NCO_500K;
+        const uint32_t r_flags = HDZ_CPU_FLAGS((eff_bw == 20) ? RADIO_FLAGS_HDZ20 :
+                                               (eff_bw == 30) ? RADIO_FLAGS_HDZ30 :
+                                               (eff_bw == 270) ? RADIO_FLAGS_HDZ27_CP : RADIO_FLAGS_HDZ27_HW);
         /* Wideband quad diversity uses MRC4 (IQP_F_FOUR) when CP is active, with IQP_F_ANT_SLOW as
          * graceful fallback if CP is absent and HW 27M runs on a single-antenna ring. */
         const uint32_t div_flag = (eff_bw == 20 || eff_bw == 30) ? IQP_F_ANT_SLOW : (IQP_F_FOUR | IQP_F_ANT_SLOW);
@@ -1741,7 +1741,7 @@ static int dispatch(int argc, char **argv) {
     if (gain < 0 || gain > 35 || g_stop) return 1;
     if (scan) return out ? run_scan(gain, hook, out) : 1;
     if (hdz_ch_index(freq) < 0) return 1;
-    if (!dsp) return run_live(freq, band, 0, 1, gain, osd, hook);
+    if (!dsp) return run_live(freq, band, 0, gain, osd, hook);
 
     const char *ap = TG_PATH_CURRENT TG_HDZERO_ASSETS "ap_hdz.bin";
     const char *cp = TG_PATH_CURRENT TG_HDZERO_ASSETS "cp_hdz.bin";

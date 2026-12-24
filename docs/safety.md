@@ -123,6 +123,40 @@ Median process CPU time for clean clips rose by 5.8% (720p60), 6.1%
 (Clang, `-O3 -ffast-math`, 21 interleaved runs after warmup). Measure
 processing headroom on the goggles before drawing conclusions about latency.
 
+### HDZero CPU reception and the radio's own carrier
+
+**Simulation only. This has not run on the goggles.** The radio tunes
+500 kHz above the channel and its own carrier leaks into the samples. Our
+Analog receiver measured 1–5% of the signal at 20 MHz. The radio can shift
+the samples by 500 kHz to centre the channel, and HDZero always asked for
+that. The shift also moved the leak from 0 Hz, where the CPU receiver
+removes it, onto the data carriers.
+
+Search, the Auto probe and live view on the CPU engine now leave the shift
+off. The decoder finds the 500 kHz itself. Its search grew from ±36 to ±44
+carriers, which leaves Narrow 190 kHz (32 ppm at 5.9 GHz) for the crystals
+of the transmitter and the goggles. At ±36 it failed beyond 85 kHz.
+
+We sent the fpvDROID test transmitter through a model of the radio with its
+sample packing, 40 dB SNR and a 15.5 kHz crystal error. The table shows how
+many flat 8 × 8 blocks were more than 24 levels off in 25 pictures. The
+leak is relative to the RMS of the signal.
+
+| Leak | Narrow, shifted | Narrow, now | Wide, shifted | Wide, now |
+| ---: | ---: | ---: | ---: | ---: |
+| 0% | 0.00% | 0.01% | 0.00% | 0.00% |
+| 2% | 0.34% | 0.01% | 0.06% | 0.00% |
+| 5% | 0.69% | 0.02% | 0.91% | 0.00% |
+
+Wide with four antennas gave the same figures as with one. The new receiver
+gave the same result with crystal errors of −190 and +190 kHz. Changing
+antennas cost as many pictures as before (106 of 700 on Narrow). The
+search scores did not change, and 24 s of noise gave no false lock.
+
+The model leaves out the radio's filters. Unshifted Wide reaches 12.2 MHz
+below the radio's centre instead of 11.7 MHz, so check 540p90 first on the
+goggles. The DSP engine needs a centred signal and still uses the shift.
+
 ### HDZero 0.3.0 picture timing and DSP startup
 
 The **Left** shortcut in the G3 channel list edits the same receiver and
@@ -617,7 +651,7 @@ with DJI's wallpaper and screensaver: the decoder gives the panel back
 after 250 ms without a fresh picture.
 
 The offset matches the radio's channel grid, which sits 0.5 MHz above whole
-megahertz. G3 shifts the stream in the radio. The N3 stream is not shifted,
+megahertz. G3 shifted the stream in the radio. The N3 stream is not shifted,
 and the decoder's resampler has a mixer only for CS16 input, so one edge of
 the Narrow signal lies outside the resampler's pass band. A test did not
 confirm that this costs the pictures: the synthetic test card rotated by
@@ -1351,6 +1385,7 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Analog: from O4 to analog while the O4 aircraft stays on | **validated on hardware** (2026-12-08): 12 of 12 radio starts did not link with the aircraft; 5 of 5 switches from a running O4 picture needed one radio start, about 5 s; also by hand from the menu |
 | Analog: the NEON channel filter and combiner look up 16 phases at a time, the decoder uses combined multiply-add instructions, `analog_view` is built for the Cortex-A55 | Host-tested (`iqlp_test.c`, `mrc4_test.c`, `picture_test.c`). An offline comparison with the previous build and with plain C gave the same phase bytes, fields and pictures for synthetic NTSC and PAL with noise in three picture sizes. CPU load and heat on the goggles: **not yet measured** |
 | HDZero: frames decoded in strips while they arrive, on the CPU and DSP engines | host-tested (`mods/hdzero/test/strips_test.c`, `scale_test.c`); **not yet validated** on hardware |
+| HDZero: CPU reception without the radio's 500 kHz shift, wider carrier search | host-tested (`mods/hdzero/test/carrier_test.c`, [simulation](#hdzero-cpu-reception-and-the-radios-own-carrier)); **not yet validated** on hardware |
 | Channel pickers that repaint only what moved; popup frames shown at once by core.display | host-tested (`device/core/settings/test/pane_driver.c`); **not yet validated** on hardware |
 | Analog: no screensaver; the UI starting with analog on and no O4 aircraft; the radio staying off O4's channels while the picture is paused | **validated on hardware** (2026-12-08, over USB): a forced screensaver closed 3 of 3 times, 5 of 5 starts, 6 of 6 pauses; 24 analog sessions in a row; 3 of 3 session stops left the stock radio and its service running. With an O4 Pro on, switching there and back and the channel list by hand. Not repeated without the cable |
 | Analog: refusing to leave O4 while its aircraft is armed | **validated on hardware** (2026-12-08, O4 Pro armed on the ground): ANALOG refused while armed, accepted once disarmed; the service's own refusal with a simulated aircraft. Not yet tested in flight, or with another aircraft |

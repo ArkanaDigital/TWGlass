@@ -93,6 +93,11 @@ function prepareCpuTracking(view: string) {
     patch(fe, ref + "(1.0f / 64.0f)", ref + "HDZ_PILOT_ALPHA");
   }
 
+  // The signal sits 500 kHz below the radio's LO, 30 Narrow carriers off centre.
+  // Leave room for 32 ppm of crystal error beside that.
+  patch(fe, "d in [-36..+36]", "d in [-44..+44]");
+  patch(fe, "int d = -36; d <= 36;", "int d = -44; d <= 44;");
+
   // Refresh every two comb cycles and anchor the channel signs to the
   // continual pilots of the symbol being equalized.
   patch(fe, "#define GAIN_EVERY   32", "#define GAIN_EVERY   8");
