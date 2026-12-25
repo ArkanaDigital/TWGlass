@@ -8,6 +8,10 @@ Status: beta, Goggles 3 with 01.00.1600. Tried on the bench with one pair of gog
 **not flown with yet**, and no other make tried. What was measured and what is still open is in
 [docs/safety.md](../../docs/safety.md#validated-vs-not-yet-validated).
 
+On Goggles N3 (`01.00.0900`) the same songs and sound path run as `/vendor/tw-music`, started by
+the N3 bundle; the N3 has no Bluetooth daemon or adapter, so only the USB-C output is being
+brought up there. See [safety](../../docs/safety.md#n3-analog-receiver).
+
 ## Music
 
 1. Copy MP3 files into a folder named `Music` on the SD card. Folders inside it are read too (four deep,

@@ -28,5 +28,29 @@
     "daemon": "/system/bin/bluetoothd-main",
     "store": "/data/misc/bluetooth",
     "name": "DJI Goggles 3"
+  },
+  "n3": {
+    "$comment": "Goggles N3 (firmware 01.00.0900): the Music program runs from /vendor in dji_services, not under tgd. State and log are in /data/local/tmp/odji/music; live status and shared UI/video frames are in RAM under /tmp.",
+    "mod": "music",
+    "socket": "tg-music-n3",
+    "run": "/data/local/tmp/odji/music",
+    "log": "music.log",
+    "log_max_bytes": 65536,
+    "songs_max": 500,
+    "folder_sd": "/mnt/media_rw/sdcard0/Music",
+    "folder_internal": "/mnt/media_rw/emulated/Music",
+    "films_sd": "/mnt/media_rw/sdcard0/Movies",
+    "films_internal": "/mnt/media_rw/emulated/Movies",
+    "film_lock": "film.lock",
+    "drive": "/tmp/tg-music-usb",
+    "phone": "/tmp/tg-music-phone",
+    "phone_port": 80,
+    "page": "assets/phone.html",
+    "status": "/tmp/tw-music-status",
+    "config": "/data/local/tmp/odji/music.conf",
+    "ui_shm": "/tmp/tw-music-ui.bin",
+    "video_shm": "/tmp/tw-music-video.bin",
+    "flag": "/data/local/tmp/odji/music-on",
+    "vendor": "/vendor/tw-music"
   }
 }
