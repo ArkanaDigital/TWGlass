@@ -50,6 +50,10 @@
     "config": "/data/local/tmp/odji/music.conf",
     "ui_shm": "/tmp/tw-music-ui.bin",
     "video_shm": "/tmp/tw-music-video.bin",
+    "film_request": "/tmp/tw-music-film-request",
+    "ion": "/dev/ion",
+    "fonts": "/tmp/tw-music-fonts",
+    "view_log": "/tmp/tw-music-view.log",
     "flag": "/data/local/tmp/odji/music-on",
     "vendor": "/vendor/tw-music"
   }

@@ -27,6 +27,10 @@
 #include "tg_music_contract.h"
 #include "tgc.h"
 
+#ifdef TG_MUSIC_N3
+void tg_ui_overlay_changed(tg_ui *ui);
+#endif
+
 #define SECOND 1000000LL
 #define STAYS_MS 4000               /* the bar, after the last key */
 #define CHOOSES_MS 8000             /* with the choices open */
@@ -432,8 +436,14 @@ static const char *watch(void) {
         if (now - f.still > PAUSED_MS) return "";
         if (playing && now - f.noted > NOTE_MS) { note(); f.noted = now; }
         const int drawn = draw(now);
+#ifdef TG_MUSIC_N3
         if (drawn || f.v.fresh)
             tg_ui_present_over(f.ui, draw_picture, (void *)(uintptr_t)f.v.picture, f.top, f.bottom, f.v.fresh ? f.v.due : 0);
+        if (drawn) tg_ui_overlay_changed(f.ui);     /* the canvas is on its own layer here */
+#else
+        if (drawn || f.v.fresh)
+            tg_ui_present_over(f.ui, draw_picture, (void *)(uintptr_t)f.v.picture, f.top, f.bottom, f.v.fresh ? f.v.due : 0);
+#endif
         const int moves = f.hold || f.v.searching || now - f.pressed.at < 400;
         const int rest = f.v.rest - (int)(tgc_mono_ms() - now);         /* a picture has been waited with until its time */
         const int k = tg_ui_key(f.ui, rest < 1 ? 1 : moves && rest > FRAME_MS / 2 ? FRAME_MS / 2 : rest);

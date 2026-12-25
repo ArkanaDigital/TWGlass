@@ -7,6 +7,9 @@
 
 #include "film_decoder.h"
 #include "music.h"
+#ifdef TG_MUSIC_N3
+#include "tg_music_contract.h"
+#endif
 
 /* ---- parameter sets: H.264 7.3.2.1.1 and H.265 7.3.2.2, as far as the size -------------------------------- */
 
@@ -229,6 +232,12 @@ static int load(void) {
 #undef L
     /* the toolkit has named the memory and the display already: a second list is added to the first */
     list[0] = (device){ "/dev/vdec0", dlsym(c, "duss_hal_attach_vdec"), dlsym(c, "duss_hal_detach_vdec"), NULL };
+#ifdef TG_MUSIC_N3
+    /* N3 needs its ion memory device in the list under the name its node has (the G3 toolkit
+     * has it registered already there). */
+    list[1] = (device){ N3_ION, dlsym(h, "duss_hal_attach_ion_mem"), dlsym(h, "duss_hal_detach_ion_mem"), NULL };
+    if (!list[1].attach || !list[1].detach) return -1;
+#endif
     return list[0].attach && list[0].detach && !hal.initialize(list) ? 0 : -1;
 }
 
@@ -271,7 +280,11 @@ int decoder_open(int codec, const uint8_t *first, size_t n, int turn, const char
     if (codec == CODEC_H265 ? d.w < 176 || d.h < 144 : d.w < 48 || d.h < 48) return -1;
     *why = "The goggles' decoder is not free.";
     if (step("the decoder's libraries", load())) return -1;
+#ifdef TG_MUSIC_N3
+    hal.device_open(N3_ION, &zero, &v.ion);
+#else
     hal.device_open("/dev/ion0", &zero, &v.ion);        /* refused, as the toolkit has it open, but the handle comes */
+#endif
     if (step("its memory", v.ion ? 0 : -1)) return -1;
     uint8_t open[0x50] = { 0 }, start[0x30] = { 0 };
     U32(open, 0) = codec == CODEC_H265;

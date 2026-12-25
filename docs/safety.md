@@ -1537,10 +1537,43 @@ measured:
   cannot run here; the N3 binary carries a small `bt_n3.c` that reports Bluetooth unavailable
   and keeps trying `usb_out` only. **Not validated / open:** Bluetooth sound on N3 with real
   hardware or a different firmware that includes a Bluetooth stack.
+- **Films: decoder and display layer.** For films the N3 build adds `/dev/ion` to the decoder's
+  `duss_hal_initialize` device list (`duss_hal_attach_ion_mem` / `detach_ion_mem`) and opens
+  `/dev/ion`; this firmware has no `/dev/ion0` node, and without that entry the decoder memory
+  request failed. The companion `mod_music_view.so` inside `dji_glasses` maps the Music program's
+  two RAM files: the 1920 × 1080 ARGB UI canvas (`/tmp/tw-music-ui.bin`, 8,294,460 bytes) and
+  the 1920 × 1080 NV12 film frame (`/tmp/tw-music-video.bin`, stride 2048, 3,317,804 bytes).
+  It draws the canvas over the stock UI layer, clears that layer for a film (leaving only the
+  bar/subtitle rows), pushes film frames to display video plane 4 through
+  `video_plane.h`, and puts the stock UI layer back when the film closes. `display_hook.c` gained
+  `odji_display_hook_set_music_pre_push`; `input_guard.c` treats
+  `/data/local/tmp/odji/music-on` as active (suppresses stock keys while Music is open and keeps
+  the screen awake).
+- **Films: device test and sound.** On one N3 (`01.00.0900`, build `29024`, no aircraft), two
+  test films copied to `/mnt/media_rw/emulated/Movies` played from `/vendor/tw-music filmfile`:
+  a 16 s 640 × 360 24 fps H.264 + MP3 file and a 12 s 640 × 360 24 fps H.264 + AAC mono 48 kHz
+  file. `tg dev snap` during playback showed the test pattern and its running timecode (readable
+  in the snapshot), independent of the stock UI. `/tmp/tw-music-view.log` showed
+  `ui active=2`, `video layer: ours, 1920x1080`, no `video push failed`, and after the end
+  `ui active=0` with `video layer: given back`; status returned to `playing=0 output=none`. The
+  N3 has no `libAACdec.so` (G3's `film_sound.c` uses it), so N3 film sound is in
+  `n3/film_sound_n3.c`: MP3 through the songs' dr_mp3 decoder and AAC through the N3's own
+  `/system/lib64/libavcodec.so` 56.13.100 (its FFmpeg 2.5-lineage API, loaded with `dlopen`).
+  That library's `AVCodecContext` and `AVPacket` layouts differ from the public n2.5 headers
+  (offsets checked against the disassembly: context audio fields at 0x1e8/0x1ec, packet data at
+  0x18 and size at 0x2c; `AVFrame` matches n2.5). Temporary PCM counters confirmed both files
+  decoded their sound tracks (AAC 1024 frames per AAC frame; MP3 1152), while status showed
+  `playing=1 output=usb` with the bench `TG_MUSIC_DEVICE=headphone` output; the agent cannot
+  hear whether the sound was audible and no A/V sync measurement was made. The test files were
+  removed afterwards. **Not yet validated:** 1920 × 1080 or 60 fps films on the N3, long films,
+  stereo/multichannel AAC, headset output by ear, and starting a film from the N3 menu (the
+  menu entry is the next checklist step).
 - **Install.** A normal `./tg install --serial=device:e3t_zv300` built the N3 bundle including
   `tw-music`, verified its SHA-256 and mode `0755`, wrote `/vendor/tw-music`, returned `/vendor`
   to read-only and restarted the receiver and modded UI. The test left the device in DJI O4 with
-  no aircraft.
+  no aircraft. Installing the plain N3 Analog bundle replaces the receiver's HDZero-capable
+  `s2_sdr_daemon` (built with `./tg dev n3-hdzero --receiver` and installed with
+  `--bundle=out/n3/hdzero-receiver`); the plain bundle has no `HDZero FPV` row.
 
 ## TWGlass bench check · 2026-12-14
 
@@ -1867,7 +1900,7 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | N3: no sleep while Analog or HDZero is open | host-tested (`mods/analog/test/n3-awake.test.ts`); DJI's idle manager held busy and given back: **validated on hardware** (2026-12-25, over USB); two minutes without USB: **not yet validated** |
 | N3: the ANALOG and HDZERO rows in Switch Aircraft | host-tested (`n3-switch-aircraft.test.ts`) and **validated on hardware** with keys over USB (2026-12-25) |
 | N3: an armed aircraft | the N3 reports none (the daemon's field is a constant zero), so HDZero stays a bench feature and Analog asks you to check |
-| N3 Music: USB-C sound path, storage list and program lifecycle | host-tested (`mods/music/test/n3.test.ts`: contract mapping, settings file, socket handover/switch-off); device-tested on one N3 (`01.00.0900`, 2026-12-26): `tw-music list` found the test MP3 on `/mnt/media_rw/emulated/Music`; `usb_out` returned `-1` with no headset; the `headphone` bench output opened at 48 kHz stereo and accepted 20 frames, with status and log correct and stop clean. **Not yet validated:** a physical USB-C headset and audibility. **Bluetooth is absent** on this N3 firmware (no bluetoothd, libsbc, HCI adapter or ttyBT0) |
+| N3 Music: USB-C sound path, storage list, films (decoder, video layer, MP3/AAC sound) and program lifecycle | host-tested (`mods/music/test/n3.test.ts`: contract mapping, shared canvas/video frame layout, settings file, socket handover/switch-off, film request handover, N3 source compile checks); device-tested on one N3 (`01.00.0900`, 2026-12-26): `tw-music list` found the test MP3; `usb_out` returned `-1` with no headset; the `headphone` bench output opened at 48 kHz stereo and accepted frames. Films: 640 × 360 H.264 with MP3 (16 s) and AAC (12 s) played; `tg dev snap` showed the picture and running timecode; the view mod took and returned video plane 4; AAC decoded through the N3's `libavcodec.so` and MP3 through dr_mp3. **Not yet validated:** a physical USB-C headset, audibility, A/V sync by ear, HD or 60 fps films on N3, and the N3 film menu entry. **Bluetooth is absent** on this N3 firmware (no bluetoothd, libsbc, HCI adapter or ttyBT0); no wlan0 was present for Wi-Fi |
 | CLI: two goggles with the same ADB serial number on one computer | host-tested (`host/cli/test/adb.test.ts`) |
 | HDZero: frames decoded in strips while they arrive, on the CPU and DSP engines | host-tested (`mods/hdzero/test/strips_test.c`, `scale_test.c`); CPU engine **validated on hardware** in Narrow (2026-12-24, one 540p60 camera); Wide and the DSP engine: **not yet validated** |
 | HDZero: each symbol levelled, a shorter channel average, symbols between the picture's told apart in fades, a gain that follows a take-off | host-tested (`mods/hdzero/test/strength_test.c`, `pilots_test.c`, `agc_test.c`) and [in simulation](#hdzero-cpu-reception-an-aircraft-in-flight); with a camera on the air: **not yet validated** |

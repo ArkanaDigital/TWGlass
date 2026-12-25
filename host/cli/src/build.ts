@@ -435,21 +435,36 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, decoder
     outputs.set(name, { data, mode: 0o644, role: "vendor", remote: `${cfg.vendorDir}/${name}` });
   }
 
-  // Music on the N3: the G3 mod's program and songs, USB-C sound and N3 paths, as one binary.
+  // Music on the N3: the G3 mod's program, songs, films and drawing, with N3 sound and display.
   const music = join(root, "mods/music");
   const musicBin = join(tmp, "tw-music");
+  const musicSongs = ["song", "player", "usb", "drive", "parts", "film_play", "film_decoder",
+    "film_picture", "film_notes", "film_file", "subtitles", "film"];
   const musicSrc = [
     join(music, "n3/main_n3.c"), join(music, "n3/tgc.c"), join(music, "n3/bt_n3.c"),
-    ...["song", "player", "usb", "drive"].map((f) => join(music, `src/${f}.c`)),
+    join(music, "n3/ui_n3.c"), join(music, "n3/phone_stub.c"), join(music, "n3/film_sound_n3.c"),
+    ...musicSongs.map((f) => join(music, `src/${f}.c`)), join(root, "device/lib/ui/draw.c"),
   ];
-  run(tc.cc, [tc.target, "-O2", "-std=gnu11", "-Wall", "-Wextra", "-fstack-protector-strong",
-    "-D_FORTIFY_SOURCE=2", "-Wl,-z,max-page-size=4096", "-Wl,--build-id=none", "-Wl,-z,relro,-z,now",
+  run(tc.cc, [tc.target, "-O2", "-std=gnu11", "-Wall", "-Wextra", "-Wno-unused-parameter", "-fstack-protector-strong",
+    "-D_FORTIFY_SOURCE=2", "-DTG_MUSIC_N3", `-DMUSIC_FONTS=${JSON.stringify(join(root, "device/lib/ui/font"))}`,
+    "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
+    "-Wl,-z,max-page-size=4096", "-Wl,--build-id=none", "-Wl,-z,relro,-z,now",
     "-I", join(music, "n3/include"), "-I", join(music, "src"), "-I", join(music, "gen"),
-    "-I", join(root, "device/sdk"), "-I", join(root, "device/runtime/common"),
+    "-I", join(root, "device/sdk"), "-I", join(root, "device/runtime/common"), "-I", join(root, "device/lib/ui"),
     "-o", musicBin, ...musicSrc, "-ldl", "-lm"]);
   run(tc.strip, ["--strip-all", musicBin]);
   checkElf(tc.readelf, musicBin, "tw-music");
   outputs.set("tw-music", { data: readFileSync(musicBin), mode: 0o755, role: "vendor", remote: `${cfg.vendorDir}/tw-music` });
+
+  // The companion mod in dji_glasses: shows the canvas and film frames, keeps the UI layer clear for a film.
+  const viewOut = join(tmp, "mod_music_view.so");
+  run(tc.cc, [tc.target, "-O2", "-Wall", "-Wextra", "-Wno-unused-function", "-Wno-unused-variable",
+    "-fPIC", "-fvisibility=hidden", "-I", join(src, "mods"), "-I", join(music, "n3/include"), "-I", join(music, "gen"),
+    "-I", join(src, "mods/mods/sdr-view"), "-I", join(root, "device/sdk"),
+    "-shared", "-o", viewOut, join(music, "n3/music_view.c"), "-ldl"]);
+  checkElf(tc.readelf, viewOut, "mod_music_view.so");
+  outputs.set("mod_music_view.so", { data: patchN3AnalogBinary(readFileSync(viewOut)), mode: 0o644, role: "vendor",
+    remote: `${cfg.vendorDir}/mod_music_view.so` });
 
   const rfSwitch = readFileSync(join(src, "sdr/s2_rf_switch.sh"));
   const bootSh = readFileSync(join(src, "n3boot/odji_boot.sh"));

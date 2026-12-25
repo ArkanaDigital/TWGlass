@@ -37,4 +37,6 @@
 #undef TG_MUSIC_PAGE
 #define TG_MUSIC_PAGE TG_N3_PAGE
 
+#define N3_ION TG_N3_ION
+
 #endif /* MUSIC_N3_CONTRACT_H */
