@@ -287,6 +287,24 @@ static int acquire(cvbs_t *d, const cvbs_view_t *v)
     return 1;
 }
 
+/* Samples were lost, or the source changed: no V-sync at the expected place, and the last two fields have theirs at
+ * another one. Moves the origin there. Without this a loss of whole lines, which leaves the line grid in place, kept
+ * the picture at a wrong height for good (N3, a block lost between two epochs, 2026-12-25). */
+static void vsync_moved(cvbs_t *d, const cvbs_view_t *v)
+{
+    const int fl = d->std->field_lines, bn = d->std->broad_n, jx = 2 * d->std->vs_line;
+    int64_t nl, before;
+    int np, p;
+    if (d->weak || !cvbs_vsync(d, v, d->lam0, jx - 2 * fl, jx + d->rows, jx + d->rows, &nl, &np) ||
+        !cvbs_vsync(d, v, nl - fl, jx - 4, jx + 3 + bn, jx - np, &before, &p)) return;
+    while (nl - d->lam0 > fl / 2) nl -= fl;
+    while (d->lam0 - nl > fl / 2) nl += fl;
+    d->lam0 = nl;
+    d->par = np;
+    d->vs_prev_ok = d->v_matches = d->v_miss = 0;
+    d->st.vsync_fix++;
+}
+
 /* V-sync of the field being built (its VBI precedes strip 0); corrects origin / parity, learns field steps.
  * Once two consecutive field intervals agree (v_matches >= 2), narrow the gate to +-1.5 lines (radius 3 half-lines)
  * and ignore half-line parity glitches so VBI noise bursts cannot roll the picture (OpenN3Display flywheel).
@@ -305,6 +323,7 @@ static void vsync_check(cvbs_t *d, const cvbs_view_t *v)
         } else {
             d->v_matches = 0;
         }
+        vsync_moved(d, v);
         return;
     }
     d->v_miss = 0;

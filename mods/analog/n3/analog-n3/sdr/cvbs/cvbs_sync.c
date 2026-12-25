@@ -169,12 +169,13 @@ int cvbs_measure(const cvbs_t *d, const cvbs_view_t *v, double pred, double win,
     }
     if (best < 0.0 || bestd > win) return 0;
 
+    /* Medians of three-sample means: one turn of a carrier or of phase steps near 5 MHz, whose own median is off. */
     float tmp[160];
     int a = (int)(best + 1.0 * spu), b = (int)(best + 3.8 * spu), k = 0;
-    for (int i = a; i < b && k < 160; i++) tmp[k++] = x[i];
+    for (int i = a; i < b && k < 160; i++) tmp[k++] = (x[i - 1] + x[i] + x[i + 1]) / 3.0f;
     *tip = median_f(tmp, k);
     a = (int)(best + 5.0 * spu); b = (int)(best + 8.8 * spu); k = 0;
-    for (int i = a; i < b && i < n && k < 160; i++) tmp[k++] = x[i];
+    for (int i = a; i < b && i + 1 < n && k < 160; i++) tmp[k++] = (x[i - 1] + x[i] + x[i + 1]) / 3.0f;
     if (k < 8) return 0;
     *blank = median_f(tmp, k);
     *edge = (double)s0 + best;
@@ -202,7 +203,9 @@ int cvbs_vsync(cvbs_t *d, const cvbs_view_t *v, int64_t lam0, int jlo, int jhi, 
         double a = t0 + 0.1 * hl, b = t0 + 0.9 * hl;
         if (a < 0.0 || !avail(v, a, b) || cvbs_in_hole(v, a, b)) { duty[i] = -1.0f; continue; }
         int low = 0, cnt = 0;
-        for (uint64_t s = (uint64_t)a; s < (uint64_t)b; s += 2, cnt++) low += cvbs_vget(d, v, s) < thr;
+        /* Three samples are one turn of what is left of a carrier or of phase steps near 5 MHz. */
+        for (uint64_t s = (uint64_t)a; s + 2 < (uint64_t)b; s += 3, cnt++)
+            low += cvbs_vget(d, v, s) + cvbs_vget(d, v, s + 1) + cvbs_vget(d, v, s + 2) < 3.0f * thr;
         duty[i] = (float)low / (float)cnt;
     }
     const int bn = d->std->broad_n;
@@ -277,23 +280,29 @@ static void line_levels(const int8_t *a, int n, double e, double spu, float *tip
  * the 1 % period check and the V-sync search after it reject a false lock. */
 #define ACQ_TOL 0.006
 
-/* Acquisition input: median of 5 (removes FM clicks up to 2 samples wide) then a centred 5-sample mean. The sync
- * pulse (4.7 us = ~48 samples at 10.24 MSPS) and its edges' centres survive; noise spikes no longer break the
- * edge pairs, so a weak link (clicks ~4 %: no lock ever, 2026-12-14 bench) locks and re-locks again. */
+static inline int lower(int a, int b) { return a < b ? a : b; }
+static inline int upper(int a, int b) { return a > b ? a : b; }
+
+/* Acquisition input. A mean of 3 has its null at a third of the sample rate (5.1 MHz at 15.36 MSPS) and takes out what
+ * some transmitters add above the video, such as an audio carrier. Then the median of 5 such means, 3 apart: an FM click
+ * up to 4 samples wide reaches only 2 of them. Then a mean of 3 again. The sync pulse (4.7 us) and its edges' centres
+ * survive. A weak link locks 3 dB earlier than with a median of 5 neighbours and a mean of 5 (simulated camera). */
 static void acq_smooth(int8_t *a, int n)
 {
-    static int8_t t[ACQ_MAX];
-    if (n < 8) return;
-    for (int i = 0; i < n; i++) {
-        int w[5], k = 0;
-        for (int j = i - 2; j <= i + 2; j++) w[k++] = a[j < 0 ? 0 : j >= n ? n - 1 : j];
-        for (int x = 1; x < 5; x++) for (int y = x; y > 0 && w[y - 1] > w[y]; y--) { int q = w[y]; w[y] = w[y - 1]; w[y - 1] = q; }
-        t[i] = (int8_t)w[2];
+    static int16_t t[ACQ_MAX], u[ACQ_MAX];
+    if (n < 16) return;
+    for (int i = 1; i < n - 1; i++) t[i] = (int16_t)(a[i - 1] + a[i] + a[i + 1]);
+    t[0] = t[1];
+    t[n - 1] = t[n - 2];
+    for (int i = 0; i < 6; i++) { u[i] = t[i]; u[n - 1 - i] = t[n - 1 - i]; }
+    for (int i = 6; i < n - 6; i++) {
+        const int p = t[i - 6], q = t[i - 3], m = t[i], r = t[i + 3], s = t[i + 6];
+        const int x = upper(lower(p, q), lower(r, s)), y = lower(upper(p, q), upper(r, s));
+        u[i] = (int16_t)upper(lower(m, x), lower(upper(m, x), y));
     }
-    int acc = 2 * t[0] + t[0] + t[1] + t[2];
-    for (int i = 0; i < n; i++) {
-        a[i] = (int8_t)((acc + (acc >= 0 ? 2 : -2)) / 5);
-        acc += t[i + 3 < n ? i + 3 : n - 1] - t[i - 2 < 0 ? 0 : i - 2];
+    for (int i = 1; i < n - 1; i++) {
+        const int s = u[i - 1] + u[i] + u[i + 1];
+        a[i] = (int8_t)((s + (s >= 0 ? 4 : -4)) / 9);
     }
 }
 
@@ -329,9 +338,14 @@ int cvbs_acquire(cvbs_t *d, const cvbs_view_t *v)
         if (acc > cnt / 2) { p50 = (int)i - 128; break; }
     }
     if (p50 - p1 < 6) { DBG("acq: p1 %d p50 %d n %llu\n", p1, p50, (unsigned long long)n); return 0; }
-    float thr = (float)p1 + 0.35f * (float)(p50 - p1);
-    {   /* line rhythm in the newest 10 ms: >= 15 edge pairs one line apart (either standard) */
-        int nqe = h_edges(d->acq + (n - nq), (int)nq, thr, spu, e, 4096), per = 0;
+    float thr = 0.0f;
+    int per = 0;
+    /* line rhythm in the newest 10 ms: >= 10 edge pairs one line apart (either standard). In a bright picture (median
+     * above 74 IRE, such as the sky) the first threshold lies above blanking and sees no sync: then a lower one. */
+    for (int low = 0; low < 2 && per < 10; low++) {
+        thr = (float)p1 + (low ? 0.2f : 0.35f) * (float)(p50 - p1);
+        const int nqe = h_edges(d->acq + (n - nq), (int)nq, thr, spu, e, 4096);
+        per = 0;
         for (int i = 1; i < nqe; i++) {
             double dd = e[i] - e[i - 1];
             for (int c = 0; c < 2; c++) {
@@ -339,8 +353,8 @@ int cvbs_acquire(cvbs_t *d, const cvbs_view_t *v)
                 per += m_fabs(dd - Ln) < ACQ_TOL * Ln;
             }
         }
-        if (per < 10) { DBG("acq: no line rhythm (%d)\n", per); return 0; }
     }
+    if (per < 10) { DBG("acq: no line rhythm (%d)\n", per); return 0; }
     for (uint64_t i = 0; i < n - nq; i++) {
         int x = (int8_t)v->buf[(s + i) & v->mask];
         d->acq[i] = (int8_t)(d->cfg.invert ? (x == -128 ? 127 : -x) : x);
@@ -384,7 +398,7 @@ int cvbs_acquire(cvbs_t *d, const cvbs_view_t *v)
         double r = e[i] - (a + b * x);
         if (m_fabs(r) < 4.0) {
             el[m] = (int64_t)x; ea[m] = e[i]; m++; off = 0;
-            if (m == 48 || (m > 48 && (m & 63) == 0)) {         /* refit */
+            if (m == 12 || m == 24 || m == 48 || (m > 48 && (m & 63) == 0)) {   /* refit: L0 is off by up to 0.3 sample */
                 double sx = 0, sy = 0, sxx = 0, sxy = 0;
                 for (int k = 0; k < m; k++) { sx += el[k]; sy += ea[k]; sxx += (double)el[k] * el[k]; sxy += el[k] * ea[k]; }
                 double den = m * sxx - sx * sx;
