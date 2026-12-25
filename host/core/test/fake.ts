@@ -19,6 +19,8 @@ export class FakeGoggles implements Device {
   readonly runconModes: string[] = [];
   /** the model the identity properties report (an N3 needs its own, see targets.json) */
   model = "e3t_zv902";
+  /** tgd's times, where a test needs others than fakeEnv's */
+  readonly env: NodeJS.ProcessEnv = {};
   constructor(readonly root: string) {}
 
   /** /vendor/x, /data/x, /system/x, /cache/x → <root>/vendor/x … (not /proc, /sys, /dev). */
@@ -52,7 +54,7 @@ export class FakeGoggles implements Device {
     // /vendor remounts (natartos removal) are simulated; tgd has its own (TG_HOST)
     if (/^mount -o remount,r[ow] \/vendor$/.test(cmd)) return { out: "", code: 0 };
     if (cmd === "grep ' /vendor ' /proc/mounts") return { out: "/dev/block/x /vendor ext4 ro,seclabel 0 0\n", code: 0 };
-    const r = spawnSync("sh", ["-c", this.map(cmd)], { env: fakeEnv(this.root), encoding: "utf8", timeout: 30000 });
+    const r = spawnSync("sh", ["-c", this.map(cmd)], { env: { ...fakeEnv(this.root), ...this.env }, encoding: "utf8", timeout: 30000 });
     return { out: (r.stdout ?? "") + (r.stderr ?? ""), code: r.status ?? -1 };
   }
 
