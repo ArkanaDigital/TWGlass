@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { FirmwareInfo } from "../../core/src/contract.ts";
 import { parseRc, shq, sleep, wrapRc, type Device, type ShellResult } from "../../core/src/device.ts";
 import { connected, stayedEnforcing } from "../../core/src/selinux.ts";
+import { targets, type Platform } from "../../core/src/targets.ts";
 
 const ADB = process.env.ADB ?? "adb";
 
@@ -24,10 +25,21 @@ export function adbAvailable(): boolean {
   return spawnSync(ADB, ["version"], { encoding: "utf8" }).status === 0;
 }
 
-export async function adbDevices(): Promise<{ serial: string; state: string }[]> {
-  const r = await adb(["devices"]);
-  return r.out.toString().split("\n").slice(1).map((l) => l.trim().split(/\s+/)).filter((p) => p.length >= 2)
-    .map(([serial, state]) => ({ serial, state }));
+/** The connected devices, or those `want` names (serial, device:…, usb:…, as adb's -s takes them). Their `serial` selects
+ *  one: DJI's goggles all report the same number, so two of them go by their model or, if that is the same too, their port. */
+export async function adbDevices(want?: string): Promise<{ serial: string; state: string }[]> {
+  const r = await adb(["devices", "-l"]);
+  const devs = r.out.toString().split("\n").slice(1).map((l) => l.trim().split(/\s+/)).filter((p) => p.length >= 2);
+  const own = (name?: string) => !!name && devs.filter((d) => d.includes(name)).length === 1;
+  return devs.filter((d) => !want || d.includes(want)).map((d) => ({
+    serial: [d[0], ...["device:", "usb:"].map((k) => d.find((w) => w.startsWith(k)))].find(own) ?? d[0], state: d[1],
+  }));
+}
+
+/** Whether a DJI USB device is that model, by its product name ("Goggles_N3 -…"): the models share their USB ids. */
+export function usbModel(x: { productName?: string | null }, model: Platform): boolean {
+  const bare = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return bare(x.productName ?? "").startsWith(bare(targets[model].name));
 }
 
 export class AdbDevice implements Device {
@@ -100,11 +112,11 @@ export class AdbDevice implements Device {
 export async function connectDevice(serial?: string, opts: { requireInstaller?: boolean } = {}): Promise<AdbDevice> {
   if (!adbAvailable()) throw new Error("adb not found: install Android platform-tools (or set $ADB)");
   const want = serial ?? process.env.ANDROID_SERIAL;
-  const devs = (await adbDevices()).filter((d) => d.state === "device");
-  if (want && !devs.some((d) => d.serial === want)) throw new Error(`device ${want} not connected (adb devices)`);
-  if (!want && !devs.length) throw new Error("no ADB device: connect the goggles and run ./tg adb to enable ADB");
-  if (!want && devs.length > 1) throw new Error(`several ADB devices (${devs.map((d) => d.serial).join(", ")}): use --serial`);
-  const dev = new AdbDevice(want ?? devs[0].serial);
+  const devs = (await adbDevices(want)).filter((d) => d.state === "device");
+  if (want && !devs.length) throw new Error(`device ${want} not connected (adb devices)`);
+  if (!devs.length) throw new Error("no ADB device: connect the goggles and run ./tg adb to enable ADB");
+  if (devs.length > 1) throw new Error(`several ADB devices (${devs.map((d) => d.serial).join(", ")}): use --serial`);
+  const dev = new AdbDevice(devs[0].serial);
   await connected(dev, opts);
   if (!dev.permissive) process.stderr.write(`warning: ${stayedEnforcing(dev.firmware)}\n`);
   return dev;

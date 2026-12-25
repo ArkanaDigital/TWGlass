@@ -123,7 +123,8 @@ function wrap(text: string, width: number): string[] {
 function help(out: Out) {
   const lines = [
     "tg — TWGlass CLI (Node >= 24). Add --json to any command for machine output.",
-    "Device commands use the system adb; --serial=S picks a device.",
+    "Device commands use the system adb; --serial=S picks a device. Goggles that share a serial number",
+    "go by their model: --serial=device:e3t_zv300 (Goggles N3), --serial=device:e3t_zv902 (Goggles 3).",
     "",
   ];
   const listed = Object.entries(commands).filter(([, c]) => !c.hidden);
