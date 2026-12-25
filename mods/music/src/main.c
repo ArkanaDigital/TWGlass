@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "bt.h"
+#include "drive.h"
 #include "film.h"
 #include "music.h"
 #include "player.h"
@@ -110,6 +111,7 @@ static int next_word(char word[16]) {
 
 /* screen.h: every frame of an open screen, and every second without one */
 static int turn(void) {
+    static int drives;
     struct signalfd_siginfo s;
     char word[16];
     int screen = -1;
@@ -118,6 +120,10 @@ static int turn(void) {
         if (k >= 0) screen = k;
     }
     if (read(g_signals, &s, sizeof s) > 0) g_end = KILLED;
+    if (drive_look() != drives) {
+        drives = drive_look();
+        player_scan(is_set("shuffle", "1"));
+    }
     tell();
     return g_end ? SCREEN_NONE : screen;
 }
@@ -132,7 +138,9 @@ static void on_key(int key) {
 }
 
 int main(int argc, char **argv) {
-    static const char *const folders[] = { TG_MUSIC_FOLDER_SD, TG_MUSIC_FOLDER_INTERNAL }, *const films[] = { TG_MUSIC_FILMS_SD, TG_MUSIC_FILMS_INTERNAL };
+    /* DJI keeps its recordings beside those on the card, so there it is one folder; of a drive it is all */
+    static const char *const folders[] = { TG_MUSIC_FOLDER_SD, TG_MUSIC_FOLDER_INTERNAL, TG_MUSIC_DRIVE };
+    static const char *const films[] = { TG_MUSIC_FILMS_SD, TG_MUSIC_FILMS_INTERNAL, TG_MUSIC_DRIVE };
     if (argc == 5 && !strcmp(argv[1], "film")) {
         log_open();
         _exit(film_main(atoi(argv[2]), atoll(argv[3]), argv[4]));   /* what its threads and DJI's libraries hold goes with it */
@@ -161,9 +169,10 @@ int main(int argc, char **argv) {
     tg_status_self(text, sizeof text);
     tg_status_store(in_run(path, TG_MUSIC_STATE), text);
     tgc_cfg_get(TG_MUSIC_MOD, "volume", volume, sizeof volume);
-    player_start(folders, 2, atoi(volume));
+    drive_look();
+    player_start(folders, 3, atoi(volume));
     say("started: %d songs", player_scan(is_set("shuffle", "1")));
-    films_in(films, 2);
+    films_in(films, 3);
     bt_on_key(on_key);
     bt_reconnect();
 
@@ -185,6 +194,7 @@ int main(int argc, char **argv) {
     unlink(in_run(path, TG_MUSIC_STATE));
     unlink(in_run(path, TG_HOME_STATUS));
     player_stop();
+    drive_off();
     bt_off();
     say("ended");
     char late[16];                  /* switched on again meanwhile */

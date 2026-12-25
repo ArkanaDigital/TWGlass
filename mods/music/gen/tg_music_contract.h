@@ -13,6 +13,7 @@
 #define TG_MUSIC_FILMS_SD "/mnt/media_rw/sdcard0/Movies"
 #define TG_MUSIC_FILMS_INTERNAL "/mnt/media_rw/emulated/Movies"
 #define TG_MUSIC_FILM_LOCK "film.lock"
+#define TG_MUSIC_DRIVE "/tmp/tg-music-usb"
 
 #define TG_BT_FOLDER "/tmp/tg-music"
 #define TG_BT_BUS "tg_music"

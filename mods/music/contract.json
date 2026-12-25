@@ -11,7 +11,8 @@
     "folder_internal": "/mnt/media_rw/emulated/Music",
     "films_sd": "/mnt/media_rw/sdcard0/Movies",
     "films_internal": "/mnt/media_rw/emulated/Movies",
-    "film_lock": "film.lock"
+    "film_lock": "film.lock",
+    "drive": "/tmp/tg-music-usb"
   },
   "bt": {
     "$comment": "DJI's own Bluetooth parts (Unisoc UWE5622, BlueZ 5.37), off unless its phone link uses them. The folder is in RAM: like the services in it, it lasts until power-off.",

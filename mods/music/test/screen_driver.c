@@ -6,6 +6,7 @@
  *                           bt: phase name bwhy bvolume left right case; fwhy: why the next film ends
  *   found <id> <signal> <paired> <name>   lost            the headsets listed
  *   sound <file>            16-bit mono at 44.1 kHz, heard from now on
+ *   drive <folder>          a USB drive with these films comes; "drive -" goes; "drive !" cannot be read
  *   wait <ms>   key <NAME>   held <NAME>   turn <n>        turn: what main's hook answers next
  *   dump <file>             the canvas as raw 0xAARRGGBB
  * What comes before the first wait is so when the screen opens.
@@ -20,6 +21,7 @@
 #undef tgc_mono_ms
 #include "ui_internal.h"
 #include "../src/bt.h"
+#include "../src/drive.h"
 #include "../src/film.h"
 #include "../src/music.h"
 #include "../src/player.h"
@@ -29,7 +31,9 @@ static player_view P = { .songs = 12, .title = "An-Najm", .artist = "Mishary Ras
 static bt_view B = { .volume = -1 };
 static int64_t clock_ms = 100000, wait_until;
 static int turns = -1, held, opened;
-static char film_why[128];
+static char film_why[128], drive[128] = "-";
+static const char *movies[] = { "/nowhere", drive };
+static int drives;
 static int16_t *sound;
 static long sound_n, sound_from;
 
@@ -117,6 +121,7 @@ int tg_ui_key(tg_ui *ui, int timeout_ms) {
         else if (sscanf(line, "turn %d", &signal) == 1) turns = signal;
         else if (sscanf(line, "key %127s", a) == 1) return key_named(a);
         else if (sscanf(line, "held %127s", a) == 1) { held = 1; return key_named(a); }
+        else if (sscanf(line, "drive %127s", drive) == 1) drives++;
         else if (sscanf(line, "sound %127s", a) == 1) {
             FILE *f = fopen(a, "rb");
             sound = realloc(sound, 2 * 44100 * 60);
@@ -154,6 +159,10 @@ void bt_look(bt_view *v) { *v = B; }
 void bt_search(int on) { printf("search %d\n", on); }
 void bt_choose(unsigned id) { printf("choose %u\n", id); }
 
+int drive_look(void) { return drives; }
+const char *drive_why(void) { return drive[0] == '!' ? "The USB drive cannot be read. Format it as exFAT or FAT32." : ""; }
+int drive_has(const char *path) { return drive[0] == '/' && !strncmp(path, drive, strlen(drive)); }
+
 int film_show(const char *path, int64_t at, int (*turn)(void), char why[128]) {
     (void)turn;
     printf("film %s from %lld\n", strrchr(path, '/') + 1, (long long)at / 1000);
@@ -168,8 +177,8 @@ int main(int argc, char **argv) {
     fonts = argv[1];
     int which = !strcmp(argv[2], "pair") ? SCREEN_PAIR : !strcmp(argv[2], "songs") ? SCREEN_SONGS : !strcmp(argv[2], "films") ? SCREEN_FILMS : SCREEN_PLAYER;
     const int place = !strcmp(argv[3], "left") ? PLACE_LEFT : !strcmp(argv[3], "right") ? PLACE_RIGHT : PLACE_BOTTOM;
-    const char *const movies[] = { argc > 4 ? argv[4] : "/nowhere" };
-    films_in(movies, 1);
+    if (argc > 4) movies[0] = argv[4];
+    films_in(movies, 2);
     tg_ui_key(NULL, 0);
     while (which) which = screen_show(which, place, turn);
     puts("nothing shown");
