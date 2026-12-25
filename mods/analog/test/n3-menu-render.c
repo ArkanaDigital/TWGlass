@@ -37,7 +37,11 @@ static am_ui_t scene(const char *name) {
     if (!strcmp(name, "audio")) ui.cat = AM_CAT_AUDIO;
     if (!strcmp(name, "display")) ui.cat = AM_CAT_DISPLAY;
     if (!strcmp(name, "quick")) { ui.quick = 1; ui.quick_tile = 2; }
-    if (!strcmp(name, "hdzero")) { ui.quick = ui.direct = ui.hdzero = 1; ui.quick_tile = Q_EXIT; }
+    if (!strcmp(name, "hdzero")) {
+        ui.quick = ui.direct = ui.hdzero = 1;
+        ui.quick_tile = Q_CHANNEL;
+        am_hdzero_select(&ui, 5510);
+    }
     if (!strcmp(name, "hud")) ui.cat = AM_CAT_HUD;
     int id = ui.cat == AM_CAT_HUD ? R_HUD_COLOR : R_ASPECT;
     if (ui.cat == AM_CAT_HUD || ui.cat == AM_CAT_ANALOG) ui.sub_row[ui.cat] = row(ui.cat, id);

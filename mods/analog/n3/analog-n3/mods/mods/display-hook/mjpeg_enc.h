@@ -90,6 +90,9 @@ typedef struct {
     uint8_t  len[256];
 } mj_huff_t;
 
+/* A picture on a layer below the UI: NV12, BT.709 in the limited range, in the middle of the screen. */
+typedef struct { const uint8_t *px; int w, h, stride; } mj_under_t;
+
 typedef struct {
     mj_huff_t dc_y, ac_y, dc_c, ac_c;
     uint8_t   qt_y[64];
@@ -98,7 +101,34 @@ typedef struct {
     int32_t   qinv_c[64];
     int       quality;
     int       huff_ready;
+    mj_under_t under;
 } mj_ctx_t;
+
+static inline uint32_t mj_over(uint32_t ui, int32_t under, int32_t rest)
+{
+    const int32_t v = (int32_t)(ui & 255u) + (under < 0 ? 0 : under > 255 ? 255 : under) * rest / 255;
+    return (uint32_t)(v > 255 ? 255 : v);
+}
+
+/* Lays the picture under rows [y0, y0 + rows) of the UI, whose colours are premultiplied. */
+static void mj_lay_under(uint32_t *restrict ui, int src_w, int src_h, int y0, int rows, const mj_under_t *u)
+{
+    const int left = (src_w - u->w) / 2, top = (src_h - u->h) / 2;
+    for (int k = 0; k < rows; k++) {
+        const int y = y0 + k - top;
+        if (y < 0 || y >= u->h) continue;
+        const uint8_t *restrict luma = u->px + (size_t)y * (size_t)u->stride;
+        const uint8_t *restrict uv = u->px + (size_t)(u->h + y / 2) * (size_t)u->stride;
+        uint32_t *restrict out = ui + (size_t)k * (size_t)src_w + left;
+        for (int x = 0; x < u->w; x++) {
+            const uint32_t p = out[x];
+            const int32_t rest = 255 - (int32_t)(p >> 24);
+            const int32_t l = 298 * (luma[x] - 16) + 128, cb = uv[x & ~1] - 128, cr = uv[x | 1] - 128;
+            out[x] = 0xff000000u | mj_over(p >> 16, (l + 459 * cr) >> 8, rest) << 16 |
+                     mj_over(p >> 8, (l - 55 * cb - 136 * cr) >> 8, rest) << 8 | mj_over(p, (l + 541 * cb) >> 8, rest);
+        }
+    }
+}
 
 static void mj_build_huff(mj_huff_t *h, const uint8_t bits[16], const uint8_t *vals)
 {
@@ -200,8 +230,8 @@ static void mj_fdct_8x8(int32_t *d)
         int32_t t10 = t0 + t3, t13 = t0 - t3;
         int32_t t11 = t1 + t2, t12 = t1 - t2;
 
-        p[0] = (t10 + t11) << 2;
-        p[4] = (t10 - t11) << 2;
+        p[0] = (t10 + t11) * 4;
+        p[4] = (t10 - t11) * 4;
 
         int32_t z1 = (t12 + t13) * 4433;
         p[2] = (z1 + t13 * 6270 + 1024) >> 11;
@@ -417,6 +447,7 @@ static size_t mj_encode_strip(const mj_ctx_t *ctx, const uint32_t *argb,
         const uint32_t *band_src = argb + (size_t)sy_base * (size_t)src_w;
         if (band) {
             memcpy(band, band_src, (size_t)avail * (size_t)src_w * sizeof(uint32_t));
+            if (ctx->under.px) mj_lay_under(band, src_w, src_h, sy_base, avail, &ctx->under);
             for (int r = avail; r < band_rows; r++)
                 memcpy(band + (size_t)r * (size_t)src_w,
                        band + (size_t)(avail - 1) * (size_t)src_w,

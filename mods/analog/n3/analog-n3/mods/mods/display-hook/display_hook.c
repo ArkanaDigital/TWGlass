@@ -56,6 +56,7 @@
 #define DH_MIRROR_PORT  5900
 #define DH_MIRROR_MAGIC 0x4E334741u /* "AG3N" little-endian */
 #define DH_JPEG_CAP     (4u * 1024u * 1024u) /* 4 MB (1 MB/strip) fits full-screen Analog static at Q=95 */
+#define DH_UNDER_CAP    (2048u * DH_FRAME_H * 3u / 2u)   /* NV12, whole screen */
 
 #define DH_FLAG_LIVE_PUSH     (1u << 0)
 #define DH_FLAG_HEARTBEAT     (1u << 1)
@@ -104,6 +105,8 @@ static volatile int g_have_args;
 #define DH_EW_MAX_WAIT_US   100000ULL
 #define DH_EW_HOLD_US       100000ULL
 #define DH_EW_VIDEO_LIVE_US 1000000ULL
+#define DH_EW_COVERED_US    500000ULL /* between two draws of the stock UI under running video */
+static uint64_t g_ew_begin_us;  /* EW last began to draw */
 static void    *g_ew_draw_buf;  /* frame_buf the stock UI is drawing: push_flip never flips onto it */
 static uint64_t g_ew_end_us;    /* EW finished drawing it (0 = still drawing) */
 static uint64_t g_switch_us;    /* scanout last moved to the other buffer */
@@ -523,6 +526,53 @@ int odji_display_hook_push_flip(void (*blit_cb)(uint32_t *dst_surf, int is_backb
     return rc;
 }
 
+/* For a picture on another of the display's layers (sdr-view): DJI's display handle once it is
+ * known, and a push there. It covers the stock UI like push_flip()'s picture. `px` is the frame's
+ * picture (mj_under_t), which the mirror lays under the UI; a NULL frame says that it goes away.
+ * The mirror copies it first, for several pictures' time under load (N3, 2026-12-25). Until then
+ * nothing else may be painted in that one (held), so the video does not wait for the mirror. */
+static mj_under_t      g_under;
+static const uint8_t  *g_held;
+static pthread_mutex_t g_under_mtx = PTHREAD_MUTEX_INITIALIZER;
+__attribute__((visibility("default")))
+const uint8_t *odji_display_hook_held(void)
+{
+    return __atomic_load_n(&g_held, __ATOMIC_ACQUIRE);
+}
+
+__attribute__((visibility("default")))
+void *odji_display_hook_get_handle(void)
+{
+    return __atomic_load_n(&g_last_handle, __ATOMIC_ACQUIRE);
+}
+
+__attribute__((visibility("default")))
+int odji_display_hook_push_direct(int plane_id, void *frame_buf, const uint8_t *px, int w, int h, int stride)
+{
+    int rc = -1;
+    if (!frame_buf) {
+        pthread_mutex_lock(&g_under_mtx);
+        g_under.px = NULL;
+        pthread_mutex_unlock(&g_under_mtx);
+        while (odji_display_hook_held()) usleep(1000);
+        return 0;
+    }
+    pthread_mutex_lock(&g_push_mtx);
+    if (g_have_args && g_real) {
+        g_flip_us = dh_now_us();
+        rc = g_real(g_last_handle, plane_id, frame_buf);
+        if (!rc) {
+            pthread_mutex_lock(&g_under_mtx);
+            g_under = (mj_under_t){ px, w, h, stride };
+            pthread_mutex_unlock(&g_under_mtx);
+        }
+        dh_mirror_capture_locked(DH_FLAG_LIVE_PUSH);
+    }
+    pthread_mutex_unlock(&g_push_mtx);
+    if (rc == 0) odji_health_frame();
+    return rc;
+}
+
 /* ---- Stock UI render gate ------------------------------------------------
  * libewrte_gfx_soft double-buffers blindly: GfxBeginUpdate(h) returns h[1], the surface it did
  * not commit last, and GfxEndUpdate swaps h[0]/h[1] and commits. Its only throttle is the
@@ -534,11 +584,22 @@ static void dh_ew_begin(const void *ew_fb)
 {
     __atomic_add_fetch(&g_ew_updates, 1UL, __ATOMIC_RELAXED);
     pthread_mutex_lock(&g_push_mtx);
-    int t = -1, o = -1;
-    for (int k = 0; k < g_buf_map_cnt; k++) {
-        if ((const void *)g_buf_map[k].vaddr == ew_fb) t = k;
-        else if (g_buf_map[k].vaddr) o = k;
+    int t, o;
+    for (;;) {
+        t = o = -1;
+        for (int k = 0; k < g_buf_map_cnt; k++) {
+            if ((const void *)g_buf_map[k].vaddr == ew_fb) t = k;
+            else if (g_buf_map[k].vaddr) o = k;
+        }
+        /* Nobody sees what EW draws under running video. But each draw costs it 36 ms on a core
+         * (N3, 2026-12-25: ten a second) and takes the video's back buffer for longer than that. */
+        uint64_t now = dh_now_us();
+        if (t < 0 || now - g_flip_us >= DH_EW_HOLD_US || now - g_ew_begin_us >= DH_EW_COVERED_US) break;
+        pthread_mutex_unlock(&g_push_mtx);
+        usleep(8000);
+        pthread_mutex_lock(&g_push_mtx);
     }
+    g_ew_begin_us = dh_now_us();
     if (t < 0) { /* not one of the pushed surfaces: leave the stock UI alone */
         g_ew_nomap++;
         pthread_mutex_unlock(&g_push_mtx);
@@ -1243,6 +1304,22 @@ int _ZN10McTutorial7Manager4initEv(void *self)
     return real_init ? real_init(self) : 0;
 }
 
+/* The picture below the UI as it is now, in `copy`: its own buffer goes back to the video. */
+static mj_under_t dh_copy_under(uint8_t *copy)
+{
+    pthread_mutex_lock(&g_under_mtx);
+    mj_under_t u = g_under;
+    const size_t n = (size_t)u.stride * (size_t)u.h * 3u / 2u;
+    if (!copy || n > DH_UNDER_CAP) u.px = NULL;
+    __atomic_store_n(&g_held, u.px, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&g_under_mtx);
+    if (!u.px) return u;
+    memcpy(copy, u.px, n);
+    __atomic_store_n(&g_held, NULL, __ATOMIC_RELEASE);
+    u.px = copy;
+    return u;
+}
+
 /* ---- Runtime workers & TCP Live Mirror Server -------------------------- */
 
 #ifndef ODJI_DISPLAY_HOOK_TEST
@@ -1463,9 +1540,11 @@ static void dh_serve_mirror_client(int cfd)
 
     uint8_t *jpeg = (uint8_t *)malloc(DH_JPEG_CAP);
     uint8_t *jtmp = (uint8_t *)malloc(DH_JPEG_CAP);
-    if (!jpeg || !jtmp) {
+    uint8_t *under = (uint8_t *)malloc(DH_UNDER_CAP);
+    if (!jpeg || !jtmp || !under) {
         free(jpeg);
         free(jtmp);
+        free(under);
         dh_log("mirror: alloc failed");
         return;
     }
@@ -1606,6 +1685,7 @@ static void dh_serve_mirror_client(int cfd)
             }
             uint64_t t0 = dh_now_us();
             int used_q = quality;
+            mj.under = dh_copy_under(under);
             jlen = dh_encode_jpeg_adaptive(&pool, &mj, src, DH_FRAME_W, DH_FRAME_H,
                                            half_res, quality, jpeg, DH_JPEG_CAP,
                                            jtmp, DH_JPEG_CAP, &used_q);
@@ -1652,6 +1732,7 @@ static void dh_serve_mirror_client(int cfd)
     dh_bl_restore_after_mirror();
     free(jpeg);
     free(jtmp);
+    free(under);
     dh_log("mirror: client disconnected (sent=%u frames, bl wanted=%d applied=%d)",
            seq, g_bl_wanted, g_bl_applied);
 }

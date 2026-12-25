@@ -153,6 +153,7 @@ typedef struct {
     int  pct;
     char line1[96];
     char line2[96];
+    char title[32];
 } sv_popup_t;
 
 /* Draw relative to the card, both on the full display and in its back buffer. */
@@ -176,7 +177,16 @@ static void sv_fill_rect(uint32_t *fb, int dst_w, int dst_h,
     }
 }
 
-/* Parse "STATE|PCT|LINE1|LINE2" popup descriptor (exported for host unit testing). */
+/* Copies one field and returns the next. What follows the line is of an earlier, longer one. */
+static const char *sv_popup_field(const char *s, char *out, size_t size)
+{
+    if (!s) return NULL;
+    size_t len = strcspn(s, "|\r\n");
+    snprintf(out, size, "%.*s", (int)len, s);
+    return s[len] == '|' ? s + len + 1 : NULL;
+}
+
+/* Parse "STATE|PCT|LINE1|LINE2|TITLE" popup descriptor (exported for host unit testing). */
 int sv_parse_popup(const char *text, sv_popup_t *out)
 {
     if (!out) return 0;
@@ -187,7 +197,6 @@ int sv_parse_popup(const char *text, sv_popup_t *out)
     if (!p1) return 0;
     const char *p2 = strchr(p1 + 1, '|');
     if (!p2) return 0;
-    const char *p3 = strchr(p2 + 1, '|');
 
     size_t st_len = (size_t)(p1 - text);
     if (st_len == 5 && strncmp(text, "SETUP", 5) == 0)       out->kind = SV_POP_SETUP;
@@ -201,23 +210,9 @@ int sv_parse_popup(const char *text, sv_popup_t *out)
     if (pct > 100) pct = 100;
     out->pct = pct;
 
-    const char *l1_start = p2 + 1;
-    const char *l1_end = p3 ? p3 : (l1_start + strlen(l1_start));
-    while (l1_end > l1_start && (l1_end[-1] == '\n' || l1_end[-1] == '\r')) l1_end--;
-    size_t l1_len = (size_t)(l1_end - l1_start);
-    if (l1_len >= sizeof(out->line1)) l1_len = sizeof(out->line1) - 1;
-    memcpy(out->line1, l1_start, l1_len);
-    out->line1[l1_len] = '\0';
-
-    if (p3) {
-        const char *l2_start = p3 + 1;
-        const char *l2_end = l2_start + strlen(l2_start);
-        while (l2_end > l2_start && (l2_end[-1] == '\n' || l2_end[-1] == '\r')) l2_end--;
-        size_t l2_len = (size_t)(l2_end - l2_start);
-        if (l2_len >= sizeof(out->line2)) l2_len = sizeof(out->line2) - 1;
-        memcpy(out->line2, l2_start, l2_len);
-        out->line2[l2_len] = '\0';
-    }
+    const char *next = sv_popup_field(p2 + 1, out->line1, sizeof out->line1);
+    next = sv_popup_field(next, out->line2, sizeof out->line2);
+    sv_popup_field(next, out->title, sizeof out->title);
 
     out->active = 1;
     return 1;
@@ -246,7 +241,7 @@ void sv_draw_popup(uint32_t *dst_fb, int dst_w, int dst_h, const sv_popup_t *pop
 
     sv_fill_rect(dst_fb, dst_w, dst_h, x, y, w, h, AM_GROUND);
     sv_fill_rect(dst_fb, dst_w, dst_h, x, y, 6, h, accent);
-    am_label(card, dst_w, pad, 42, "Analog FPV", 2, AM_ACCENT, inner - sw);
+    am_label(card, dst_w, pad, 42, pop->title, 2, AM_ACCENT, inner - sw);
     am_label(card, dst_w, w - pad - sw, 42, status, 2, accent, sw);
     sv_fill_rect(dst_fb, dst_w, dst_h, x + pad, y + 78, inner, 2, AM_LINE);
     am_label(card, dst_w, pad, 125, pop->line1, 3, AM_TEXT, inner);
@@ -626,6 +621,11 @@ static const char *const SV_MENU_SO_PATHS[] = {
 
 #ifndef ODJI_SDR_VIEW_TEST
 
+static void sv_log(const char *fmt, ...);
+#include "../hdzero/n3/nv12_argb.h"
+#include "video_plane.h"
+#include "field_layer.h"
+
 static volatile int g_run = 0;
 static pthread_t g_worker;
 static uint32_t *g_surfs[SV_MAX_SURF];
@@ -673,6 +673,13 @@ static unsigned g_cur_slot = 0u;
 static uint32_t g_cur_gen = 0u;
 static void sv_scaler_prepare(sv_scaler_t *scl, const sdr_shm3_t *m, unsigned s, uint32_t flags);
 static long g_shm_last_stat_ms = 0;
+
+/* HDZero's pictures and analog fields go to the display's video layer. While g_on_layer is 1 the
+ * UI layer above it holds only the menu, the HUD and the top bar. Without that layer HDZero's
+ * picture is converted here, and either is painted on the UI layer. */
+static volatile int g_on_layer = 0;
+static uint32_t g_nv12_argb[SHM3_MAX_W * SHM3_MAX_H];
+static uint32_t g_bar[SHM3_OVL_W * SHM3_OVL_H];     /* the top bar's copy there, under g_hud_mtx */
 
 /* Native 1080p DJI Goggles 3 style Analog HUD cache + live battery reader */
 static g3h_cache_t      g_hud_cache;
@@ -776,6 +783,21 @@ static void            *g_par_ctx = NULL;
 #endif
 static volatile int g_sv_rt_want = 0;
 
+/* HDZero decodes on all four cores, with its sample threads at real-time priority. The kernel
+ * counts real time per core and takes it from all of them (docs/safety.md, 2026-12-25), so its
+ * pictures are painted outside of that: a late one is better than lost samples. */
+#define SV_RT_HDZERO 2
+
+/* Filling the video layer takes a tenth of the time and may be real-time, but not on core 0,
+ * where the receiver's own real-time thread works. */
+static void sv_cores_from(int first)
+{
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    for (int i = first; i < 4; i++) CPU_SET(i, &set);
+    sched_setaffinity(0, sizeof set, &set);
+}
+
 /* Dynamic SCHED_FIFO for the blit threads (calling thread only), same priority as demod.
  * Active only on the live video path, menu rows included (N3, 2026-12-17: 5.6 ms a field,
  * 7.5 ms with the menu blended in). On the composited path (a UI card, video idle) all 3
@@ -787,7 +809,7 @@ static void sv_apply_rt_mode(int want_rt, int *cur_rt)
     if (cur_rt && *cur_rt == want_rt) return;
     struct sched_param sp;
     memset(&sp, 0, sizeof(sp));
-    if (want_rt) {
+    if (want_rt == 1) {
         setpriority(PRIO_PROCESS, 0, -10);
         sp.sched_priority = 2;
         if (sched_setscheduler(0, SCHED_FIFO | SCHED_RESET_ON_FORK, &sp) == 0) {
@@ -797,7 +819,7 @@ static void sv_apply_rt_mode(int want_rt, int *cur_rt)
     } else {
         sp.sched_priority = 0;
         sched_setscheduler(0, SCHED_OTHER, &sp);
-        setpriority(PRIO_PROCESS, 0, -5);
+        setpriority(PRIO_PROCESS, 0, want_rt ? -10 : -5);
     }
     if (cur_rt) *cur_rt = want_rt;
 }
@@ -1225,7 +1247,7 @@ static void sv_try_stage(uint32_t flags)
     if (b == __atomic_load_n(&m->active_slot, __ATOMIC_ACQUIRE) % SHM3_NSLOTS) return;
     const sdr_shm3_slot_t *sl = &m->slot[b];
     uint32_t gen = __atomic_load_n(&sl->gen, __ATOMIC_ACQUIRE);
-    if (gen == 0u || (sl->fmt & SHM3_FMT_UI)) return;
+    if (gen == 0u || (sl->fmt & (SHM3_FMT_UI | SHM3_FMT_NV12))) return;
     unsigned rr = __atomic_load_n(&sl->rows_ready, __ATOMIC_ACQUIRE);
     if (gen != g_stc.gen || b != g_stc.slot) {
         memset(&g_stc, 0, sizeof g_stc);
@@ -1270,6 +1292,71 @@ static int sv_stage_matches_commit(void)
            g_stc.nearest == sc->nearest && g_stc.out_x0 == sc->out_x0 && g_stc.out_w == sc->out_w;
 }
 
+/* The UI layer above the picture: the top bar, the HUD and the open menu, clear everywhere else. */
+static void sv_clear_layer(uint32_t **surfs, int nsurf)
+{
+    uint32_t row[SV_FRAME_W] __attribute__((aligned(64)));
+    const uint32_t *mpx = __atomic_load_n(&g_ml.px, __ATOMIC_ACQUIRE);
+    pthread_mutex_lock(&g_hud_mtx);
+    for (int y = 0; y < SV_FRAME_H; y++) {
+        const size_t at = (size_t)y * SV_FRAME_W;
+        memset(row, 0, sizeof row);
+        if (y < 3 * (int)SHM3_OVL_H) {
+            const uint32_t *bar = g_bar + (size_t)(y / 3) * SHM3_OVL_W;
+            for (int x = 0; x < SV_FRAME_W; x++)
+                if (bar[x / 3] >> 24) row[x] = bar[x / 3] | 0xff000000u;
+        }
+        if (g3h_row_hits(&g_hud_cache, y, y + 1)) g3h_blend_row_1080p(&g_hud_cache, row, y, 0, SV_FRAME_W);
+        if (mpx && y >= g_ml.y0 && y < g_ml.y1 && g_ml.x1[y] > g_ml.x0[y])
+            g_menu_blend(row + g_ml.x0[y], mpx + at + g_ml.x0[y], g_ml.x1[y] - g_ml.x0[y]);
+        for (int i = 0; i < nsurf; i++) sv_wc_copy_u32(surfs[i] + at, row, SV_FRAME_W);
+    }
+    pthread_mutex_unlock(&g_hud_mtx);
+}
+
+static void sv_clear_layer_cb(uint32_t *dst_surf, int is_backbuf, void *arg)
+{
+    (void)is_backbuf; (void)arg;
+    uint32_t *one[1] = { dst_surf };
+    const int known = sv_surf_index(dst_surf) >= 0;
+    g_last_blit_surf = known ? dst_surf : NULL;
+    sv_clear_layer(known ? one : g_surfs, known ? 1 : g_nsurf);
+}
+
+/* Draws the UI layer above the picture again: at once for the menu (`now`), for what the HUD and
+ * the top bar say of the signal five times a second at most. */
+static void sv_update_clear_layer(int now)
+{
+    static long at_us;
+    static unsigned hud;
+    const long t = sv_now_us();
+    if (!now && t - at_us < 200000L) return;
+    static uint32_t bar[SHM3_OVL_W * SHM3_OVL_H];
+    const unsigned drawn = __atomic_load_n(&g_shm3->ovl_gen, __ATOMIC_ACQUIRE);
+    memcpy(bar, g_shm3->ovl, sizeof bar);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    const int whole = !(drawn & 1u) && drawn == g_shm3->ovl_gen, other = whole && memcmp(g_bar, bar, sizeof bar);
+    if (!now && !other && hud == g_hud_cache.changes) return;
+    if (other) {
+        pthread_mutex_lock(&g_hud_mtx);
+        memcpy(g_bar, bar, sizeof bar);
+        pthread_mutex_unlock(&g_hud_mtx);
+    }
+    at_us = t;
+    hud = g_hud_cache.changes;
+    g_push_flip(sv_clear_layer_cb, NULL);
+}
+
+/* 1 while the picture is on the video layer. `fresh`: g_cur_slot holds a new one. */
+static int sv_show_on_layer(int fresh)
+{
+    if (!g_push_flip) return 0;
+    if (g_on_layer && !fresh) return 1;
+    const int nv12 = (g_shm3->slot[g_cur_slot].fmt & SHM3_FMT_NV12) != 0;
+    const int r = (nv12 ? vp_show : fl_show)(g_shm3, g_cur_slot, g_cur_gen, (uint64_t)sv_now_us());
+    return !r || (r > 0 && g_on_layer);
+}
+
 static void sv_sync_popup_cb(void *arg)
 {
     const uint32_t *pfb = (const uint32_t *)arg;
@@ -1300,6 +1387,15 @@ static void sv_pre_push(void)
     uint32_t **dst_surfs = act ? one : g_surfs;
     int dst_nsurf = act ? 1 : g_nsurf;
     long tp0 = sv_now_us();
+
+    /* The picture is on the layer below: keep this one clear above it. */
+    if (__atomic_load_n(&g_on_layer, __ATOMIC_ACQUIRE)) {
+        sv_clear_layer(dst_surfs, dst_nsurf);
+        if (act) g_last_blit_surf = act;
+        __atomic_add_fetch(&g_prepush_blits, 1UL, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&g_prepush_us_sum, (unsigned long)(sv_now_us() - tp0), __ATOMIC_RELAXED);
+        return;
+    }
 
     /* Case 1: Menu is open (or composited backbuffer is active) -> lock-free copy of
      * the latest complete, already-menu-composited front buffer (ZERO trylock failure!) */
@@ -1458,17 +1554,22 @@ static void sv_scaler_prepare(sv_scaler_t *scl, const sdr_shm3_t *m, unsigned s,
     if (w < 2u || w > SHM3_MAX_W) w = SHM3_MAX_W;
     if (h < 1u || h > SHM3_MAX_H) h = 1u;
     if (stride < w || stride > SHM3_MAX_W) stride = SHM3_MAX_W;
+    const uint32_t *px = m->pixels[s % SHM3_NSLOTS];
+    if (sl->fmt & SHM3_FMT_NV12) {
+        px = g_nv12_argb;
+        w = stride = SHM3_MAX_W;
+    }
     int is43 = (flags & 1u) ? 1 : 0;
     unsigned fh = (sl->fmt & SHM3_FMT_FIELD) ? 2u * h : h;
     int native = (is43 && m->scaler_mode == SHM3_SCALER_NATIVE2X && w == 640u &&
                   fh >= 440u && fh <= 540u) ? 1 : 0;
     if (native) {
-        sdr_scale_setup(&scl->sc, m->pixels[s % SHM3_NSLOTS], (int)w, (int)h, (int)stride,
+        sdr_scale_setup(&scl->sc, px, (int)w, (int)h, (int)stride,
                         (sl->fmt & SHM3_FMT_FIELD) ? 1 : 0, (sl->fmt & SHM3_FMT_PARITY) ? 1 : 0,
                         1, (int)(SV_FRAME_W - 2u * w) / 2, (int)(2u * w), (int)SV_FRAME_H);
         sdr_scale_set_window(&scl->sc, ((int)SV_FRAME_H - 2 * (int)fh) / 2, 2 * (int)fh);
     } else {
-        sdr_scale_setup(&scl->sc, m->pixels[s % SHM3_NSLOTS], (int)w, (int)h, (int)stride,
+        sdr_scale_setup(&scl->sc, px, (int)w, (int)h, (int)stride,
                         (sl->fmt & SHM3_FMT_FIELD) ? 1 : 0, (sl->fmt & SHM3_FMT_PARITY) ? 1 : 0,
                         (sl->fmt & SHM3_FMT_NEAREST) ? 1 : 0,
                         is43 ? 240 : 0, is43 ? 1440 : (int)SV_FRAME_W, (int)SV_FRAME_H);
@@ -1681,8 +1782,11 @@ static int sv_find_surfaces(void)
     return g_nsurf;
 }
 
+/* Both save DJI's screen from the buffer on display: the other one is a screen behind, with a menu that has just
+ * closed for instance, and DJI's UI may show it before the backup is put back. */
 static void sv_save_popup_bg(void)
 {
+    const uint32_t *shown = sv_get_verified_active_surf();
     size_t row_bytes = (size_t)SV_POP_W * 4u;
     for (int i = 0; i < g_nsurf; i++) {
         if (!g_pop_bak[i]) {
@@ -1691,7 +1795,7 @@ static void sv_save_popup_bg(void)
         if (!g_pop_bak[i]) continue;
         for (int y = 0; y < SV_POP_H; y++) {
             memcpy(g_pop_bak[i] + (size_t)y * (size_t)SV_POP_W,
-                   g_surfs[i] + (size_t)(SV_POP_Y + y) * (size_t)SV_FRAME_W + SV_POP_X,
+                   (shown ? shown : g_surfs[i]) + (size_t)(SV_POP_Y + y) * (size_t)SV_FRAME_W + SV_POP_X,
                    row_bytes);
         }
         g_pop_have[i] = 1;
@@ -1717,26 +1821,42 @@ static void sv_restore_popup_bg(void)
 
 static void sv_save_video_bg(void)
 {
+    const uint32_t *shown = sv_get_verified_active_surf();
     for (int i = 0; i < g_nsurf; i++) {
         if (!g_vid_bak[i]) {
             g_vid_bak[i] = (uint32_t *)malloc(SV_FRAME_BYTES);
         }
         if (!g_vid_bak[i]) continue;
-        memcpy(g_vid_bak[i], g_surfs[i], SV_FRAME_BYTES);
+        memcpy(g_vid_bak[i], shown ? shown : g_surfs[i], SV_FRAME_BYTES);
         g_vid_have[i] = 1;
+    }
+}
+
+static void sv_restore_cb(void *any)
+{
+    for (int i = 0; i < g_nsurf; i++) {
+        if (!g_vid_have[i] || !g_vid_bak[i]) continue;
+        memcpy(g_surfs[i], g_vid_bak[i], SV_FRAME_BYTES);
+        g_vid_have[i] = 0;
+        *(int *)any = 1;
     }
 }
 
 static void sv_restore_video_bg(void)
 {
+    __atomic_store_n(&g_on_layer, 0, __ATOMIC_RELEASE);
     int any = 0;
-    for (int i = 0; i < g_nsurf; i++) {
-        if (!g_vid_have[i] || !g_vid_bak[i]) continue;
-        memcpy(g_surfs[i], g_vid_bak[i], SV_FRAME_BYTES);
-        g_vid_have[i] = 0;
-        any = 1;
+    /* under the push lock: DJI's UI thread may still be clearing the layer in sv_pre_push */
+    if (g_push_sync) {
+        g_push_sync(sv_restore_cb, &any);
+    } else {
+        sv_restore_cb(&any);
+        if (any && g_repush) g_repush();
     }
-    if (any && g_repush) g_repush();
+    /* DJI's screen covers the video layer again, and its live view needs it. */
+    vp_close();
+    g_vp.retry_us = 0;
+    sv_cores_from(0);
 }
 
 static void sv_free_backups(void)
@@ -2091,7 +2211,9 @@ static void *sv_worker_main(void *arg)
         /* Frozen daemon: poll still returns the last slot, so require a new commit_seq.
          * Longer window + menu exemption so a brief commit pause never tears live video
          * down (O03: that unmapped shm, hid the menu and double-blanked the panel). */
-        int stale = video_active && !seq_changed && !sv_file_exists(SV_ANALOG_ON) && sv_now_ms() - last_frame_ms >= 2000L;
+        /* A menu that has just closed is taken off the picture first: closing it removes that file. */
+        int stale = video_active && !seq_changed && (g_menu_ver ? g_menu_ver() : 0UL) == last_menu_ver &&
+                    !sv_file_exists(SV_ANALOG_ON) && sv_now_ms() - last_frame_ms >= 2000L;
         if (src_px && (video_active ? !stale : seq_changed)) {
             /* The daemon hides the menu during a scan. The first picture
              * afterwards can return a console-initiated search to its grid. */
@@ -2128,7 +2250,9 @@ static void *sv_worker_main(void *arg)
                 perf_frames = 0;
             }
             unsigned long cur_menu_ver = g_menu_ver ? g_menu_ver() : 0UL;
-            if (!seq_changed && video_active && g_cur_scl && cur_menu_ver == 0UL && prev_my1 == 0) {
+            if (!seq_changed && g_on_layer) {
+                fl_stage(g_shm3, (uint64_t)sv_now_us());
+            } else if (!seq_changed && video_active && g_cur_scl && cur_menu_ver == 0UL && prev_my1 == 0) {
                 sv_try_stage(shm_flags); /* scale decoded strips 0..2 into back buffer now */
             }
             if (seq_changed || cur_menu_ver != last_menu_ver) {
@@ -2137,8 +2261,10 @@ static void *sv_worker_main(void *arg)
                 /* SHM3 rows take the menu like the HUD (one pass, real-time priority): the composited
                  * framebuffer path below ran at about 21 fps on an N3. Any menu change repaints. */
                 int fuse = g_cur_scl && g_menu_layer && g_menu_blend;
-                int repaint = fuse && (cur_menu_ver != last_menu_ver || prev_my1 != 0);
-                g_ml.px = (fuse && cur_menu_ver != 0UL) ? g_menu_layer(&g_ml.y0, &g_ml.y1, &g_ml.x0, &g_ml.x1) : NULL;
+                const int menu_changed = cur_menu_ver != last_menu_ver;
+                int repaint = fuse && (menu_changed || prev_my1 != 0);
+                __atomic_store_n(&g_ml.px, fuse && cur_menu_ver != 0UL ? g_menu_layer(&g_ml.y0, &g_ml.y1, &g_ml.x0, &g_ml.x1) : NULL,
+                                 __ATOMIC_RELEASE);   /* DJI's UI thread reads it with its bounds */
                 uint32_t seq_gap = (last_seq != 0u && cur_seq > last_seq) ? (cur_seq - last_seq) : 1u;
                 last_seq = cur_seq;
                 last_menu_ver = cur_menu_ver;
@@ -2146,9 +2272,32 @@ static void *sv_worker_main(void *arg)
                 long t0 = sv_now_us();
                 long t1 = t0, t2 = t0, t3 = t0;
                 int used_single = 0;
-                if (fuse || (cur_menu_ver == 0UL && prev_my1 == 0 && seq_changed && !menu_just_toggled)) {
-                    __atomic_store_n(&g_sv_rt_want, 1, __ATOMIC_RELEASE);
+                const int nv12 = g_cur_scl && (g_shm3->slot[g_cur_slot].fmt & SHM3_FMT_NV12);
+                const int was_on_layer = g_on_layer;
+                const int on_layer = fuse && sv_show_on_layer(seq_changed);
+                if (was_on_layer && !on_layer) {
+                    __atomic_store_n(&g_on_layer, 0, __ATOMIC_RELEASE);
+                    sv_cores_from(0);
+                    repaint = fuse;
+                    pillar_cleared = 0;
+                }
+                if (nv12 && !on_layer && (seq_changed || was_on_layer))
+                    hdz_argb(g_nv12_argb, (const uint8_t *)g_shm3->pixels[g_cur_slot], VP_SRC_W, VP_SRC_H, VP_SRC_H);
+                if (on_layer) {
+                    t1 = sv_now_us();
+                    if (!was_on_layer) {
+                        sv_cores_from(nv12);
+                        __atomic_store_n(&g_fb_has_menu, 0, __ATOMIC_RELEASE);
+                        __atomic_store_n(&g_fb_direct_live, 1, __ATOMIC_RELEASE);
+                        __atomic_store_n(&g_on_layer, 1, __ATOMIC_RELEASE);
+                    }
                     sv_apply_rt_mode(1, &worker_rt);
+                    sv_update_clear_layer(!was_on_layer || menu_changed);
+                    t2 = t3 = sv_now_us();
+                } else if (fuse || (cur_menu_ver == 0UL && prev_my1 == 0 && seq_changed && !menu_just_toggled)) {
+                    const int rt = g_shm3 && g_shm3->source == SHM3_SOURCE_HDZERO ? SV_RT_HDZERO : 1;
+                    __atomic_store_n(&g_sv_rt_want, rt, __ATOMIC_RELEASE);
+                    sv_apply_rt_mode(rt, &worker_rt);
                     __atomic_store_n(&g_fb_has_menu, 0, __ATOMIC_RELEASE);
                     __atomic_store_n(&g_fb_direct_live, 1, __ATOMIC_RELEASE);
                     sv_direct_ctx_t dctx;
@@ -2364,7 +2513,7 @@ static void *sv_worker_main(void *arg)
                     unsigned long ppus_now = __atomic_load_n(&g_prepush_us_sum, __ATOMIC_RELAXED);
                     unsigned long pp_n = pp_now - perf_pp0;
                     long stock_x10 = (win_us > 0) ? (long)((st_now - perf_stock0) * 10000000UL / (unsigned long)win_us) : 0L;
-                    snprintf(perf_msg, sizeof perf_msg, "perf (120f, %ld.%ldfps, shm->oled=%ldus p95<%dms, menu=%d, surfs=%d, 1surf=%d): up=%ldus menu=%ldus dma=%ldus repush=%ldus max=%ldus | wake=%ldus pre=%ldus gaps=%lu torn=%lu stock=%ld.%ld/s prepush=%lu(%ldus) staged=%lu shm=%d blk=%lu/%lu/%lu/%lu stk=%lu",
+                    snprintf(perf_msg, sizeof perf_msg, "perf (120f, %ld.%ldfps, shm->oled=%ldus p95<%dms, menu=%d, surfs=%d, 1surf=%d): up=%ldus menu=%ldus dma=%ldus repush=%ldus max=%ldus | wake=%ldus pre=%ldus gaps=%lu torn=%lu stock=%ld.%ld/s prepush=%lu(%ldus) staged=%lu shm=%d blk=%lu/%lu/%lu/%lu stk=%lu layer=%s skipped=%lu",
                            fps_x10 / 10L, fps_x10 % 10L, avg_lat, p95_ms,
                            cur_menu_ver != 0UL ? 1 : 0, g_nsurf, used_single,
                            perf_sum_up_us / 120L, perf_sum_menu_us / 120L,
@@ -2380,7 +2529,9 @@ static void *sv_worker_main(void *arg)
                            __atomic_exchange_n(&g_blk_ev[1], 0UL, __ATOMIC_RELAXED),
                            __atomic_exchange_n(&g_blk_ev[2], 0UL, __ATOMIC_RELAXED),
                            __atomic_exchange_n(&g_blk_ev[3], 0UL, __ATOMIC_RELAXED),
-                           __atomic_exchange_n(&g_stock_through, 0UL, __ATOMIC_RELAXED));
+                           __atomic_exchange_n(&g_stock_through, 0UL, __ATOMIC_RELAXED),
+                           g_on_layer ? "video" : "ui", g_vp.skipped);
+                    g_vp.skipped = 0UL;
                     pthread_t lt;
                     if (pthread_create(&lt, NULL, sv_log_thr, perf_msg) == 0) pthread_detach(lt);
                     perf_frames = 0;

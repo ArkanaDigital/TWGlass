@@ -59,7 +59,7 @@ typedef struct {
     int      ntsc_vsign;       /* +1 (SMPTE 170M) or -1 */
     cvbs_parfor_fn parfor;     /* optional worker threads (slice ids 0..3) */
     int      no_tnr;           /* 1: no temporal noise reduction (default 0 = on) */
-    int      sat_pct;          /* colour saturation, % of the standard (burst-referenced) level; 0 = 60 */
+    int      sat_pct;          /* colour saturation, % of the standard (burst-referenced) level; 0 = 100 */
     int      sharp_pct;        /* luma detail: 0 = the old [1 4 1]/6 softening, 100 = G3-like mid-band boost (+1.7 dB
                                 * at 2..3 MHz, flat at Nyquist); between: a blend. Live: cvbs_set_sharp. */
     int      fp16;             /* 1: render in half precision (AArch64 FEAT_FP16 only: check HWCAP_ASIMDHP) */
