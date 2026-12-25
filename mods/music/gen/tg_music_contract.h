@@ -28,4 +28,26 @@
 #define TG_BT_STORE "/data/misc/bluetooth"
 #define TG_BT_NAME "DJI Goggles 3"
 
+#define TG_N3_MOD "music"
+#define TG_N3_SOCKET "tg-music-n3"
+#define TG_N3_RUN "/data/local/tmp/odji/music"
+#define TG_N3_LOG "music.log"
+#define TG_N3_LOG_MAX_BYTES 65536
+#define TG_N3_SONGS_MAX 500
+#define TG_N3_FOLDER_SD "/mnt/media_rw/sdcard0/Music"
+#define TG_N3_FOLDER_INTERNAL "/mnt/media_rw/emulated/Music"
+#define TG_N3_FILMS_SD "/mnt/media_rw/sdcard0/Movies"
+#define TG_N3_FILMS_INTERNAL "/mnt/media_rw/emulated/Movies"
+#define TG_N3_FILM_LOCK "film.lock"
+#define TG_N3_DRIVE "/tmp/tg-music-usb"
+#define TG_N3_PHONE "/tmp/tg-music-phone"
+#define TG_N3_PHONE_PORT 80
+#define TG_N3_PAGE "assets/phone.html"
+#define TG_N3_STATUS "/tmp/tw-music-status"
+#define TG_N3_CONFIG "/data/local/tmp/odji/music.conf"
+#define TG_N3_UI_SHM "/tmp/tw-music-ui.bin"
+#define TG_N3_VIDEO_SHM "/tmp/tw-music-video.bin"
+#define TG_N3_FLAG "/data/local/tmp/odji/music-on"
+#define TG_N3_VENDOR "/vendor/tw-music"
+
 #endif /* TG_MUSIC_CONTRACT_H */

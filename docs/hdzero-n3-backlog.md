@@ -114,7 +114,9 @@ the decoder found about 470 of them.
 
 The Music mod runs on the Goggles 3 only. To do for the N3:
 
-- [ ] Sound: USB-C headphones first, then Bluetooth
+- [x] Sound: USB-C headphones path (device-tested 2026-12-26; see [safety](safety.md#n3-analog-receiver)).
+  Bluetooth is not available on N3 firmware 01.00.0900: no `bluetoothd`, `libsbc`, HCI adapter
+  or `/dev/ttyBT0` was found on the unit; the N3 program reports it unavailable.
 - [ ] Films: the video decoder and the display's video layer
 - [ ] Player and film list in the N3's menu
 - [ ] Films from a phone

@@ -1506,6 +1506,42 @@ The boot hook patch is boot-critical: keep the downloaded backup and be prepared
 stock file or power-cycle. Analog-n3 itself reports live verification on `01.00.0900`; follow its
 warnings and keep the aircraft disarmed on the bench.
 
+**Music on the N3, 2026-12-26.** One N3 (`01.00.0900`, build `29024`), no aircraft, with the
+Analog receiver installed and the modded UI running. The Music program is built from
+`mods/music/src` with an N3 wrapper and `usb.c` into `/vendor/tw-music`; it runs in
+`u:r:dji_services:s0`, the domain of `dji_audio` and the log-export handler. What was found and
+measured:
+
+- **Storage.** The N3 mounted exFAT internal storage at `/mnt/media_rw/emulated`; there was no
+  `/mnt/media_rw/sdcard0` (no SD card in this unit). A 4,180-byte, 1.04 s
+  `mods/music/test/fixtures/tone.mp3` copied to `/mnt/media_rw/emulated/Music/Tone.mp3` was
+  listed by `tw-music list` as `0 Tone`. The test folder and file were removed afterwards.
+- **USB-C sound path.** `libaudioclient.so` on N3 takes the same
+  `audio_client_player_open_dev/open_stream/write_frame/close_stream/close_dev` calls and the
+  same 44/16/160-byte layouts as on Goggles 3 (checked in the disassembly and on the device). With
+  no USB-C headset attached, `open_dev("usb_out")` returned `-1` ("create player for dev usb_out
+  failed"), matching the stock `audio.json` where `usb_out` is `offline` until something is
+  plugged in. With the bench override `TG_MUSIC_DEVICE=headphone` (the stock internal `headphone`
+  iodev), `open_dev` returned `0`, `open_stream` returned `0` at 48 kHz stereo 16-bit with a
+  4096-byte buffer, and 20 consecutive `write_frame` calls returned `0` (about 21 ms each, which
+  paces the audio by itself). `tw-music play` then wrote `playing=1 output=usb song=0 songs=1
+  title=Tone length=1.04`, with the position advancing from 0.62 s; `tw-music stop` ended the
+  process, wrote `ended` to `/data/local/tmp/odji/music/music.log` and removed
+  `/tmp/tw-music-status`. **Not yet validated:** a physical USB-C headset on the N3, whether the
+  internal `headphone` path is audible (the agent cannot hear it), and hot-plugging.
+- **Bluetooth is absent on this N3 firmware.** Firmware `01.00.0900` has no
+  `/system/bin/bluetoothd-main` or `bluetoothd`, no `libsbc.so`, no `sprdbt_tty.ko`, no
+  `/dev/ttyBT0`, no `/sys/class/bluetooth` and no `hci0`; `/system/lib/modules/bluetooth.ko` and
+  `hci_uart.ko` are present but no adapter or service creates an HCI device at boot. The N3 also
+  has no `wlan0` (only `lo` and the USB `rndis0`). The G3 BlueZ stack and `bt_fix.h` therefore
+  cannot run here; the N3 binary carries a small `bt_n3.c` that reports Bluetooth unavailable
+  and keeps trying `usb_out` only. **Not validated / open:** Bluetooth sound on N3 with real
+  hardware or a different firmware that includes a Bluetooth stack.
+- **Install.** A normal `./tg install --serial=device:e3t_zv300` built the N3 bundle including
+  `tw-music`, verified its SHA-256 and mode `0755`, wrote `/vendor/tw-music`, returned `/vendor`
+  to read-only and restarted the receiver and modded UI. The test left the device in DJI O4 with
+  no aircraft.
+
 ## TWGlass bench check · 2026-12-14
 
 On Goggles 3 running firmware `01.00.1600`, persistent upgrades to `1532c0f` and `bd82957` passed the
@@ -1831,6 +1867,7 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | N3: no sleep while Analog or HDZero is open | host-tested (`mods/analog/test/n3-awake.test.ts`); DJI's idle manager held busy and given back: **validated on hardware** (2026-12-25, over USB); two minutes without USB: **not yet validated** |
 | N3: the ANALOG and HDZERO rows in Switch Aircraft | host-tested (`n3-switch-aircraft.test.ts`) and **validated on hardware** with keys over USB (2026-12-25) |
 | N3: an armed aircraft | the N3 reports none (the daemon's field is a constant zero), so HDZero stays a bench feature and Analog asks you to check |
+| N3 Music: USB-C sound path, storage list and program lifecycle | host-tested (`mods/music/test/n3.test.ts`: contract mapping, settings file, socket handover/switch-off); device-tested on one N3 (`01.00.0900`, 2026-12-26): `tw-music list` found the test MP3 on `/mnt/media_rw/emulated/Music`; `usb_out` returned `-1` with no headset; the `headphone` bench output opened at 48 kHz stereo and accepted 20 frames, with status and log correct and stop clean. **Not yet validated:** a physical USB-C headset and audibility. **Bluetooth is absent** on this N3 firmware (no bluetoothd, libsbc, HCI adapter or ttyBT0) |
 | CLI: two goggles with the same ADB serial number on one computer | host-tested (`host/cli/test/adb.test.ts`) |
 | HDZero: frames decoded in strips while they arrive, on the CPU and DSP engines | host-tested (`mods/hdzero/test/strips_test.c`, `scale_test.c`); CPU engine **validated on hardware** in Narrow (2026-12-24, one 540p60 camera); Wide and the DSP engine: **not yet validated** |
 | HDZero: each symbol levelled, a shorter channel average, symbols between the picture's told apart in fades, a gain that follows a take-off | host-tested (`mods/hdzero/test/strength_test.c`, `pilots_test.c`, `agc_test.c`) and [in simulation](#hdzero-cpu-reception-an-aircraft-in-flight); with a camera on the air: **not yet validated** |
