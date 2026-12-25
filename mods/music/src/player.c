@@ -103,7 +103,7 @@ static song_t *open_song(song_t *old, int *failed) {
         go(p.way);
     } else {
         *failed = 0;
-        halt("No song can be read. Is the SD card in?");
+        halt("No song can be read. Is the card or drive in?");
     }
     return s;
 }

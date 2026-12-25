@@ -5,6 +5,10 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 ## Unreleased
 
+### Music 0.3.0
+
+- Songs and films from a USB drive in the goggles' socket, exFAT or FAT32 ([README](mods/music/README.md#usb-drive)).
+
 ### Music 0.2.0
 
 - Films from the SD card's `Movies` folder: MP4 and MKV with H.264 or H.265, subtitles beside or inside them, three ways

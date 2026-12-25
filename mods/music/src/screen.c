@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "bt.h"
+#include "drive.h"
 #include "film.h"
 #include "parts.h"
 #include "player.h"
@@ -420,7 +421,8 @@ static void songs_still(tg_ui *ui, const player_view *p, int chosen, int first) 
     const int x = CARD.x + IN, w = CARD.w - 2 * IN;
     if (!p->songs) {
         wrapped(ui, TG_FONT_STRONG, (box){ x, CARD.y + 330, w, 0 }, "No songs yet", 1, 1, C_TEXT);
-        wrapped(ui, TG_FONT_SMALL, (box){ x, CARD.y + 388, w, 0 }, "Copy MP3 files to the SD card's Music folder.", 2, 1, C_SOFT);
+        if (drive_why()[0]) wrapped(ui, TG_FONT_SMALL, (box){ x, CARD.y + 388, w, 0 }, drive_why(), 2, 1, C_AMBER);
+        else wrapped(ui, TG_FONT_SMALL, (box){ x, CARD.y + 388, w, 0 }, "Copy MP3 files to the SD card's Music folder, or plug in a USB drive with them.", 2, 1, C_SOFT);
         return;
     }
     const int t = text(ui, TG_FONT_STRONG, x, CARD.y + 70, p->title, w, C_TEXT);
@@ -444,7 +446,7 @@ static int songs_screen(int (*turn)(void)) {
     static player_view p, drawn;
     static float band[BANDS];
     player_look(&p);
-    int go = -1, chosen = p.song, first = 0, drawn_chosen = -1;
+    int go = -1, chosen = p.song, first = 0, drawn_chosen = -1, drives = 0;
     int64_t next = tgc_mono_ms();
     while (go < 0) {
         memset(&p, 0, sizeof p);
@@ -453,11 +455,12 @@ static int songs_screen(int (*turn)(void)) {
         p.position = 0;                         /* moves with the wave */
         if (chosen >= p.songs) chosen = p.songs ? p.songs - 1 : 0;
         first = scrolled(first, chosen, SONGS);
-        if (chosen != drawn_chosen || memcmp(&p, &drawn, sizeof p)) {
+        if (chosen != drawn_chosen || drives != drive_look() || memcmp(&p, &drawn, sizeof p)) {
             songs_still(ui, &p, chosen, first);
             keep(ui, CARD);
             drawn = p;
             drawn_chosen = chosen;
+            drives = drive_look();
         } else {
             put_back(ui, CARD, 60, CARD.h - 60);
         }

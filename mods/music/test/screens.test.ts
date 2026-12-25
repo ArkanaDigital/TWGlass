@@ -79,6 +79,16 @@ test("the films: the one left last is chosen and goes on from there, RIGHT begin
       AT.card, "close", "film Alps.mp4 from 0", AT.card, "close", "nothing shown"]);
 });
 
+test("a USB drive that comes brings its own film to the list, and when it goes the one before is chosen again", () => {
+  const usb = join(TMP, "usb");
+  mkdirSync(join(usb, "deep"), { recursive: true });
+  for (const as of ["deep/Under.mkv", "Zoom.mkv"]) copyFileSync(join(HERE, "fixtures/film.mkv"), join(usb, as));
+  const film = (...script: string[]) => run("films", "bottom", "wait 500", ...script, "wait 500", "key OK", "key BACK").filter((l) => l.startsWith("film"));
+  assert.deepEqual(film(`drive ${usb}`), ["film Under.mkv from 0"]);
+  assert.deepEqual(film(`drive ${usb}`, "wait 100", "key DOWN", "wait 100", "drive -"), film());
+  assert.deepEqual(film("key UP", "wait 100", `drive ${usb}`, "wait 100", "drive -", "wait 100", "drive !"), film());
+});
+
 test("another start of the program changes the screen at once", () => {
   assert.deepEqual(run("player", "bottom", ...ON, "wait 500", "turn 3", "wait 100", "turn 4", "wait 100", "turn 2", "wait 100", "turn 0", "wait 100"),
     [AT.bottom, "close", AT.card, "close", AT.card, "close", AT.card, "search 1", "search 0", "close", "nothing shown"]);

@@ -145,7 +145,7 @@ static int read_turn(void) {
     w.full = w.sound.bytes > AHEAD_BYTES;
     if (w.eof || w.full || w.video.bytes > most || (w.video.n >= AHEAD_PACKETS && (w.hear < 0 || w.sound.n >= 8))) return 0;
     const int r = film_next(w.f, &p);
-    if (r < 0) trouble("The film cannot be read any more. Is the SD card in?");
+    if (r < 0) trouble("The film cannot be read any more. Is the card or drive in?");
     if (r <= 0) return w.eof = 1;
     const int kind = track[p.track].kind;
     if (kind == TRACK_TEXT) {

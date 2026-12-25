@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* The films on the card: what one is, where it was left, and OK shows it. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "drive.h"
 #include "film.h"
 #include "film_file.h"
 #include "film_notes.h"
@@ -20,6 +22,7 @@
 static const char *const *folder;
 static int folders;
 static songs_t list;
+static int drives;                  /* drive_look() when it was read */
 static struct { int64_t length, left; int told; } known[TG_MUSIC_SONGS_MAX];
 
 /* the chosen film, looked into */
@@ -34,6 +37,30 @@ void films_in(const char *const *where, int n) { folder = where; folders = n; }
 static void measured(int film, int64_t length) {
     known[film].length = length;
     if (length && known[film].left >= length) known[film].left = 0;     /* noted of another one with its name */
+}
+
+/* Reads the folders again; the one to be chosen: a drive that has just come brings its own. */
+static int films_read(int chosen) {
+    songs_t found = { .n = 0 };
+    char *was = chosen >= 0 && chosen < list.n ? strdup(list.path[chosen]) : NULL;
+    const int now = drive_look(), changed = now != drives;
+    int same = -1, last = -1, first = -1;
+    drives = now;
+    songs_scan(&found, folder, folders, FILM_ENDINGS);
+    songs_free(&list);
+    list = found;
+    memset(known, 0, sizeof known);
+    near.film = -1;
+    for (int i = 0; i < list.n; i++) {
+        int seen = 0;
+        known[i].left = film_left(list.path[i], &seen);
+        if (seen && last < 0) last = i;
+        if (was && !strcmp(was, list.path[i])) same = i;
+        if (first < 0 && drive_has(list.path[i])) first = i;
+    }
+    free(was);
+    if (changed && first >= 0) return last >= 0 && drive_has(list.path[last]) ? last : first;
+    return same >= 0 ? same : last >= 0 ? last : 0;
 }
 
 static void look_into(int film, int n) {
@@ -68,14 +95,15 @@ static void films_still(tg_ui *ui, int chosen, int first, const char *failed) {
     card(ui, "Movies", !list.n || (seen && near.dead) ? NULL : left ? "Continue" : "Play", left ? "›" : NULL, "From the start", place);
     if (!list.n) {
         wrapped(ui, TG_FONT_STRONG, (box){ x, CARD.y + 330, w, 0 }, "No movies yet", 1, 1, C_TEXT);
-        wrapped(ui, TG_FONT_SMALL, (box){ x, CARD.y + 388, w, 0 }, "Copy MP4 or MKV files to the SD card's Movies folder.", 2, 1, C_SOFT);
+        if (drive_why()[0]) wrapped(ui, TG_FONT_SMALL, (box){ x, CARD.y + 388, w, 0 }, drive_why(), 2, 1, C_AMBER);
+        else wrapped(ui, TG_FONT_SMALL, (box){ x, CARD.y + 388, w, 0 }, "Copy MP4 or MKV files to the SD card's Movies folder, or plug in a USB drive with them.", 2, 1, C_SOFT);
         return;
     }
     film_name(list.path[chosen], name, sizeof name);
     text(ui, TG_FONT_STRONG, x, CARD.y + 70, name, w, C_TEXT);
     clock_text(at, (double)left / SECOND);
     clock_text(end, (double)length / SECOND);
-    const char *why = failed[0] ? failed : seen ? near.why : "";
+    const char *why = failed[0] ? failed : seen && near.why[0] ? near.why : drive_why();
     if (why[0]) wrapped(ui, TG_FONT_SMALL, (box){ x, CARD.y + 120, w, 0 }, why, 2, 0, C_AMBER);
     else if (seen) {
         const int margin = tg_ui_text_width(ui, TG_FONT_SMALL, end) + 24;
@@ -118,6 +146,13 @@ static int choose(int chosen, const char *failed, int *anew, int *go, int (*turn
         const int k = frame_key(ui, &next), was = chosen;
         if ((*go = turn()) == SCREEN_FILMS) *go = -1;
         if (*go >= 0) break;
+        if (drive_look() != drives) {
+            chosen = films_read(chosen);
+            failed = "";
+            stale = 1;
+            rested = tgc_mono_ms();
+            continue;
+        }
         if (k == TG_UI_BACK || k == TG_UI_EXIT) *go = SCREEN_NONE;
         if (!list.n) continue;
         if (k == TG_UI_UP && chosen > 0) chosen--;
@@ -152,18 +187,8 @@ int films_screen(int (*turn)(void)) {
     char why[128] = "";
     int go = -1, chosen = -1;
     while (go < 0) {
-        songs_t found = { .n = 0 };
         int anew = 0;
-        songs_free(&list);
-        memset(known, 0, sizeof known);
-        songs_scan(&found, folder, folders, FILM_ENDINGS);
-        list = found;
-        for (int i = 0; i < list.n; i++) {
-            int last = 0;
-            known[i].left = film_left(list.path[i], &last);
-            if (chosen < 0 && last) chosen = i;         /* the one seen last */
-        }
-        if (chosen < 0 || chosen >= list.n) chosen = 0;
+        chosen = films_read(chosen);
         const int film = choose(chosen, why, &anew, &go, turn);
         if (film < 0) break;
         chosen = film;

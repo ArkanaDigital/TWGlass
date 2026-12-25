@@ -781,7 +781,7 @@ static film_file *open_file(const char *path, int peek, const char **why) {
     film_file *f = calloc(1, sizeof *f);
     struct stat st;
     uint8_t h[12];
-    *why = "This file cannot be read. Is the SD card in?";
+    *why = "This file cannot be read. Is the card or drive in?";
     if (!f) return NULL;
     f->hear = -1;
     f->from = FILM_GOES_ON;

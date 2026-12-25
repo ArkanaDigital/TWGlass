@@ -108,7 +108,7 @@ test("an MP4 with 64-bit places reads the same; one in pieces, one cut off and s
   const moov = b.indexOf("moov") - 4;
   assert.deepEqual(run("packets", file("cut.mp4", b.subarray(0, moov))), ["This file is not complete. Copy it to the card again."]);
   assert.deepEqual(run("packets", file("other.mp4", "a text of more than twelve letters")), ["This is no MP4 or MKV film."]);
-  assert.deepEqual(run("packets", join(TMP, "missing.mp4")), ["This file cannot be read. Is the SD card in?"]);
+  assert.deepEqual(run("packets", join(TMP, "missing.mp4")), ["This file cannot be read. Is the card or drive in?"]);
 });
 
 test("damaged copies end or are refused, whatever is wrong with them", () => {

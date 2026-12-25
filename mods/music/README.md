@@ -1,7 +1,8 @@
 # Music (`music`)
 
-Music while you fly, films while you don't: the MP3 files and the films on the goggles' SD card, played to
-Bluetooth earbuds and headphones of any make, or to headphones in the USB-C socket. Goggles 3 have no speaker.
+Music while you fly, films while you don't: the MP3 files and the films on the goggles' SD card or a
+[USB drive](#usb-drive), played to Bluetooth earbuds and headphones of any make, or to headphones in
+the USB-C socket. Goggles 3 have no speaker.
 
 Status: beta, Goggles 3 with 01.00.1600. Tried on the bench with one pair of goggles and AirPods Pro;
 **not flown with yet**, and no other make tried. What was measured and what is still open is in
@@ -85,6 +86,19 @@ This gives a film a sound it can play, and leaves its picture as it is:
 ffmpeg -i film.mkv -map 0 -c copy -c:a aac -ac 2 film-aac.mkv
 ```
 
+## USB drive
+
+Plug a drive into the goggles' USB-C socket, with an adapter if its plug is the large one. Its songs and films join the
+lists, whatever folder they are in (four deep), and **Movies** goes to them. No folder needs a certain name.
+
+- It has to be formatted as exFAT or FAT32. NTFS and the Mac's own formats cannot be read, and the lists say so.
+- The mod only reads it, so it can be pulled out at any time. A film from it then ends, and goes on from there the next
+  time.
+- The socket is taken, so the headphones have to be Bluetooth ones, and the goggles run on their battery.
+- Of several partitions the largest is read.
+
+**Not tried with a real drive yet**: whether the goggles give it enough power is open.
+
 ## Before you fly with it
 
 - **Bluetooth is a 2.4 GHz radio next to the goggles' receiver.** O4 uses 2.4 and 5.8 GHz. What it costs in
@@ -122,6 +136,7 @@ by that.
 | [bt_charge.c](src/bt_charge.c), [airpods.h](src/airpods.h) | the charge of AirPods and Beats, on a channel of their own. The [LibrePods](https://github.com/librepods-org/librepods/blob/main/docs/AAP%20Definitions.md) project describes its messages |
 | [usb.c](src/usb.c) | the USB-C socket, through DJI's `libaudioclient.so` |
 | [song.c](src/song.c), [mp3dec.h](src/mp3dec.h) | the list, the tags, the MP3 decoder ([dr_mp3](https://github.com/mackron/dr_libs)) and the conversion to the output's rate |
+| [drive.c](src/drive.c) | a USB drive: found in the kernel's list of drives once a second, mounted read-only in RAM's `/tmp`, let go of when it is pulled out or Music ends |
 | [player.c](src/player.c), [screen.c](src/screen.c), [films.c](src/films.c), [parts.c](src/parts.c) | what plays, its screens, the card with the films, and what all of them are drawn with |
 | [film.c](src/film.c), [film_notes.c](src/film_notes.c) | a film's screen and process; where each film was left, and the choices |
 | [film_play.c](src/film_play.c), [film_link.h](src/film_link.h) | a film from its file to the eye: reading, decoding, jumps, each picture at its time |

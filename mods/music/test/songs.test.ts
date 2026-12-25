@@ -129,7 +129,7 @@ test("headphones: USB-C before Bluetooth, waits for a headset on its way, falls 
 test("the card is taken out: it says so; put back, the same song plays, or the first when the list was read meanwhile", () => {
   const [, , gone, on, none, found, first] = lines(PLAYER, folder({ "a.mp3": seconds(9), "b.mp3": seconds(90) }), "40", BT, "scan=0", "pick=1", "see=plays bt 1",
     "gone", "see=:", "back", "play", "see=plays bt 1/2 b| at 1", "gone", "scan=0", "back", "scan=0", "play", "see=plays bt 0/2 a|");
-  assert.match(gone, /^quiet - 1\/2 b\|.*: No song can be read\. Is the SD card in\?$/);
+  assert.match(gone, /^quiet - 1\/2 b\|.*: No song can be read\. Is the card or drive in\?$/);
   assert.match(on, /^plays bt 1\/2 b\| at 1 of 94, volume 40$/);
   assert.deepEqual([none, found], ["0 songs", "2 songs"]);
   assert.match(first, /^plays bt 0\/2 a\|/);
@@ -138,7 +138,7 @@ test("the card is taken out: it says so; put back, the same song plays, or the f
 test("songs that cannot be read are passed over in either direction; with none at all it says so", () => {
   assert.deepEqual(lines(PLAYER, folder({ "a.mp3": seconds(9), "b.mp3": "", "c.mp3": seconds(9) }), "40", BT, "scan=0", "play", "see=plays bt", "next", "see=c|", "previous", "see=a|")
     .slice(2).map((l) => l.split(" ")[2]), ["2/3", "0/3"]);
-  assert.match(lines(PLAYER, folder({ "a.mp3": "", "b.mp3": "" }), "40", BT, "scan=0", "play", "see=:")[1], /^quiet - .*: No song can be read\. Is the SD card in\?$/);
+  assert.match(lines(PLAYER, folder({ "a.mp3": "", "b.mp3": "" }), "40", BT, "scan=0", "play", "see=:")[1], /^quiet - .*: No song can be read\. Is the card or drive in\?$/);
   assert.match(lines(PLAYER, folder({}), "40", BT, "scan=0", "play", "look")[1], /^quiet - 0\/0 \|/);
 });
 
