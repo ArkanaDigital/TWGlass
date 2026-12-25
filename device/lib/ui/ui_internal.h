@@ -41,6 +41,7 @@ struct tg_ui {
     int key_fd[2];
     int64_t opened_ms, back_down_ms;
     unsigned pressed;                /* keys pressed since opening the console */
+    int held;                        /* the last key was a repeat */
     int key_sounds, sound_fd, sound_warned;
     /* GUI-hide lease */
     int lease_fd;

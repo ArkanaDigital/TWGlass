@@ -15,6 +15,7 @@ export interface MenuEntry {
   kind?: "app" | "toggle" | "action" | "hidden";
   state?: string;
   page_label?: string;   // the label of its row on the mod's page in the console (default: label)
+  key?: "left_hold";     // core.display opens it when the joystick is held left on DJI's home view
 }
 
 export interface ConfigField {
@@ -188,6 +189,7 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
     if ((e.kind === "toggle") !== (e.state !== undefined)) fail(`menu entry ${e.label}: a toggle needs state, and only a toggle has one`);
     if (e.page_label !== undefined && e.kind === "hidden") fail(`menu entry ${e.label}: a hidden entry has no row for page_label`);
   }
+  if ((x.menu ?? []).filter((e) => e.key).length > 1) fail("menu: only one entry can have the key left_hold");
   // the console's page holds settings_fields settings; its strings sit pinned at the foot, where
   // settings_strings rows always fit (device/lib/ui/draw.c, the pinned block: at most half the pane)
   const fields = Object.values(x.config ?? {});

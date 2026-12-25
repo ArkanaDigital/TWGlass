@@ -159,7 +159,11 @@ Result:
   claims), and the worker leaves core.menu a launch request for `core.settings` (writer `display`,
   started with `TG_LAUNCHED_BY=menu` like a tap). A second press while the console starts starts
   a second instance that cannot take the popup lock and exits. With core.display's `console_key`
-  setting off (it is on by default), LEFT reaches the UI untouched. Every new popup slides in
+  setting off (it is on by default), LEFT reaches the UI untouched. A mod's menu entry with
+  `"key": "left_hold"` gives the same key a second meaning: the plan writes a `hold <id> <entry id>` line
+  into the settings file, core.display reads the first one when it starts, and only then a press waits
+  for its release (before 500 ms: the console) or for the repeat that reaches 500 ms (that entry). The
+  events' own times decide, so the filter needs no timer. Every new popup slides in
   from the right edge (ease-out over `limits.popup_slide_ms`), moved on the UI thread; frames copied
   meanwhile are invalidated in the popup's own coordinates. The launch worker wakes on a published
   request (rename) and retains its periodic scan as a fallback.

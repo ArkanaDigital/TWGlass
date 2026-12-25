@@ -5,6 +5,18 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 ## Unreleased
 
+### SDK 1.2.0
+
+- Manifest: `"key": "left_hold"` on one `menu` entry of a mod: the joystick held left on the home screen opens it.
+- The glyph `music` for `home` and `pills`, and `TG_ICON_MUSIC` in the UI toolkit.
+- UI toolkit: `tg_ui_held` tells the repeat of a held key from a press.
+
+### core.display 1.2.0
+
+- The console key: with a mod installed whose menu entry has `"key": "left_hold"`, LEFT held for half a second opens
+  that entry, and a short push opens the console when it is let go. Without such a mod LEFT opens the console at the
+  press, as before.
+
 ### TWGlass · 2026-12-14
 
 ArkanaDigital created this derivative from the integrated tinkerglass tree at `eccc27d`.

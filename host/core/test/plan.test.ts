@@ -129,6 +129,16 @@ test("open: every entry that is not hidden is a first row of the mod's page, by 
   assert.throws(() => validateManifest({ ...base, menu: [{ label: "x", run: "b", kind: "hidden", page_label: "Go" }] }), /hidden entry/);
 });
 
+test("hold: the entry the joystick held left opens, also a hidden one; at most one of a mod", () => {
+  const base = { schema: 2, id: "tool", name: "Tool", version: "1", summary: "s", build: { bins: { b: { src: ["b.c"] } } } };
+  const text = (menu: object[]) => settingsText([{ manifest: validateManifest({ ...base, menu }), files: [] }]);
+  assert.match(text([{ label: "A", run: "b" }, { label: "B", run: "b", key: "left_hold" }]), /^hold\ttool\ttool\.1$/m);
+  assert.match(text([{ label: "A", run: "b", kind: "hidden", key: "left_hold" }]), /^mod\ttool\tTool\nhold\ttool\ttool\.0$/m);
+  assert.doesNotMatch(text([{ label: "A", run: "b" }]), /^hold/m);
+  assert.throws(() => text([{ label: "A", run: "b", key: "left_hold" }, { label: "B", run: "b", key: "left_hold" }]), /only one entry/);
+  assert.throws(() => text([{ label: "A", run: "b", key: "ok" }]), /\/menu\/0\/key/);
+});
+
 test("home and config text the settings file carries: no tab, line break, | or NUL", () => {
   const base = { schema: 2, id: "tool", name: "Tool", version: "1", summary: "s", build: { bins: { b: { src: ["b.c"] } } } };
   for (const bad of ["a\tb", "a\nb", "a|b", "a\0b"]) {

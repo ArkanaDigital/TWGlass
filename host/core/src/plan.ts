@@ -129,6 +129,8 @@ export function menuText(mods: BundleMod[]): string {
  *   bool  <id> <key> <default 1|0> <label>
  *   open  <id> <menu entry id> <label>   before the fields, one per entry that is not hidden, by priority:
  *                           the first rows of the mod's page (its switch, or what starts its app)
+ *   hold  <id> <menu entry id>   what core.display opens when the joystick is held left on DJI's home view;
+ *                           the first such line counts
  *   enum  <id> <key> <default> <label> <option|option|…>
  *   int   <id> <key> <default> <label> <min|max|step[|unit]>   (a slider on the goggles)
  *   live  <id> <key>        after its field: the mod applies it by itself, no reload
@@ -147,9 +149,10 @@ export function settingsText(mods: BundleMod[]): string {
     const h = m.manifest.home;
     const id = m.manifest.id;
     // core entries are in the More menu, not on a page
-    const entries = isCore(id) ? [] : (m.manifest.menu ?? []).map((e, i) => ({ e, i })).filter(({ e }) => e.kind !== "hidden")
-      .sort((a, b) => (a.e.priority ?? 500) - (b.e.priority ?? 500));
-    if (!fields.length && !h && !entries.length) continue;
+    const menu = isCore(id) ? [] : (m.manifest.menu ?? []).map((e, i) => ({ e, i }));
+    const entries = menu.filter(({ e }) => e.kind !== "hidden").sort((a, b) => (a.e.priority ?? 500) - (b.e.priority ?? 500));
+    const held = menu.find(({ e }) => e.key === "left_hold");
+    if (!fields.length && !h && !entries.length && !held) continue;
     lines.push(["mod", id, clean(m.manifest.name)].join("\t"));
     if (h) {
       const entry = (m.manifest.menu ?? []).find((e) => e.kind !== "hidden");
@@ -162,6 +165,7 @@ export function settingsText(mods: BundleMod[]): string {
       if (m.manifest.page?.status) lines.push(["page", id, clean(m.manifest.page.idle ?? ""), clean(m.manifest.page.hint ?? "")].join("\t"));
     }
     for (const { e, i } of entries) lines.push(["open", id, `${id}.${i}`, clean(e.page_label ?? e.label)].join("\t"));
+    if (held) lines.push(["hold", id, `${id}.${held.i}`].join("\t"));
     for (const [k, f] of fields) {
       if (f.type === "bool") lines.push(["bool", id, k, f.default ? "1" : "0", f.label].join("\t"));
       else if (f.type === "enum") lines.push(["enum", id, k, String(f.default), f.label, (f.options ?? []).join("|")].join("\t"));
