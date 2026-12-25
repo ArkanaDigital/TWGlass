@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include "../src/bt.h"
+#include "../src/film.h"
 #include "../src/screen.h"
 #include "../src/usb.h"
 
@@ -19,6 +20,10 @@ void bt_on_key(void (*fn)(int key)) { (void)fn; }
 int bt_rate(void) { return 44100; }
 int bt_write(const int16_t *pcm, int n) { (void)pcm; (void)n; return -1; }
 void bt_off(void) { const char *ms = getenv("TEST_OFF_MS"); usleep((useconds_t)(ms ? atoi(ms) : 0) * 1000); }
+
+int film_main(int link, int64_t at, const char *path) { return dprintf(1, "film %d %lld %s\n", link, (long long)at, path) < 0; }
+const char *film_shown(void) { return getenv("TEST_FILM"); }
+void films_in(const char *const *folders, int n) { (void)folders; (void)n; }
 
 int screen_show(int which, int place, int (*turn)(void)) {
     printf("screen %d at %d\n", which, place);

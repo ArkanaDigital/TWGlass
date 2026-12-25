@@ -40,6 +40,11 @@ static inline int bt_waiting(const bt_view *v) {
     return v->phase == BT_STARTING || v->phase == BT_PAIRING || v->phase == BT_CONNECTING;
 }
 
+/* the emptier side's charge, or that of the one that is there; 0: not told */
+static inline int bt_charge(const bt_view *v) {
+    return v->charge[0] && (!v->charge[1] || v->charge[0] < v->charge[1]) ? v->charge[0] : v->charge[1];
+}
+
 /* All of these return at once; a thread of bt.c does the work and bt_look tells how it goes. */
 void bt_look(bt_view *v);
 void bt_search(int on);             /* starts Bluetooth when it is off */

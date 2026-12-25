@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/* music [show|pair|songs|toggle|stop|play|next|previous]
+/* music [show|pair|songs|films|toggle|stop|play|next|previous]
  * One of them runs, however often it is started: a later start hands it the word and ends. */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "bt.h"
+#include "film.h"
 #include "music.h"
 #include "player.h"
 #include "screen.h"
@@ -69,28 +70,29 @@ static int place(void) { return is_set("position", "Left") ? PLACE_LEFT : is_set
  * headphones' name stays out: people name them after themselves. */
 static void tell(void) {
     static char last[TG_HOME_STATUS_MAX];
+    const char *film = film_shown();
     char text[TG_HOME_STATUS_MAX], path[TGC_PATH_MAX];
     player_view p;
     bt_view b;
     player_look(&p);
     bt_look(&b);
-    g_played |= p.playing;
-    const int heard = p.output != PLAYER_NOWHERE, waits = !heard && bt_waiting(&b);
+    g_played |= p.playing && !film;
+    const int heard = film || p.output != PLAYER_NOWHERE, waits = !heard && bt_waiting(&b);
     const char *now = heard && p.playing ? "Playing" : waits ? "Connecting" : heard || b.phase == BT_CONNECTED ? "Paused" : "No headphones";
-    const char *why = p.why[0] ? p.why : b.phase == BT_FAILED ? b.why : !p.songs ? "Copy MP3 files to the SD card's Music folder" : "";
+    const char *why = film ? "" : p.why[0] ? p.why : b.phase == BT_FAILED ? b.why : !p.songs ? "Copy MP3 files to the SD card's Music folder" : "";
     const char *tone = why[0] || waits ? "amber" : heard && p.playing ? "green" : "grey";
     const int n = tg_status_self(text, sizeof text);
+    const int artist = !film && !why[0] && p.artist[0];
     snprintf(text + n, sizeof text - (size_t)n, "tone=%s\nvalue=%s\ndetail=%s%s%s\nshort=%s\npill=music %s -\n", tone,
-             p.songs ? p.title : "No songs yet", why[0] ? why : now, !why[0] && p.artist[0] ? "  ·  " : "",
-             why[0] ? "" : p.artist, now, tone);
+             film ? film : p.songs ? p.title : "No songs yet", why[0] ? why : now, artist ? "  ·  " : "", artist ? p.artist : "", now, tone);
     if (!strcmp(text, last)) return;
     if (tg_status_store(in_run(path, TG_HOME_STATUS), text) == 0) memcpy(last, text, sizeof last);
 }
 
 /* Does what the word says; the screen it asks for, or -1. */
 static int obey(const char *word) {
-    static const char *const screens[] = { [SCREEN_PLAYER] = "show", [SCREEN_PAIR] = "pair", [SCREEN_SONGS] = "songs" };
-    for (int i = SCREEN_PLAYER; i <= SCREEN_SONGS; i++) if (!strcmp(word, screens[i])) return i;
+    static const char *const screens[] = { [SCREEN_PLAYER] = "show", [SCREEN_PAIR] = "pair", [SCREEN_SONGS] = "songs", [SCREEN_FILMS] = "films" };
+    for (int i = SCREEN_PLAYER; i <= SCREEN_FILMS; i++) if (!strcmp(word, screens[i])) return i;
     player_view p;
     player_look(&p);
     if (!strcmp(word, "play")) player_play(!p.playing);
@@ -130,7 +132,11 @@ static void on_key(int key) {
 }
 
 int main(int argc, char **argv) {
-    static const char *const folders[] = { TG_MUSIC_FOLDER_SD, TG_MUSIC_FOLDER_INTERNAL };
+    static const char *const folders[] = { TG_MUSIC_FOLDER_SD, TG_MUSIC_FOLDER_INTERNAL }, *const films[] = { TG_MUSIC_FILMS_SD, TG_MUSIC_FILMS_INTERNAL };
+    if (argc == 5 && !strcmp(argv[1], "film")) {
+        log_open();
+        _exit(film_main(atoi(argv[2]), atoll(argv[3]), argv[4]));   /* what its threads and DJI's libraries hold goes with it */
+    }
     const char *word = argc > 1 ? argv[1] : "show";
     const struct sockaddr_un a = { .sun_family = AF_UNIX, .sun_path = "\0" TG_MUSIC_SOCKET };
     const socklen_t len = offsetof(struct sockaddr_un, sun_path) + sizeof TG_MUSIC_SOCKET;
@@ -157,6 +163,7 @@ int main(int argc, char **argv) {
     tgc_cfg_get(TG_MUSIC_MOD, "volume", volume, sizeof volume);
     player_start(folders, 2, atoi(volume));
     say("started: %d songs", player_scan(is_set("shuffle", "1")));
+    films_in(films, 2);
     bt_on_key(on_key);
     bt_reconnect();
 

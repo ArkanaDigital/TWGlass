@@ -54,7 +54,8 @@ static inline float d_triangle(float x, float y, float r, float round) {
     return -hypotf(p, q) * (q < 0 ? -1 : 1) - round;
 }
 
-enum { G_NONE, G_PLAY, G_PAUSE, G_NEXT, G_PREVIOUS, G_MORE, G_LESS, G_HEADPHONES, G_EARBUDS, G_CHECK };
+enum { G_NONE, G_PLAY, G_PAUSE, G_NEXT, G_PREVIOUS, G_FORWARD, G_BACK, G_MORE, G_LESS, G_UP, G_DOWN, G_LEFT, G_RIGHT, G_HEADPHONES,
+       G_EARBUDS, G_CHECK };
 
 /* a sign drawn in 20 units */
 static inline float d_sign(int sign, float x, float y) {
@@ -63,8 +64,14 @@ static inline float d_sign(int sign, float x, float y) {
     case G_PAUSE: return d_box(fabsf(x) - 4.2f, y, 2.3f, 7.8f, 1.4f);
     case G_PREVIOUS: x = -x; /* fall through */
     case G_NEXT: return fminf(d_triangle(x + 2, y, 7.5f, .8f), d_box(x - 6.4f, y, 1.5f, 6.9f, 1.2f));
+    case G_BACK: x = -x; /* fall through */
+    case G_FORWARD: return fminf(d_triangle(x + 4.6f, y, 5.6f, .8f), d_triangle(x - 3.6f, y, 5.6f, .8f));
     case G_MORE: return fminf(d_box(x, y, 7, 1.5f, 1.5f), d_box(x, y, 1.5f, 7, 1.5f));
     case G_LESS: return d_box(x, y, 7, 1.5f, 1.5f);
+    case G_LEFT: x = -x; /* fall through */
+    case G_RIGHT: return d_line(x, fabsf(y), 3, 0, -3, 6, 1.5f);
+    case G_UP: y = -y; /* fall through */
+    case G_DOWN: return d_line(fabsf(x), y, 0, 3, 6, -3, 1.5f);
     case G_HEADPHONES:
         return fminf(d_arc(x, y - 1, 7.6f, -(float)M_PI / 2, 1.75f, 1.1f), d_box(fabsf(x) - 6.9f, y - 4.6f, 2.2f, 4, 1.6f));
     case G_EARBUDS: {

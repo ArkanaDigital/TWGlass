@@ -2,7 +2,9 @@
 /* player_driver <folder> <volume> <step>...   The player on headphones that take sound twenty times faster.
  * Steps: scan=<shuffle>, gone, back (the folder), play, pause, next, previous, pick=<n>, volume=<n>, usb=<0|1>,
  * bt=<phase>, own=<the headset's volume>, hear=<seconds of sound>, rest=<ms>, look, see=<text> (look, once it holds the
- * text), peak (of what the last hear= heard), heard (peak, for the picture) */
+ * text), peak (of what the last hear= heard), heard (peak, for the picture)
+ * A film: film=<0|1>, state=<n>, put=<ms of sound at 48 kHz, of strength 10000>, jump, taken (part, ms taken, its state),
+ * louder=<steps>, link (what the film's side is told: volume, charge, skips, name) */
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,6 +41,14 @@ void bt_volume(int percent) { if (own >= 0) own = percent; }
 int bt_rate(void) { return 44100; }
 int bt_write(const int16_t *pcm, int n) { return phase == BT_CONNECTED ? take(pcm, n) : -1; }
 void say(const char *fmt, ...) { (void)fmt; }
+
+static film_link film;
+
+static void put(long frames) {
+    int64_t k = film.wrote;
+    for (long i = 0; i < frames; i++, k++) film.ring[k % FILM_RING][0] = film.ring[k % FILM_RING][1] = 10000;
+    film.wrote = k;
+}
 
 static void hear(long frames) {
     const long until = taken + frames;
@@ -93,6 +103,17 @@ int main(int argc, char **argv) {
             int16_t pcm[512];
             const int rate = player_heard(pcm, 512);
             printf("%d at %d\n", top(pcm, 512), rate);
+        }
+        else if (STEP("film")) player_film(atoi(x) ? &film : NULL);
+        else if (STEP("state")) film.state = atoi(x);
+        else if (STEP("put")) { film.rate = 48000; put(atol(x) * 48); }
+        else if (STEP("louder")) film.louder += atoi(x);
+        else if (STEP("link")) printf("%d %d %d %s\n", film.volume, film.charge, film.skips, film.name);
+        else if (STEP("jump")) { film.start = film.wrote; film.part++; }
+        else if (STEP("taken")) {
+            film_stamp t = { 0 };
+            for (int ms = 0; !film_get_stamp(&film, &t) && ms < 1000; ms++) usleep(1000);
+            printf("%u %lld %d %d\n", t.part, (long long)t.read / 48, t.behind, film.state);
         }
         else return 2;
     }

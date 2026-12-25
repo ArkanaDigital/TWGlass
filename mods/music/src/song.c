@@ -26,6 +26,8 @@
 #define PHASES 512
 
 struct song {
+    int (*more)(void *user, int16_t *pcm, int *hz);     /* no file but this */
+    void *user;
     char path[512], title[SONG_TEXT], artist[SONG_TEXT];
     off_t pos, end;                 /* the next byte to read, the file's size */
     uint8_t buf[BLOCK];
@@ -59,19 +61,20 @@ static int natural(const char *a, const char *b) {
 
 static int by_name(const void *a, const void *b) { return natural(*(char *const *)a, *(char *const *)b); }
 
-static void scan(songs_t *s, const char *dir, int deep) {
+static void scan(songs_t *s, const char *dir, int deep, const char *endings) {
     DIR *d = opendir(dir);
     if (!d) return;
     for (struct dirent *e; s->n < TG_MUSIC_SONGS_MAX && (e = readdir(d));) {
         /* "._name.mp3" is what macOS leaves beside a file on a card, not a song */
         if (e->d_name[0] == '.') continue;
-        char p[512];
+        char p[512], ending[8] = "";
         struct stat st;
         if (snprintf(p, sizeof p, "%s/%s", dir, e->d_name) >= (int)sizeof p || stat(p, &st) < 0) continue;
-        const char *ext = strrchr(e->d_name, '.');
+        const char *dot = strrchr(e->d_name, '.');
+        if (dot && strlen(dot) < sizeof ending - 1) snprintf(ending, sizeof ending, "%s ", dot);
         if (S_ISDIR(st.st_mode)) {
-            if (deep) scan(s, p, deep - 1);
-        } else if (S_ISREG(st.st_mode) && ext && !strcasecmp(ext, ".mp3")) {
+            if (deep) scan(s, p, deep - 1, endings);
+        } else if (S_ISREG(st.st_mode) && ending[0] && strcasestr(endings, ending)) {
             if ((s->path[s->n] = strdup(p))) s->n++;
         }
     }
@@ -82,9 +85,9 @@ void songs_free(songs_t *s) {
     while (s->n) free(s->path[--s->n]);
 }
 
-int songs_scan(songs_t *s, const char *const *folders, int n) {
+int songs_scan(songs_t *s, const char *const *folders, int n, const char *endings) {
     songs_free(s);
-    for (int i = 0; i < n; i++) scan(s, folders[i], FOLDERS_DEEP);
+    for (int i = 0; i < n; i++) scan(s, folders[i], FOLDERS_DEEP, endings);
     qsort(s->path, (size_t)s->n, sizeof *s->path, by_name);
     return s->n;
 }
@@ -92,7 +95,7 @@ int songs_scan(songs_t *s, const char *const *folders, int n) {
 void song_name(const char *path, char *out, size_t n) {
     const char *slash = strrchr(path, '/'), *name = slash ? slash + 1 : path, *dot = strrchr(name, '.');
     plain_utf8(out, n, name, dot ? (size_t)(dot - name) : strlen(name));
-    if (!out[0]) snprintf(out, n, "Song without a Latin name");
+    if (!out[0]) snprintf(out, n, "No Latin name");
 }
 
 /* ---- the tag --------------------------------------------------------------------------------- */
@@ -168,6 +171,10 @@ static int fill(song_t *s) {
 
 /* the next decoded frame into s->pcm; 0 at the end, or when the file is gone */
 static int decode(song_t *s) {
+    if (s->more) {
+        s->pcm_at = 0;
+        return (s->pcm_n = s->more(s->user, s->pcm, &s->hz)) > 0;
+    }
     for (;;) {
         if (fill(s) < 0) return 0;
         ma_dr_mp3dec_frame_info info;
@@ -215,6 +222,16 @@ song_t *song_open(const char *path, int rate) {
     s->rate = rate;
     ma_dr_mp3dec_init(&s->dec);
     if (!decode(s)) { free(s); return NULL; }
+    return s;
+}
+
+song_t *song_from(int (*more)(void *user, int16_t *pcm, int *hz), void *user, int rate) {
+    song_t *s = calloc(1, sizeof *s);
+    if (s) {
+        s->more = more;
+        s->user = user;
+        s->hz = s->rate = rate;
+    }
     return s;
 }
 

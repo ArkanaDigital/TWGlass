@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "film_link.h"
 #include "song.h"
 
 enum { PLAYER_NOWHERE, PLAYER_USB, PLAYER_BT };
@@ -27,6 +28,7 @@ void player_play(int on);
 void player_skip(int by);           /* 1 the next song; -1 this one from its start, or in its first seconds the one before */
 void player_pick(int song);         /* plays that one of the list */
 void player_volume(int percent);
+void player_film(film_link *l);     /* a film's sound; the songs pause. NULL: it has ended, and nothing of it is used any more */
 int player_scan(int shuffle);       /* reads the folders again; how many songs */
 void player_name(int song, char *out, size_t n);
 /* the last n sound frames that reached the ear, both sides together; silence when nothing plays. Returns their rate. */

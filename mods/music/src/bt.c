@@ -80,7 +80,7 @@ enum { CALL = 1, ANSWER, REFUSAL, SIGNAL };             /* message types */
 /* ---- state ---------------------------------------------------------------------------------- */
 
 #define AHEAD_MS 150                /* sent this long before it is due; the headset buffers about as much again */
-#define STALL_MS 500                /* later than this and the clock starts anew, without a burst */
+#define STALL_MS (2 * AHEAD_MS)     /* later than this the headset has run dry: the clock starts anew, without a burst */
 #define RELEASE_MS 2000             /* the stream is given back this long after the last sound */
 #define AGAIN 6                     /* tries for the headset used last, */
 #define AGAIN_MS 10000              /* this far apart */
