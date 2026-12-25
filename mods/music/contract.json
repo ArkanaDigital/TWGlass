@@ -1,0 +1,25 @@
+{
+  "$comment": "What the Music mod's program shares with its mod.json and tests, and the parts of the goggles only it uses.",
+  "music": {
+    "mod": "music",
+    "socket": "tg-music",
+    "state": "music.pid",
+    "log": "music.log",
+    "log_max_bytes": 65536,
+    "songs_max": 500,
+    "folder_sd": "/mnt/media_rw/sdcard0/Music",
+    "folder_internal": "/mnt/media_rw/emulated/Music"
+  },
+  "bt": {
+    "$comment": "DJI's own Bluetooth parts (Unisoc UWE5622, BlueZ 5.37), off unless its phone link uses them. The folder is in RAM: like the services in it, it lasts until power-off.",
+    "folder": "/tmp/tg-music",
+    "bus": "tg_music",
+    "driver": "/system/lib/modules/sprdbt_tty.ko",
+    "tty": "/dev/ttyBT0",
+    "tty_baud": "3000000",
+    "sys": "/sys/class/bluetooth/hci0",
+    "daemon": "/system/bin/bluetoothd-main",
+    "store": "/data/misc/bluetooth",
+    "name": "DJI Goggles 3"
+  }
+}

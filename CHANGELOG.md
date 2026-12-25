@@ -5,6 +5,10 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 ## Unreleased
 
+### Music 0.1.0
+
+- New mod: the SD card's MP3 files on Bluetooth or USB-C headphones, also in flight ([README](mods/music/README.md)).
+
 ### SDK 1.2.0
 
 - Manifest: `"key": "left_hold"` on one `menu` entry of a mod: the joystick held left on the home screen opens it.
