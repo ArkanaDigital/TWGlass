@@ -21,8 +21,11 @@
 
 #include "bt.h"
 #include "drive.h"
+#include "film.h"
+#include "film_notes.h"
 #include "music.h"
 #include "player.h"
+#include "screen.h"
 #include "song.h"
 #include "tg_music_contract.h"
 #include "tgc.h"
@@ -30,6 +33,7 @@
 static FILE *g_log;
 static int g_words = -1, g_signals = -1;
 static enum { STAYS, ENDS, KILLED } g_end;
+#define N3_SCREEN_FILM 100
 
 void say(const char *fmt, ...) {
     char line[256];
@@ -71,13 +75,15 @@ static void clean(char *dst, size_t n, const char *src) {
 /* Written only when state or the half second of the song changes; the file is in RAM. */
 static void tell(int force) {
     static char last[1024];
-    static int last_half = -1;
+    static int last_half = -1, last_playing = -1, last_output = -1;
     player_view p;
     char out[1024], title[SONG_TEXT], artist[SONG_TEXT], why[96], where[8];
     player_look(&p);
     const int half = (int)(p.position * 2);
-    if (!force && half == last_half) return;
+    if (!force && half == last_half && p.playing == last_playing && p.output == last_output) return;
     last_half = half;
+    last_playing = p.playing;
+    last_output = p.output;
     clean(title, sizeof title, p.title);
     clean(artist, sizeof artist, p.artist);
     clean(why, sizeof why, p.why);
@@ -105,10 +111,11 @@ static int parse_number(const char *s) {
     return *end || v < 0 || v > 100 ? -1 : (int)v;
 }
 
-static void obey(const char *word) {
+static int obey(const char *word) {
     player_view p;
     player_look(&p);
-    if (!strcmp(word, "play")) player_play(!p.playing);
+    if (!strcmp(word, "filmreq")) return N3_SCREEN_FILM;
+    else if (!strcmp(word, "play")) player_play(!p.playing);
     else if (!strcmp(word, "pause")) player_play(0);
     else if (!strcmp(word, "resume")) player_play(1);
     else if (!strcmp(word, "next")) player_skip(1);
@@ -122,6 +129,7 @@ static void obey(const char *word) {
     } else if (!strcmp(word, "stop") || !strcmp(word, "toggle")) {
         g_end = ENDS;
     }
+    return -1;
 }
 
 static int next_word(char word[32]) {
@@ -134,8 +142,12 @@ static int turn(void) {
     static int drives;
     struct signalfd_siginfo s;
     char word[32];
-    int changed = 0;
-    while (next_word(word)) { obey(word); changed = 1; }
+    int screen = -1, changed = 0;
+    while (next_word(word)) {
+        const int k = obey(word);
+        if (k >= 0) screen = k;
+        changed = 1;
+    }
     if (read(g_signals, &s, sizeof s) > 0) g_end = KILLED;
     if (drive_look() != drives) {
         drives = drive_look();
@@ -143,7 +155,7 @@ static int turn(void) {
         changed = 1;
     }
     tell(changed);
-    return g_end != STAYS;
+    return g_end != STAYS ? SCREEN_NONE : screen;
 }
 
 static void on_key(int key) {
@@ -178,8 +190,29 @@ static int list_command(const char *kind) {
     return 0;
 }
 
+static int read_film_request(char out[TGC_PATH_MAX]) {
+    char path[TGC_PATH_MAX];
+    tgc_path(path, sizeof path, TG_N3_FILM_REQUEST);
+    long n = tgc_read(path, out, TGC_PATH_MAX);
+    unlink(path);
+    if (n <= 0) return 0;
+    while (n > 0 && (out[n - 1] == '\n' || out[n - 1] == '\r' || out[n - 1] == ' ')) out[--n] = 0;
+    return out[0] != 0;
+}
+
 int main(int argc, char **argv) {
     const char *word = argc > 1 ? argv[1] : "show";
+    if (argc == 5 && !strcmp(argv[1], "film")) {
+        log_open();
+        _exit(film_main(atoi(argv[2]), atoll(argv[3]), argv[4]));
+    }
+    if (!strcmp(word, "filmfile")) {
+        if (argc < 3) { fprintf(stderr, "usage: tw-music filmfile <path>\n"); return 2; }
+        char req[TGC_PATH_MAX];
+        tgc_path(req, sizeof req, TG_N3_FILM_REQUEST);
+        if (tgc_write_str(req, argv[2]) < 0) return 1;
+        word = "filmreq";
+    }
     if (!strcmp(word, "status")) { status_command(); return 0; }
     if (!strcmp(word, "list")) {
         const char *kind = argc > 2 ? argv[2] : "songs";
@@ -218,17 +251,40 @@ int main(int argc, char **argv) {
     /* A fresh start with "toggle" plays; a running one ends on "toggle". */
     char first[32];
     snprintf(first, sizeof first, "%s", !strcmp(word, "toggle") ? "play" : word);
+    int screen = -1;
     if (strcmp(first, "show") && strcmp(first, "songs") && strcmp(first, "films") && strcmp(first, "phone") && strcmp(first, "pair"))
-        obey(first);
-    (void)path;
+        screen = obey(first);
+    else if (!strcmp(first, "show")) screen = -1;
     tell(1);
     while (!g_end) {
+        if (screen == N3_SCREEN_FILM) {
+            char film[TGC_PATH_MAX], why[128] = "";
+            if (!read_film_request(film)) { screen = -1; continue; }
+            say("film: %s", film);
+            playlist:
+            if (screen == N3_SCREEN_FILM) {
+                int last = 0;
+                const int64_t left = film_left(film, &last);
+                int go = film_show(film, left, turn, why);
+                if (why[0]) say("film: %s", why);
+                unlink(TG_N3_FLAG);
+                if (go == N3_SCREEN_FILM) {
+                    if (!read_film_request(film)) { screen = -1; continue; }
+                    say("film: %s", film);
+                    goto playlist;
+                }
+                screen = go > SCREEN_NONE ? go : -1;
+            }
+            continue;
+        }
+        if (screen > SCREEN_NONE) { screen = -1; continue; }
         struct pollfd f[] = { { g_words, POLLIN, 0 }, { g_signals, POLLIN, 0 } };
         poll(f, 2, 200);
-        if (turn()) break;
+        screen = turn();
     }
     tgc_path(path, sizeof path, TG_N3_STATUS);
     unlink(path);
+    unlink(TG_N3_FLAG);
     player_stop();
     drive_off();
     bt_off();

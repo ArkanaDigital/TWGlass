@@ -117,7 +117,7 @@ The Music mod runs on the Goggles 3 only. To do for the N3:
 - [x] Sound: USB-C headphones path (device-tested 2026-12-26; see [safety](safety.md#n3-analog-receiver)).
   Bluetooth is not available on N3 firmware 01.00.0900: no `bluetoothd`, `libsbc`, HCI adapter
   or `/dev/ttyBT0` was found on the unit; the N3 program reports it unavailable.
-- [ ] Films: the video decoder and the display's video layer
+- [x] Films: the video decoder and the display's video layer (device-tested 2026-12-26: H.264 pictures on plane 4, MP3 and AAC sound; see [safety](safety.md#n3-analog-receiver))
 - [ ] Player and film list in the N3's menu
 - [ ] Films from a phone
 - [ ] Screen Cast ([draft](https://github.com/ArkanaDigital/TWGlass/pull/12))

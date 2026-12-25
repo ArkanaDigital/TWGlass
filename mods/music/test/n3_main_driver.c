@@ -5,6 +5,9 @@
 #include <unistd.h>
 
 #include "../src/bt.h"
+#include "../src/film.h"
+#include "../src/film_notes.h"
+#include "../src/screen.h"
 #include "../src/usb.h"
 
 int usb_open(void) { return getenv("TEST_USB") ? 0 : -1; }
@@ -21,3 +24,8 @@ int bt_rate(void) { return 44100; }
 int bt_write(const int16_t *pcm, int frames) { (void)pcm; (void)frames; return -1; }
 int drive_look(void) { return 0; }
 void drive_off(void) {}
+
+int film_show(const char *path, int64_t at, int (*turn)(void), char why[128]) { (void)path; (void)at; (void)turn; why[0] = 0; return SCREEN_NONE; }
+int film_main(int link, int64_t at, const char *path) { (void)link; (void)at; (void)path; return 1; }
+const char *film_shown(void) { return NULL; }
+int64_t film_left(const char *path, int *last) { (void)path; if (last) *last = 0; return 0; }

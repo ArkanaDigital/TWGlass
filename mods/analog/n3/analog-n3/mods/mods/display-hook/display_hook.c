@@ -94,6 +94,7 @@ static volatile unsigned long g_stock_pushes, g_stock_front_hits;
 static int g_flip_on_screen;
 static void (*g_pre_push)(void);
 static void (*g_sdr_pre_push)(void);
+static void (*g_music_pre_push)(void);
 static pthread_mutex_t g_push_mtx = PTHREAD_MUTEX_INITIALIZER;
 static void *g_last_handle;
 static int g_last_plane;
@@ -341,6 +342,12 @@ void odji_display_hook_set_sdr_pre_push(void (*cb)(void))
 }
 
 __attribute__((visibility("default")))
+void odji_display_hook_set_music_pre_push(void (*cb)(void))
+{
+    g_music_pre_push = cb;
+}
+
+__attribute__((visibility("default")))
 uint32_t *odji_display_hook_get_active_surface(void)
 {
     return __atomic_load_n(&g_active_vaddr, __ATOMIC_ACQUIRE);
@@ -378,6 +385,7 @@ int duss_hal_display_push_frame(void *display_handle, int plane_id,
     }
     if (g_pre_push) g_pre_push();
     if (g_sdr_pre_push) g_sdr_pre_push();
+    if (g_music_pre_push) g_music_pre_push();
     dh_mirror_capture_locked(DH_FLAG_LIVE_PUSH);
     g_flip_gen++;
     int rc = dh_forward(g_real, display_handle, plane_id, frame_buf, &g_pushes);
@@ -629,6 +637,7 @@ static void dh_ew_begin(const void *ew_fb)
             __atomic_store_n(&g_active_vaddr, b->vaddr, __ATOMIC_RELEASE);
             if (g_pre_push) g_pre_push();
             if (g_sdr_pre_push) g_sdr_pre_push();
+            if (g_music_pre_push) g_music_pre_push();
             g_last_buf = b->frame_buf;
             g_flip_on_screen = 1;
             g_switch_us = dh_now_us();

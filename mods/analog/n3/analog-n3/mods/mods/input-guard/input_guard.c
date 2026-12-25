@@ -41,6 +41,7 @@
 #define IG_FLAG_POP   "/tmp/odji-rf-popup.txt"
 #define IG_FLAG_VID   "/tmp/odji-sdr-canvas.bin"
 #define IG_FLAG_SHM   "/tmp/odji-sdr-shm.bin"
+#define IG_FLAG_MUSIC IG_STATE_DIR "/music-on"
 #define IG_LOG        IG_STATE_DIR "/input-guard.log"
 #define IG_STATE      IG_STATE_DIR "/input-guard.state"
 
@@ -185,7 +186,8 @@ static int ig_flag_on(void)
             ig_exists(IG_FLAG_ANLG) ||
             ig_exists(IG_FLAG_POP)  ||
             ig_exists(IG_FLAG_VID)  ||
-            ig_exists(IG_FLAG_SHM));
+            ig_exists(IG_FLAG_SHM)  ||
+            ig_exists(IG_FLAG_MUSIC));
 }
 
 static int ig_check_suppress(void)
@@ -300,7 +302,7 @@ static void ig_hold_awake(void)
             return;
         }
     }
-    ig_stay_awake(&u, ig_exists(IG_FLAG_SHM) || ig_exists(IG_FLAG_VID), &held);
+    ig_stay_awake(&u, ig_exists(IG_FLAG_SHM) || ig_exists(IG_FLAG_VID) || ig_exists(IG_FLAG_MUSIC), &held);
     if (held == g_awake) return;
     g_awake = held;
     ig_log(held ? "idle: held awake" : "idle: DJI's own again");
