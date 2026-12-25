@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { n3HDZeroSources } from "../../../host/cli/src/hdzero.ts";
 import { targets } from "../../../host/core/src/targets.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
-import { linuxC } from "../../../host/testing.ts";
+import { ccSanitized, hostC, linuxC } from "../../../host/testing.ts";
 
 function compiler() {
   if (spawnSync("clang", ["--version"]).status === 0) return ["clang"];
@@ -51,7 +51,8 @@ async function buildDecoder(tmp: string, [cc, ...flags]: string[], mode: "normal
   return { bin, video, commands, fifo, startLive };
 }
 
-function symbols(mode: "720p60" | "540p60" = "720p60") {
+// quiet: every so many symbols one carries no picture data, as a camera sends them.
+function symbols(mode: "720p60" | "540p60" = "720p60", quiet = 0) {
   // Narrow has a 268 + 268 + 269 symbol cycle, with picture data from symbol 38.
   const narrow = mode === "540p60";
   const count = narrow ? 3 * 268 + 1 : 440;
@@ -68,7 +69,8 @@ function symbols(mode: "720p60" | "540p60" = "720p60") {
     // Outer points for the header, one quarter inner points for picture data.
     const pos = narrow ? i % 268 : i;
     p.fill(0xcc, 32);
-    if (pos < 3 || pos >= pictureFrom) for (let j = 32; j < p.length; j += 4) p[j] = 0;
+    const carries = pos < 3 || pos >= pictureFrom && !(quiet && pos % quiet === 5);
+    if (carries) for (let j = 32; j < p.length; j += 4) p[j] = 0;
   }
   return data;
 }
@@ -92,25 +94,23 @@ linuxC.test("N3 HDZero replays a symbol frame and rejects invalid recordings wit
     run(Buffer.alloc(4096), 1, ["wide", "cs16", "15360000"]);
     run(Buffer.alloc(4096), 2, ["narrow", "cs16", "15360000"]);
     const iqp = ["narrow", "iqp", "15360000"];
-    function packet(seq: number, size: number) {
-      const b = Buffer.alloc(16 + size);
+    function packet(seq: number) {
+      const b = Buffer.alloc(8192);
       b.write("IQP1");
       b.writeUInt16LE(seq, 4);
-      b[6] = 0x22; // antenna 2, IQ44
-      b[7] = 9;
-      b.writeUInt16LE(size, 8);
+      b[6] = 0x28; // antenna 2, IQ88
+      b[7] = 4;
+      b.writeUInt16LE(4088, 8);
       return b;
     }
-    const first = packet(65535, 32752), second = packet(0, 73);
+    const first = packet(65535), second = packet(0);
     run(Buffer.concat([first, second]), 2, iqp);
     const pack = join(tmp, "pack");
     execFileSync(cc, [...flags, "-O2", "-std=gnu11", "-I", join(tmp, "hdzero/view"),
       join(tmp, "hdzero/n3/pack.c"), "-o", pack]);
-    const packed = execFileSync(pack, { input: Buffer.alloc((8192 + 7) * 4) });
-    assert.equal(packed.length, 8192 + 7 + 32);
-    assert.equal(packed.readUInt16LE(8192 + 16 + 4), 1);
-    assert.equal(packed.readUInt16LE(8192 + 16 + 8), 7);
-    assert.equal(spawnSync(pack, [], { input: Buffer.alloc(3) }).status, 1);
+    const packed = execFileSync(pack, { input: Buffer.alloc((2 * 4088 + 7) * 4) });
+    assert.equal(packed.length, 2 * 8192);
+    assert.equal(packed.readUInt16LE(8192 + 4), 1);
     const pipe = [...iqp, "-", "-", "--panel"];
     function stream(input: Buffer, status: number) {
       const r = spawnSync(bin, pipe, { input, encoding: "utf8", timeout: 2000 });
@@ -123,11 +123,11 @@ linuxC.test("N3 HDZero replays a symbol frame and rejects invalid recordings wit
     const silent = spawnSync(bin, pipe, { input: packed, encoding: "utf8", timeout: 2000 });
     const report = JSON.parse(silent.stdout);
     assert.deepEqual([silent.status, report.mode, report.frames, report.packets, report.gaps, report.locked], [2, "", 0, 2, 0, false]);
-    assert.equal(report.input_ms, 0.534);
-    // Preload a full epoch on stdin so FIONREAD is deterministic. Only a
+    assert.equal(report.input_ms, 0.532);
+    // Preload half an epoch on stdin so FIONREAD is deterministic. Only a
     // discontinuity may retire queued IQ, and skipped headers still validate.
     function backlog(skip: number, corrupt = false) {
-      const data = Buffer.concat(Array.from({ length: 32 }, (_, i) => packet(i ? i + skip : i, 8176)));
+      const data = Buffer.concat(Array.from({ length: 32 }, (_, i) => packet(i ? i + skip : i)));
       if (corrupt) data[8192 * 8] = 0;
       writeFileSync(input, data);
       const fd = openSync(input, "r");
@@ -149,11 +149,9 @@ linuxC.test("N3 HDZero replays a symbol frame and rejects invalid recordings wit
     assert.equal(existsSync(video), false);
     run(first, 1, ["wide", "iqp", "15360000"]);
     run(first, 1, ["narrow", "iqp", "17000000"]);
-    run(packet(0, 0), 1, iqp);
-    run(packet(0, 65521), 1, iqp);
     run(first.subarray(0, 15), 1, iqp);
     run(first.subarray(0, first.length - 1), 1, iqp);
-    for (const [byte, value] of [[0, 0], [6, 0x21], [6, 0x62], [7, 13]]) {
+    for (const [byte, value] of [[0, 0], [6, 0x22], [6, 0x68], [7, 9], [8, 0], [9, 0x20]]) {
       const bad = Buffer.from(second);
       bad[byte] = value;
       run(Buffer.concat([first, bad]), 1, iqp);
@@ -161,10 +159,10 @@ linuxC.test("N3 HDZero replays a symbol frame and rejects invalid recordings wit
     }
     // Sequence gaps, antenna changes, pauses and lost samples each start a
     // fresh live run. No picture in zero IQ (2), but the file is invalid (1).
-    for (const [byte, value] of [[4, 1], [6, 0x32], [6, 0xa2], [12, 1]]) {
+    for (const [byte, value] of [[4, 1], [6, 0x38], [6, 0xa8], [12, 1]]) {
       const after = Buffer.from(second);
       after[byte] = value;
-      const next = packet(after.readUInt16LE(4) + 1, 15);
+      const next = packet(after.readUInt16LE(4) + 1);
       next[6] = after[6] & ~0x80;
       const data = Buffer.concat([first, after, next]);
       run(data, 1, iqp);
@@ -172,15 +170,15 @@ linuxC.test("N3 HDZero replays a symbol frame and rejects invalid recordings wit
       const gapped = JSON.parse(spawnSync(bin, pipe, { input: data, encoding: "utf8", timeout: 2000 }).stdout);
       assert.deepEqual([gapped.packets, gapped.gaps, gapped.resets], [3, 1, 1]);
     }
-    const partialPacket = Buffer.concat([first, packet(0, 73).subarray(0, -1)]);
+    const partialPacket = Buffer.concat([first, second.subarray(0, -1)]);
     const truncated = spawnSync(bin, pipe, { input: partialPacket, encoding: "utf8", timeout: 2000 });
     assert.equal(truncated.status, 1);
     assert.equal(JSON.parse(truncated.stdout).packets, 1);
     // A 300 ms test session permits one reset. Sequence wrap costs none.
-    stream(Buffer.concat([first, second, packet(2, 73)]), 2);
-    assert.match(stream(Buffer.concat([first, packet(1, 73), packet(3, 73)]), 1), /too many IQ44 stream resets/);
+    stream(Buffer.concat([first, second, packet(2)]), 2);
+    assert.match(stream(Buffer.concat([first, packet(1), packet(3)]), 1), /too many IQP stream resets/);
     // Giving up on a broken stream still reports the gaps behind it.
-    const churn = JSON.parse(spawnSync(bin, pipe, { input: Buffer.concat([first, packet(1, 73), packet(3, 73)]), encoding: "utf8", timeout: 2000 }).stdout);
+    const churn = JSON.parse(spawnSync(bin, pipe, { input: Buffer.concat([first, packet(1), packet(3)]), encoding: "utf8", timeout: 2000 }).stdout);
     assert.ok(churn.frames === 0 && churn.gaps >= 1 && churn.resets >= 1);
     assert.equal(existsSync(video), false);
 
@@ -294,6 +292,26 @@ linuxC.test("N3 HDZero replays a symbol frame and rejects invalid recordings wit
   }
 });
 
+hostC.test("N3 resampler turns 15.36 into 17 MS/s with the tones at their level and without the radio's offset", async t => {
+  const tmp = tmpDir("tg-hdz-rs8-");
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  await n3HDZeroSources(fileURLToPath(new URL("..", import.meta.url)), tmp);
+  const bin = join(tmp, "resample8");
+  ccSanitized(bin, join(tmp, "hdzero/test/n3-resample8.c"),
+    ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-I", join(tmp, "hdzero/view")], ["-lm"]);
+  t.diagnostic(execFileSync(bin, { encoding: "utf8", timeout: 10_000 }).trim());
+});
+
+hostC.test("N3 offset remover finds the radio's window and takes a new offset away every millisecond", async t => {
+  const tmp = tmpDir("tg-hdz-offset-");
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  await n3HDZeroSources(fileURLToPath(new URL("..", import.meta.url)), tmp);
+  const bin = join(tmp, "offset");
+  ccSanitized(bin, join(tmp, "hdzero/test/n3-offset.c"),
+    ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-I", join(tmp, "hdzero/view")], ["-lm"]);
+  t.diagnostic(execFileSync(bin, { encoding: "utf8", timeout: 30_000 }).trim());
+});
+
 const synthetic = process.env.HDZ_TEST_540P60;
 linuxC.test("N3 standalone receiver re-execs the decoder over a private pipe and reaps it on EOF or failure", async t => {
   const tool = compiler();
@@ -301,17 +319,18 @@ linuxC.test("N3 standalone receiver re-execs the decoder over a private pipe and
   const tmp = tmpDir("tg-hdz-onboard-");
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const { bin, video, fifo, commands } = await buildDecoder(tmp, tool, "standalone");
-  function run(input: string, expected: number, timeout = 3000) {
-    const r = spawnSync(bin, [input], { cwd: tmp, encoding: "utf8", timeout });
+  function run(input: string, expected: number, timeout = 3000, card: string[] = []) {
+    const r = spawnSync(bin, [input, ...card], { cwd: tmp, encoding: "utf8", timeout });
     assert.equal(r.status, expected, r.stderr || String(r.error));
     for (const path of [video, fifo, commands, join(tmp, targets.zv300.hdzeroReplay.stopFile)]) {
       assert.equal(existsSync(path), false, path);
     }
     return r;
   }
-  assert.match(run("--empty", 1).stderr, /no local IQ stream/);
-  assert.equal(JSON.parse(run("--malformed", 1).stdout).packets, 0);
-  assert.equal(JSON.parse(run("--stall", 1).stdout).packets, 1);
+  // Only the daemon ends a session on the goggles: neither a packet of zeros
+  // nor a pause does. The panel still comes back from a daemon that hangs.
+  for (const input of ["--empty", "--malformed"]) assert.equal(JSON.parse(run(input, 2).stdout).packets, 0);
+  assert.equal(JSON.parse(run("--stall", 1, 12_000).stdout).packets, 1);
   const silent = JSON.parse(run("--silent", 2).stdout);
   assert.deepEqual([silent.packets, silent.frames, silent.published, silent.locked], [1, 0, 0, false]);
 
@@ -321,11 +340,63 @@ linuxC.test("N3 standalone receiver re-execs the decoder over a private pipe and
     assert.ok(synthetic && existsSync(synthetic), "missing synthetic test card");
     const live = JSON.parse(run(resolve(synthetic), 0, 18_000).stdout);
     assert.equal(live.mode, "540p60");
-    assert.ok(live.decode_ms > 8000 && live.packets >= 36 * 384);
+    assert.ok(live.decode_ms > 8000 && live.packets >= 36 * 768);
     assert.ok(live.gaps >= 35 && live.frames >= 200);
     assert.equal(live.published, live.frames);
     assert.equal(live.stopped, undefined);
+
+    // The sender's own line may stand before or after the report.
+    function counted(input: string) {
+      const lines = run(input, 0, 10_000, [resolve(synthetic!)]).stdout.split("\n");
+      const r = JSON.parse(lines.find(line => line.startsWith("{")) ?? "{}");
+      t.diagnostic(input + JSON.stringify([r.packets, r.gaps, r.resets, r.frames, r.published, r.notices, r.mhz]));
+      assert.ok(r.frames >= 4 && r.locked);
+      assert.equal(r.published, r.frames);
+      return r;
+    }
+    const rough = counted("--rough");
+    assert.ok(rough.resets >= 60);
+    assert.equal(rough.mhz, 5473);
+    const second = counted("--replaced");
+    assert.ok(second.notices >= 1);
+    assert.equal(second.mhz, 5658);
   });
+});
+
+linuxC.test("N3 HDZero keeps its picture while the signal's strength changes within milliseconds", {
+  skip: synthetic ? false : "set HDZ_TEST_540P60 to a generated 15.36 MS/s CS16 test card (at least 205 ms)",
+}, async t => {
+  assert.ok(synthetic && existsSync(synthetic), "missing synthetic test card");
+  const tool = compiler();
+  assert.ok(tool, "needs clang or cc with __builtin_shufflevector");
+  const tmp = tmpDir("tg-hdz-level-");
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const { bin } = await buildDecoder(tmp, tool);
+  const card = readFileSync(synthetic), input = join(tmp, "card"), preview = join(tmp, "picture.nv12");
+  function evm(gain: (ms: number) => number) {
+    const iq = new Int16Array(card.buffer.slice(card.byteOffset, card.byteOffset + 4 * 15360 * 200));
+    for (let i = 0; i < iq.length; i++) iq[i] *= gain((i >> 1) / 15360);
+    writeFileSync(input, iq);
+    rmSync(preview, { force: true });
+    const r = spawnSync(bin, ["narrow", "cs16", "15360000", input, preview], { encoding: "utf8", timeout: 20_000 });
+    assert.equal(r.status, 0, r.stderr || String(r.error));
+    return JSON.parse(r.stdout).evm_db;
+  }
+  const steady = evm(() => 1);
+  // A hand waved before the aircraft, 12 dB up and down 150 times a second, and the radio's own steps of 2 dB.
+  const waved = evm(ms => 0.625 + 0.375 * Math.sin(2 * Math.PI * 0.15 * ms));
+  const stepped = evm(ms => 10 ** (-0.1 * (Math.floor(ms / 5.1) % 3)));
+  t.diagnostic(`EVM ${steady} dB steady, ${waved} dB waved, ${stepped} dB stepped`);
+  assert.ok(waved < steady + 0.5 && stepped < steady + 0.5);
+});
+
+hostC.test("N3 sample threads of a core stay below the kernel's limit for real time together", t => {
+  const tmp = tmpDir("tg-hdz-rt-");
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const bin = join(tmp, "budget"), test = fileURLToPath(new URL("n3-budget.c", import.meta.url));
+  ccSanitized(bin, test, ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+    "-I", fileURLToPath(new URL("../n3", import.meta.url))], []);
+  t.diagnostic(execFileSync(bin, { encoding: "utf8", timeout: 10_000 }).trim());
 });
 
 linuxC.test("N3 HDZero publishes synthetic 540p60 through the live FIFO across a packet gap", {
@@ -354,7 +425,7 @@ linuxC.test("N3 HDZero publishes synthetic 540p60 through the live FIFO across a
     t.diagnostic(tx.stdout.trim());
     t.diagnostic(stdout.trim());
     assert.deepEqual([r.width, r.height, r.mode, r.locked, r.resets], [720, 536, "540p60", true, 1]);
-    assert.equal(r.input_ms, 384 * 8176 / 15360);
+    assert.equal(r.input_ms, 768 * 4088 / 15360);
     // Each segment is only 102.2 ms. Eight pictures require both sides of the gap.
     assert.ok(r.frames >= 8 && r.frames <= 12);
     assert.equal(r.published, r.frames);
@@ -372,13 +443,13 @@ linuxC.test("N3 HDZero publishes synthetic 540p60 through the live FIFO across a
     const pack = join(tmp, "pack");
     execFileSync(cc, [...flags, "-O2", "-std=gnu11", "-I", join(tmp, "hdzero/view"),
       join(tmp, "hdzero/n3/pack.c"), "-o", pack]);
-    const iq = readFileSync(synthetic).subarray(0, 96 * 8192 * 4);
-    const packed = execFileSync(pack, { input: iq });
+    const iq = readFileSync(synthetic).subarray(0, 192 * 4088 * 4);
+    const packed = execFileSync(pack, { input: iq, maxBuffer: 2 * 1024 * 1024 });
     const cut = spawnSync(bin, ["narrow", "iqp", "15360000", "-", "-", "--panel"],
       { input: packed.subarray(0, -1), encoding: "utf8", timeout: 3000 });
     assert.equal(cut.status, 1);
     const failed = JSON.parse(cut.stdout);
-    assert.equal(failed.packets, 95);
+    assert.equal(failed.packets, 191);
     assert.ok(failed.frames > 0 && failed.published > 0);
     assert.equal(existsSync(video), false);
 
@@ -390,10 +461,10 @@ linuxC.test("N3 HDZero publishes synthetic 540p60 through the live FIFO across a
     let report = "";
     quiet.stdout.setEncoding("utf8").on("data", chunk => { report += chunk; });
     quiet.stdin.write(packed);
-    const silence = Buffer.alloc(16 + 8192);
+    const silence = Buffer.alloc(8192);
     packed.copy(silence, 0, 0, 16);
-    const last = 96 + Math.ceil((targets.zv300.hdzeroReplay.holdMs + 600) / 30);
-    for (let seq = 96; seq < last; seq++) {
+    const last = 192 + Math.ceil((targets.zv300.hdzeroReplay.holdMs + 600) / 30);
+    for (let seq = 192; seq < last; seq++) {
       silence.writeUInt16LE(seq, 4);
       quiet.stdin.write(Buffer.from(silence));
       await delay(30);
@@ -409,6 +480,21 @@ linuxC.test("N3 HDZero publishes synthetic 540p60 through the live FIFO across a
     assert.ok(loss.notices === 1 || loss.notices === 2);
     assert.ok(loss.published > 0 && loss.partial >= 0 && loss.replaced >= 0);
 
+    // While the daemon searches the channels no samples come for longer than a radio may be silent.
+    const search = Buffer.alloc(8192);
+    packed.copy(search, 0, 0, 16);
+    search.writeUInt16LE(1, 10);
+    const found = spawn(bin, ["narrow", "iqp", "15360000", "-", "-", "--panel"], { timeout: 8000 });
+    const left = once(found, "close");
+    report = "";
+    found.stdout.setEncoding("utf8").on("data", chunk => { report += chunk; });
+    found.stdin.on("error", () => {});
+    found.stdin.write(Buffer.concat([packed, search]));
+    await delay(4 * targets.zv300.hdzeroReplay.idleMs);
+    found.stdin.end(packed);
+    assert.equal((await left)[0], 0);
+    assert.deepEqual([JSON.parse(report).packets, JSON.parse(report).resets], [2 * 192 + 1, 2]);
+
     // Exercise more than 32 resets over the course of a long session.
     // Stop only after a new SHM3 picture beyond 10.5 seconds.
     const session = await startLive(true);
@@ -423,7 +509,7 @@ linuxC.test("N3 HDZero publishes synthetic 540p60 through the live FIFO across a
     const live = JSON.parse(stdout);
     t.diagnostic(stdout.trim());
     assert.equal(live.stopped, true);
-    assert.ok(live.packets >= 35 * 384 && live.packets <= Number(loop.stdout));
+    assert.ok(live.packets >= 35 * 768 && live.packets <= Number(loop.stdout));
     assert.ok(live.gaps >= 35 && live.frames >= 200);
     assert.equal(live.published, live.frames);
     assert.equal(existsSync(fifo), false);
@@ -472,4 +558,11 @@ linuxC.test("N3 streams Sparrow2 symbols across counter wrap, loss and explicit 
   assert.equal(cycle.packets, 805);
   assert.equal(cycle.input_ms, Number((805 * 1056 / 17000).toFixed(3)));
   assert.equal(cycle.engine, undefined);
+  // A camera's 540p60 picture ends 53 cells short: six of its 233 symbols are quiet. It is shown
+  // like a whole one. With 12 quiet symbols two rows are missing, which `partial` counts. The
+  // stream stops before the third picture's last symbol.
+  for (const [quiet, partial] of [[40, 0], [20, 2]]) {
+    const camera = stream(symbols("540p60", quiet), 0, narrow);
+    assert.deepEqual([camera.frames, camera.published, camera.partial, camera.dropped], [2, 2, partial, 0]);
+  }
 });

@@ -106,7 +106,7 @@ function describe(s: A.AnalogState): string {
   return [
     receiverSummary(s) + ", " + runtimeSummary(s),
     video.mode === "Analog"
-      ? `mode: analog ${video.channel ?? "?"}, ${video.label}, ${st.signal_db ?? "?"} dBm, ${st.fps ?? "?"} fps, antenna ${st.ant_active ?? "?"}`
+      ? `mode: analog ${video.channel ?? "?"}, ${video.label}, ${st.signal_db ?? "?"} dBm, ${st.fps ?? "?"} fps, antenna ${st.ant_active ?? "?"}, ${st.rx_mhz ?? "?"} MHz`
       : `mode: ${video.label}${video.mode === "DJI" && s.installed ? " (./tg config analog mode=Analog)" : ""}`,
     `boot start: ${bootSummary(s)}; GPS library ${s.gps}`,
   ].join("\n");

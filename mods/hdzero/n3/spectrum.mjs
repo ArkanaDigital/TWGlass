@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Spectrum and level statistics of an N3 IQP recording (IQ44, 15.36 MS/s).
+// Spectrum and level statistics of an N3 IQP recording (8+8 bits, 15.36 MS/s).
 // usage: node spectrum.mjs <file.iqp> [bands] [samples per second]
 import { readFileSync } from "node:fs";
 
 const file = readFileSync(process.argv[2]);
 const BANDS = Number(process.argv[3] ?? 32);
 const FS = Number(process.argv[4] ?? 15.36e6);
-const PACKET = 8192, HEADER = 16, PAIRS = PACKET - HEADER, N = 1024;
+const PACKET = 8192, HEADER = 16, PAIRS = (PACKET - HEADER) / 2, N = 1024;
 const packets = Math.floor(file.length / PACKET);
 const re = new Float32Array(packets * PAIRS), im = new Float32Array(packets * PAIRS);
-const shifts = new Array(13).fill(0);
+const shifts = new Array(9).fill(0);
 let gaps = 0, prev = -1, clipped = 0, total = 0;
 for (let p = 0; p < packets; p++) {
   const o = p * PACKET;
@@ -20,10 +20,9 @@ for (let p = 0; p < packets; p++) {
   shifts[shift]++;
   const scale = 2 ** shift;
   for (let k = 0; k < PAIRS; k++) {
-    const b = file[o + HEADER + k];
-    const i = (b << 24) >> 28, q = (b << 28) >> 28;
-    if (i === 7 || i === -8) clipped++;
-    if (q === 7 || q === -8) clipped++;
+    const i = file.readInt8(o + HEADER + 2 * k), q = file.readInt8(o + HEADER + 2 * k + 1);
+    if (i === 127 || i === -128) clipped++;
+    if (q === 127 || q === -128) clipped++;
     re[p * PAIRS + k] = (i + 0.5) * scale;
     im[p * PAIRS + k] = (q + 0.5) * scale;
   }
@@ -34,7 +33,7 @@ let sr = 0, si = 0, ss = 0;
 for (let k = 0; k < re.length; k++) { sr += re[k]; si += im[k]; ss += re[k] * re[k] + im[k] * im[k]; }
 const n = re.length, mr = sr / n, mi = si / n, rms = Math.sqrt(ss / n / 2 - (mr * mr + mi * mi) / 2);
 console.log(JSON.stringify({ packets, gaps, shifts, rms_counts: +rms.toFixed(1), dc: [+mr.toFixed(1), +mi.toFixed(1)],
-  at_4bit_limit_pct: +(100 * clipped / total).toFixed(2) }));
+  at_8bit_limit_pct: +(100 * clipped / total).toFixed(2) }));
 
 // Welch PSD with a Hann window
 function fft(ar, ai) {

@@ -387,7 +387,8 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, decoder
   };
   const daemon = freestanding("s2_sdr_daemon", [
     ...iqp,
-    "-mcpu=cortex-a53", "-mno-outline-atomics", "-O3", "-Wall", "-Wextra",
+    // All four cores. Without its dot product the HDZero decoder falls behind the radio.
+    "-mcpu=cortex-a55", "-mno-outline-atomics", "-O3", "-Wall", "-Wextra",
     // The optional receiver reuses its own ELF for the decoder child. The
     // stock Analog target stays freestanding and has no decoder dependency.
     ...(decoder ? ["-fstack-protector-strong"] : ["-fno-stack-protector", "-ffreestanding", "-fno-builtin", "-nostdlib"]), "-static", "-Wl,--build-id=none",
