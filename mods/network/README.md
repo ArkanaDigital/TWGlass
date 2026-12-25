@@ -214,7 +214,7 @@ that says why and what to do, until the next state change replaces it; the Netwo
 | join without a network name | Not connected | Set the network name and password in the web app |
 | another setting the program refuses | Check the settings | the program's reason |
 | DJI's Wi-Fi on | DJI's Wi-Fi is on | Turn the goggles' own Wi-Fi off first; nothing was touched |
-| the network not joined (wrong password, out of range, outside `band`) | Not connected | the program's reason |
+| the network not joined (not found, not let in by its router, wrong password, outside `band`) | Not connected | the program's reason |
 | anything else | Could not start | the program's reason |
 
 The link's `up` tells them apart by its return value (`NET_FAIL_*` in `src/net_internal.h`); the log keeps the
@@ -269,7 +269,9 @@ daemons, because `wifi_down()` stops every daemon recorded in the run directory 
 - Every bring-up command is killed by a stop (`tgd` kills the program 3 s after its SIGTERM); the
   rollback's commands are not.
 - wpa_supplicant does not scan by itself on this driver: the program asks for a scan every 6 s
-  until `wpa_state=COMPLETED`, at most 20 s ("wrong password or out of range" after that).
+  until `wpa_state=COMPLETED`, at most 20 s. The furthest state it saw gives the reason after that: never
+  associating, the network was not found; no further than that, its router does not let the goggles in (the
+  password is only asked for afterwards); a handshake that does not end, the password is wrong.
 - The DHCP "script" of udhcpc is this program itself (`udhcpc -s`): no shell script to ship, and
   the leased address is set by the same code as the hotspot's. udhcpc runs once (`-q`); the script
   must record the lease (`dhcp.lease` in the run directory) for bring-up to succeed. The holder

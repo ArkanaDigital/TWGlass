@@ -292,6 +292,14 @@ test("band: the network seen only outside the band is named with its channel; se
   assert.deepEqual(drive(e, "seen", "5low", "Home", res([])), ["rc=0"]);
 });
 
+test("JOIN: a network that is not there, one whose router does not answer and one that refuses the password are told apart", () => {
+  const why = (state: string, band = "both") => drive(fakeRoot(), "why", band, "Home", state)[0];
+  for (const s of ["SCANNING", "DISCONNECTED", ""]) assert.match(why(s), /^rc=-1 "Home" was not found within 20 s/, s);
+  assert.match(why("SCANNING", "24"), /not found within 20 s: .* not on band=24/);
+  for (const s of ["AUTHENTICATING", "ASSOCIATING"]) assert.match(why(s, "24"), /^rc=-1 "Home" is there, but its router does not let the goggles in/, s);
+  for (const s of ["ASSOCIATED", "4WAY_HANDSHAKE", "GROUP_HANDSHAKE"]) assert.match(why(s), /^rc=-1 "Home" did not accept the password$/, s);
+});
+
 test("band: warnings for the O3's bands only", () => {
   const e = fakeRoot();
   assert.match(drive(e, "warn", "2437")[0], /^2\.4 GHz: the O3 uplink band/);
