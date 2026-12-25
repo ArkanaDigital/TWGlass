@@ -4,17 +4,21 @@
 #define CHECK(x) do { if (!(x)) { err_str("failed: " #x "\n"); return 1; } } while (0)
 
 #include "analog_bands.h"
-/* The menu offers what the receiver takes: the same channels, by the same names. */
+#include "../n3/card.h"
+/* The menu offers what the receiver takes, and the picture's card names it: the same channels, by the same names. */
 static int menu_agrees(void)
 {
     int n = 0;
     for (int b = 0; b < 11; b++) for (int c = 0; c < 8; c++) {
         if (!hdzero_channel(b, c)) continue;
         const char *name = hdz_ch_label(AM_BAND_FREQ[b][c]);
+        const u32 meta = hdz_card_meta((unsigned)AM_BAND_FREQ[b][c], 4);
+        const char hdz[] = { name[0], 0 };
+        if ((meta >> 2 & 15u) != band_lbl_to_idx(hdz) || (meta >> 6 & 7u) != (u32)c || !(meta >> 9 & 1u) || meta >> 28 != 4u) return 0;
         if (hdz_ch_index(AM_BAND_FREQ[b][c]) < 0 || name[0] != (b == 6 ? 'L' : TG_CHANNEL_BANDS[b][0]) || name[1] != '1' + c) return 0;
         n++;
     }
-    return n == HDZ_NUM_CH;
+    return n == HDZ_NUM_CH && !hdz_card_meta(1, 0);
 }
 
 static void number(const char *what, double v)
@@ -31,6 +35,10 @@ int main(int argc, char **argv)
     struct hdz_stat st;
     (void)argc;
     CHECK(menu_agrees());
+    g_hud_side = 2;
+    g_hud_layout = 1;
+    g_hud_size = 7;      /* out of range: medium */
+    g_hud_color = 3;
     radio.dir = argv[1];
     for (int i = 0; i < 45; i++) radio.step[i] = i % 5 ? 1.5 : 5;
     radio.camera[0].mhz = 5473;
@@ -136,6 +144,9 @@ int main(int argc, char **argv)
         return 0;
     }
     CHECK(radio.time > end && radio.time < end + 0.3e6);
+    CHECK((radio.card & 0xffffffu) == (1u | 16u | 64u | 1u << 10 | 3u << 12 | 1u << 15 | 2u << 16));
+    number("level on the card, dBm", (s32)radio.card >> 24);
+    CHECK((s32)radio.card >> 24 < -20 && (s32)radio.card >> 24 > -111);
     CHECK((int)hdz_saved_channel() == (saved ? saved : 5473) && radio.mhz == wanted);
     CHECK(radio.gaps <= (radio.hangs > 0));   /* the end has to wait for a decoder that hangs */
     if (radio.lives) CHECK(radio.decoders >= 6 && radio.dark < 100e3 && radio.packets > 35000);

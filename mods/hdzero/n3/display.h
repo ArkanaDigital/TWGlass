@@ -17,6 +17,10 @@
 // layer if it can (video_plane.h). A single producer owns the mapping from first
 // picture to close.
 typedef struct {
+    // For the presenter's signal card. card comes with every packet of the
+    // radio: the HUD's settings as flags, and the level in dBm in the top 8
+    // bits (hdz_status() in the daemon). 0 in a recording.
+    struct { uint32_t card, meta; unsigned mhz; } link;
     int fd;
     sdr_shm3_t *m;
     unsigned active, seq;
@@ -95,7 +99,7 @@ static int hdz_n3_open(hdz_n3_display_t *p) {
         close(fd);
         return 4;
     }
-    *p = (hdz_n3_display_t){ .fd = fd, .m = m, .active = SHM3_NSLOTS - 1 };
+    *p = (hdz_n3_display_t){ .link = p->link, .fd = fd, .m = m, .active = SHM3_NSLOTS - 1 };
     m->version = SDR_SHM3_VERSION;
     m->hdr_size = offsetof(sdr_shm3_t, ovl);
     m->nslots = SHM3_NSLOTS;
@@ -104,7 +108,7 @@ static int hdz_n3_open(hdz_n3_display_t *p) {
     m->ovl_w = SHM3_OVL_W;
     m->ovl_h = SHM3_OVL_H;
     m->source = SHM3_SOURCE_HDZERO;
-    m->flags = 1 | 8; // full-height 4:3, frame end, no analog sync
+    m->ant_sel = 1; // ANT2, the one the radio sends
     return 0;
 }
 
@@ -141,6 +145,10 @@ static int hdz_n3_frame(hdz_n3_display_t *p, const uint8_t *src, unsigned w, uns
     else hdz_argb(m->pixels[slot], src, w, h, rows);
     if (!hdz_owns(p)) return 4;
     if (++p->seq == 0) ++p->seq;
+    m->flags = 1 | 8 | (p->link.card & 0xffffffu); // full-height 4:3, frame end, no analog sync
+    m->hud_meta = p->link.card ? p->link.meta : 0;
+    m->signal_db = (int32_t)p->link.card >> 24;
+    m->freq_mhz = p->link.mhz;
     p->active = slot;
     s->w = s->stride = nv12 ? w : SHM3_MAX_W;
     s->h = s->frame_h = rows;

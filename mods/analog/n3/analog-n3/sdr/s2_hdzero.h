@@ -40,6 +40,7 @@ static void hdz_push(u8 *src, u32 n)
         }
         if (g_hdz_drop) continue;   /* no reader yet, or it is gone: only drain the epoch */
         ((u16 *)(void *)whole)[5] = (u16)g_hdz_mhz;   /* the header's peak, which the radio leaves at 0 */
+        ((u32 *)(void *)whole)[3] = g_hdz_card;       /* and its count of lost samples */
         // Leave room for the partly consumed page at the pipe head.
         const int skip = g_hdz_capacity >= 2u * HDZ_PACKET_BYTES &&
             !sys_ioctl(g_hdz_fifo, FIONREAD, &g_hdz_used) && g_hdz_used > g_hdz_capacity - 2u * HDZ_PACKET_BYTES;
@@ -248,6 +249,7 @@ static void hdz_pin(u64 cores)
 
 static void hdz_status(u64 t_start, u32 frames)
 {
+    g_hdz_card = 1u | hud_flags(0) | (u32)g_hdz_dbm << 24;
     write_analog_status(g_hdz_dbm > LINK_DBM, g_hdz_dbm, frames, (u32)((now_us() - t_start) / 1000000ULL));
 }
 

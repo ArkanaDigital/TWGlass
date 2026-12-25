@@ -68,6 +68,7 @@ static u32 g_hdz_level, g_hdz_count;    /* the loudest of an epoch's last packet
 static u32 g_hdz_mhz;                   /* the session's channel, which every packet tells the decoder */
 static u32 g_hdz_want;                  /* what the menu asked for: a channel in MHz, 1 = a search */
 static s32 g_hdz_dbm;
+static u32 g_hdz_card;      /* for the decoder: the HUD's settings, and the level in the top 8 bits */
 static hdz_probe_t *g_hdz_probe;        /* a search listens here, and the decoder gets nothing */
 static void hdz_push(u8 *src, u32 n);
 #endif
@@ -1154,6 +1155,18 @@ static void px_text_buf(u32 *dst, u32 x, u32 y, const char *s, u32 col)
     }
 }
 
+/* The HUD's settings as the picture file's flags (render_live_video_band has their places), kept in range. */
+static u32 hud_flags(int wide)
+{
+    const int side = __atomic_load_n(&g_hud_side, __ATOMIC_RELAXED), layout = !!__atomic_load_n(&g_hud_layout, __ATOMIC_RELAXED);
+    const int font = __atomic_load_n(&g_hud_font, __ATOMIC_RELAXED), size = __atomic_load_n(&g_hud_size, __ATOMIC_RELAXED);
+    const int color = __atomic_load_n(&g_hud_color, __ATOMIC_RELAXED);
+    const u32 at = side < 0 || side > 2 ? 1u : (u32)side;
+    return (!wide && layout && at ? at == 2u ? 16u : 32u : 0u) | (at ? 64u : 0u) |
+           (font < 0 || font > 3 ? 0u : (u32)font) << 8 | (size < 0 || size > 3 ? 1u : (u32)size) << 10 |
+           (color < 0 || color > 7 ? 0u : (u32)color) << 12 | (u32)layout << 15 | at << 16;
+}
+
 static u32 band_lbl_to_idx(const char *lbl)
 {
     if (!lbl || !lbl[0]) return 4u; /* R default */
@@ -1465,16 +1478,8 @@ static void render_live_video_band(u32 freq_mhz, const char *band_lbl, u32 ch_nu
     }
 
     const int show_banner = __atomic_load_n(&g_show_banner, __ATOMIC_RELAXED) ? 1 : 0;
-    int hud_side          = __atomic_load_n(&g_hud_side, __ATOMIC_RELAXED);
-    int hud_layout        = __atomic_load_n(&g_hud_layout, __ATOMIC_RELAXED);
-    int hud_font          = __atomic_load_n(&g_hud_font, __ATOMIC_RELAXED);
-    int hud_size          = __atomic_load_n(&g_hud_size, __ATOMIC_RELAXED);
-    int hud_color         = __atomic_load_n(&g_hud_color, __ATOMIC_RELAXED);
-    if (hud_side < 0 || hud_side > 2) hud_side = 1;
-    hud_layout = hud_layout ? 1 : 0;
-    if (hud_font < 0 || hud_font > 3) hud_font = 0;
-    if (hud_size < 0 || hud_size > 3) hud_size = 1;
-    if (hud_color < 0 || hud_color > 7) hud_color = 0;
+    const u32 hud         = hud_flags(g_aspect_16_9);
+    const u32 hud_side    = hud >> 16 & 3u;
     const int recording   = __atomic_load_n(&g_dvr_recording, __ATOMIC_ACQUIRE) ? 1 : 0;
     const u64 dvr_sec     = (recording && g_dvr_start_us > 0ULL && tnow > g_dvr_start_us)
                                 ? ((tnow - g_dvr_start_us) / 1000000ULL) : 0ULL;
@@ -1495,19 +1500,10 @@ static void render_live_video_band(u32 freq_mhz, const char *band_lbl, u32 ch_nu
      *   bit 18    : field ended on natural schedule
      *   bit 19    : bit 18 is meaningful */
     int std_ntsc = cvbs_ok ? (cvbs_stats(g_cv)->std == CVBS_NTSC) : (g_locked_ntsc ? 1 : 0);
-    int left_mid  = (!g_aspect_16_9 && hud_side == 2 && hud_layout == 1) ? 1 : 0;
-    int right_mid = (!g_aspect_16_9 && hud_side == 1 && hud_layout == 1) ? 1 : 0;
     u32 sflags = (g_aspect_16_9 ? 0u : 1u) |
                  (std_ntsc ? 4u : 0u) |
                  (cvbs_ok ? 8u : 0u) |
-                 (left_mid  ? 16u : 0u) |
-                 (right_mid ? 32u : 0u) |
-                 ((hud_side != 0) ? 64u : 0u) |
-                 (((u32)hud_font   & 3u) << 8)  |
-                 (((u32)hud_size   & 3u) << 10) |
-                 (((u32)hud_color  & 7u) << 12) |
-                 (((u32)hud_layout & 1u) << 15) |
-                 (((u32)hud_side   & 3u) << 16) |
+                 hud |
                  ((cvbs_ok && g_on_time_ref) ? (1u << 18) : 0u) |
                  (1u << 19);
     u32 dvr_clamp = (dvr_sec > 8191ULL) ? 8191u : (u32)dvr_sec;
@@ -1518,7 +1514,7 @@ static void render_live_video_band(u32 freq_mhz, const char *band_lbl, u32 ch_nu
                     ((cvbs_ok ? 1u : 0u) << 9) |
                     ((recording ? 1u : 0u) << 10) |
                     ((dvr_clamp & 0x1fffu) << 11) |
-                    (((u32)hud_side & 3u) << 24) |
+                    (hud_side << 24) |
                     ((show_banner ? 1u : 0u) << 26) |
                     (1u << 27); /* G3H_META_VALID_BIT */
 
