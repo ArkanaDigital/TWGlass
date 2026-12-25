@@ -65,6 +65,8 @@ pixels to 1440 × 1072. Larger modes use the 4:3 window for this setting.
 Shape changes apply live. **Reception HUD**, **HUD position** and **HUD size**
 control the antenna and channel display independently of the HDZero OSD.
 The web panel shows link quality and decoded and submitted frame rates.
+The goggles do not go to sleep while HDZero is open, with a signal or without.
+Switch them off after flying.
 
 ## Recording
 
@@ -209,6 +211,9 @@ any other channel, and DJI video and control with an aircraft afterwards.
    **Channel**. **Left / Right** select, **Up / Down** change the band or the
    channel and **OK** tunes. **OK** twice on **Search** looks for a camera on
    all channels and stays on yours if there is none.
+   Beside the picture stand channel, antenna, link quality, level and the
+   goggles' battery, and in it the flight controller's OSD. The goggles stay on
+   while HDZero is open, with a signal or without. Switch them off after flying.
 4. Press **Back → OK → OK** on the goggles or choose **Stop HDZero** in the
    web app. A second **Back** cancels the dialog. Verify DJI video and control
    before relying on them.
@@ -269,7 +274,8 @@ from the upstream `sparrow2-rxdfe-dsp` branch at revision `2fe579a`. The archive
 includes the upstream license, notices and sources for both DSP assets.
 The [build helper](../../host/cli/src/hdzero.ts) verifies SHA-256 before extraction.
 It stages the decoder, receive code and DSP assets in the temporary build tree,
-applies the CP startup and symbol tracking fixes, then overlays this directory.
+applies the CP startup, symbol tracking and [flight reception](../../docs/safety.md#hdzero-cpu-reception-an-aircraft-in-flight)
+fixes, then overlays this directory.
 The AP uses the M7 single-precision FPU and sends gain and antenna levels in
 reserved packet fields. This keeps the 480-byte symbol format unchanged.
 The viewer, launcher, UI integration and safety checks are maintained here.
