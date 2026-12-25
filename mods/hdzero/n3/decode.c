@@ -641,7 +641,7 @@ static int replay(FILE *in, size_t bytes, format_t fmt, unsigned rate, hdz_band_
     uint64_t recent[RESET_LIMIT] = {0};
     int rc;
     for (;;) {
-        hdz_frontend_t *fe = hdz_frontend_create(rate, 0.0, 4, band);
+        hdz_frontend_t *fe = hdz_frontend_create(rate, 0.0, HDZ_AVERAGE, band);
         if (!fe) return -1;
         r->fe = fe;
         if (fmt != SYMBOLS) hdz_frontend_start_thread(fe);
