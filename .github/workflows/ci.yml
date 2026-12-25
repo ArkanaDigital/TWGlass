@@ -22,6 +22,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20 # takes about 6; without a limit a run that hangs holds the site back for 6 hours
     permissions:
       contents: read
       id-token: write
@@ -111,6 +112,7 @@ jobs:
   # them (./tg dev test): keeps that image and the copy-and-install script working
   container-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
