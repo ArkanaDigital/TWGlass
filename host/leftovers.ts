@@ -12,7 +12,13 @@ import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { setFlagsFromString } from "node:v8";
 import { isMainThread } from "node:worker_threads";
+
+// process.exit() waits for V8's background compilers, and one of them may be waiting for this thread
+// to collect garbage: the process never ends (nodejs/node#64274; fixed in Node 26.15.1, not in 24
+// yet). --test-force-exit ends every test file that way.
+for (const flag of ["--no-concurrent-sparkplug", "--no-maglev"]) setFlagsFromString(flag);
 
 // fork() passes execArgv on, and the cwd-relative --import fails in a child with another cwd; the
 // inherited marker is all a child needs. A Worker gets the preload from Node itself, and with
