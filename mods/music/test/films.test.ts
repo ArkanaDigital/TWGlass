@@ -34,7 +34,7 @@ before(async () => {
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
-const film = (name: string) => join(HERE, "fixtures", name);
+const film = (name: string) => resolve(HERE, "fixtures", name);
 const run = (...args: (string | number)[]) => execFileSync(BIN, args.map(String)).toString().trimEnd().split("\n");
 const file = (name: string, data: Buffer | string) => { const p = join(mkdtempSync(join(TMP, "d-")), name); writeFileSync(p, data); return p; };
 /** per track: how many packets, how many of them key ones, the first and the last time in ms, the bytes of all */
@@ -244,15 +244,35 @@ test("which subtitle files belong to a film", () => {
 /* ---- the picture, the sound, and both together ---- */
 
 test("every shape of film on the panel: whole, wide, stretched", () => {
-  const lies = (w: number, h: number, sw: number, sh: number, how: number) => run("fit", w, h, sw, sh, how)[0];
+  const lies = (w: number, h: number, sw: number, sh: number, how: number, turn = 0) => run("fit", w, h, sw, sh, how, turn)[0];
   assert.deepEqual([0, 1, 2].map((how) => lies(1920, 804, 1920, 804, how)), ["0 138 1920 804 true", "0 0 1920 1080 true", "0 0 1920 1080 true"]);
   assert.deepEqual([0, 1, 2].map((how) => lies(720, 480, 640, 480, how)), ["240 0 1440 1080 true", "0 0 1920 1080 true", "0 0 1920 1080 true"]);
   assert.deepEqual([lies(1280, 534, 1280, 534, 0), lies(1440, 1080, 1920, 1080, 0), lies(608, 1080, 608, 1080, 0), lies(64, 36, 64, 36, 0)],
     ["0 138 1920 802 true", "0 0 1920 1080 true", "656 0 608 1080 true", "0 0 1920 1080 true"]);
+  assert.deepEqual([1, 3].map((turn) => lies(608, 1080, 9, 16, 0, turn)), Array(2).fill("656 0 608 1080 true"), "a phone's, held upright");
+  assert.deepEqual([lies(1920, 1080, 16, 9, 0, 2), lies(1280, 534, 1280, 534, 0, 2), lies(350, 622, 9, 16, 0, 1)], ["0 0 1920 1080 true", "0 138 1920 802 true", "656 0 608 1080 true"]);
+});
+
+/** film.mp4 as a phone writes it that was held another way: only its track says so */
+function held(turn: number, mirrored = false): Buffer {
+  const one = 0x10000, [x, xy, y, yy] = [[one, 0, 0, one], [0, one, -one, 0], [-one, 0, 0, -one], [0, -one, one, 0]][turn]!, [xx, yx] = mirrored ? [-x!, -y!] : [x, y];
+  return remade(readFileSync(film("film.mp4")), (type, body) => type !== "tkhd" ? undefined :
+    [type, Buffer.concat([body.subarray(0, 40), ...[xx!, xy!, 0, yx!, yy!, 0, 0, 0, 2 ** 30].map((n) => u32(n >>> 0)), body.subarray(76)])]);
+}
+
+test("a film from a phone stands upright however it was held", () => {
+  assert.deepEqual([0, 1, 2, 3].map((turn) => run("size", file("held.mp4", held(turn)))[0]), [0, 1, 2, 3].map((turn) => `64x36 of ${turn % 2 ? "36x64" : "64x36"} turned ${turn}`));
+  assert.deepEqual([0, 1, 2, 3].map((turn) => run("size", file("held.mp4", held(turn, true)))[0]!.at(-1)), ["0", "1", "2", "3"], "the camera beside the screen may store a mirror's picture");
+  for (const [turn, left, right] of [[1, 656, 1264], [2, 0, 1920]] as const) {
+    const c = cinema(file("held.mp4", held(turn))), ppm = join(TMP, "held.ppm");
+    assert.match(c.watch(1000, "found", "key OK", "key UP", "see", `dump ${ppm}`)[0]!, turn === 1 ? /; Whole picture;/ : /; Fills the screen;/);
+    const row = readFileSync(ppm).subarray(-1080 * 1920 * 3).subarray(200 * 1920 * 3, 201 * 1920 * 3), seen = Array.from({ length: 1920 }, (_, x) => row[3 * x]! > 8);
+    assert.deepEqual([seen.indexOf(true), seen.lastIndexOf(true) + 1], [left, right]);
+  }
 });
 
 test("the pictures' size is read from their own settings; MP3 sound comes out whole", () => {
-  assert.deepEqual([run("size", film("film.mp4")), run("size", film("film.mkv"))], [["64x36 of 64x36"], ["64x36 of 64x36"]]);
+  assert.deepEqual([run("size", film("film.mp4")), run("size", film("film.mkv"))], [["64x36 of 64x36 turned 0"], ["64x36 of 64x36 turned 0"]]);
   const pcm = join(TMP, "pcm");
   assert.deepEqual(run("sound", film("film.mkv"), pcm), ["48000 Hz, 97920 frames from -23021 us"]);
   assert.equal(readFileSync(pcm).length, 97920 * 4);

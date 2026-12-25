@@ -133,17 +133,18 @@ int film_size(int codec, const uint8_t *p, size_t n, int *w, int *h, const char 
 /* ---- the decoder ---------------------------------------------------------------------------------------------- */
 
 static struct {
-    int codec, w, h;                /* of the film */
+    int codec, w, h, turn;          /* of the film */
     int out_w, out_h;               /* of the pictures */
 } d;
 
-void decoder_size(int *w, int *h) { *w = d.out_w; *h = d.out_h; }
+void decoder_size(int *w, int *h) { *w = d.turn & 1 ? d.out_h : d.out_w; *h = d.turn & 1 ? d.out_w : d.out_h; }
 
-static int size_up(int codec, const uint8_t *first, size_t n, const char **why) {
+static int size_up(int codec, const uint8_t *first, size_t n, int turn, const char **why) {
     d.codec = codec;
+    d.turn = turn;
     *why = "This film does not say how its pictures are coded.";
     if (film_size(codec, first, n, &d.w, &d.h, why) <= 0) return -1;
-    const double f = fmin(1, fmin((double)PANEL_W / d.w, (double)PANEL_H / d.h));
+    const double f = fmin(1, fmin((double)PANEL_W / (turn & 1 ? d.h : d.w), (double)PANEL_H / (turn & 1 ? d.w : d.h)));
     d.out_w = 2 * (int)(d.w * f / 2 + .5);
     d.out_h = 2 * (int)(d.h * f / 2 + .5);
     *why = "The goggles cannot decode pictures of this size.";
@@ -263,9 +264,9 @@ static int step(const char *what, int result) {
     return result;
 }
 
-int decoder_open(int codec, const uint8_t *first, size_t n, const char **why) {
+int decoder_open(int codec, const uint8_t *first, size_t n, int turn, const char **why) {
     uint32_t zero = 0;
-    if (size_up(codec, first, n, why) < 0) return -1;
+    if (size_up(codec, first, n, turn, why) < 0) return -1;
     /* the smallest that came back; of 160x120 and 64x36 nothing ever does */
     if (codec == CODEC_H265 ? d.w < 176 || d.h < 144 : d.w < 48 || d.h < 48) return -1;
     *why = "The goggles' decoder is not free.";
@@ -336,7 +337,7 @@ int decoder_take(film_frame *f) {
         if (i == v.frames || !U32(desc, LUMA_N) || !U32(desc, CHROMA_N)) { decoder_give(f); continue; }      /* handed back empty */
         const uint8_t *at = v.frame_at[i];
         hal.mem_sync(PTR(desc, MEM), 2);
-        f->p = (film_picture){ at, at + U32(desc, CHROMA_AT), (int)U32(desc, W), (int)U32(desc, H), (int)U32(desc, STRIDE) };
+        f->p = (film_picture){ at, at + U32(desc, CHROMA_AT), (int)U32(desc, W), (int)U32(desc, H), (int)U32(desc, STRIDE), d.turn };
         return 1;
     }
 }
@@ -356,7 +357,7 @@ static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static int64_t held[12];
 static int holds, gone;
 
-int decoder_open(int codec, const uint8_t *first, size_t n, const char **why) { return size_up(codec, first, n, why); }
+int decoder_open(int codec, const uint8_t *first, size_t n, int turn, const char **why) { return size_up(codec, first, n, turn, why); }
 
 int decoder_feed(const uint8_t *p, size_t n, int64_t tag) {
     (void)p; (void)n;
@@ -391,7 +392,7 @@ int decoder_take(film_frame *f) {
         fseeko(film, (off_t)llround((double)us * atof(getenv("TG_FILM_RATE")) / 1e6) * (off_t)(luma * 3 / 2), SEEK_SET);
         if (!fread(m, luma * 3 / 2, 1, film)) memset(m, 16, luma);
     }
-    f->p = (film_picture){ m, m + luma, d.out_w, d.out_h, d.out_w };
+    f->p = (film_picture){ m, m + luma, d.out_w, d.out_h, d.out_w, d.turn };
     f->frame = m;
     gone++;
     return 1;

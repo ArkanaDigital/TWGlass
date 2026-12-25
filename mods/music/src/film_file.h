@@ -17,6 +17,7 @@ typedef struct {
     char format[24];                /* the file's own word for it */
     char language[4], name[48];     /* "eng"; both may be "" */
     int w, h;                       /* video: how it is to be seen, so with the shape of its pixels */
+    int turn;                       /* video: by so many quarter turns to the right; phones store upright films lying */
     uint8_t *config;                /* AAC: its AudioSpecificConfig */
     size_t config_n;
 } film_track;

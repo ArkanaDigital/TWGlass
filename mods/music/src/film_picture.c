@@ -2,6 +2,7 @@
 #include "film_picture.h"
 
 #include <math.h>
+#include <stddef.h>
 #include <string.h>
 #if defined __ARM_NEON && !defined FILM_PLAIN_C
 #include <arm_neon.h>
@@ -11,6 +12,9 @@
 #define GROUP 16
 #define GROUPS (PANEL_W / GROUP)
 #define LOAD 32                     /* bytes a group's four taps come from */
+/* Of a picture that is turned so many rows are made at once: few enough to stay in the cache. Its stored rows are asked for
+ * as many ahead: a stride at a time is more than the processor foresees. */
+#define BAND 32
 
 /* Cubic interpolation (Catmull-Rom) in 1/128. The outer two weights are never positive: kept as what is taken off, all
  * of it stays within 16 bits. */
@@ -33,7 +37,7 @@ static struct {
 } fit;
 
 static uint8_t line[2][4][PANEL_W]; /* rows already brought to the width, and which they are */
-static int is[2][4];
+static int is[2][4], has[2][2];     /* ... and which rows of a turned picture are at hand */
 
 static taps cubic(double t) {
     const double w[4] = { .5 * t * (1 - t) * (1 - t), 1 - 2.5 * t * t + 1.5 * t * t * t, .5 * t * (1 + 4 * t - 3 * t * t), .5 * t * t * (1 - t) };
@@ -141,41 +145,113 @@ static void go_down(const uint8_t *const r[4], taps t, uint8_t *out, int n) {
     for (; x < n; x++) out[x] = tap4(r[0][x], r[1][x], r[2][x], r[3][x], t.w);
 }
 
+/* A square of 16 x 16 bytes or 8 x 8 pairs whose rows, `down` apart, become columns. `back`: each row from its end. */
+static inline void turn_square(const uint8_t *in, ptrdiff_t down, int back, int bytes, uint8_t *out) {
+    const int n = GROUP / bytes;
+#ifdef NEON
+    uint8x16_t r[GROUP], t[GROUP];
+    for (int i = 0; i < n; i++, in += down) {
+        r[i] = vld1q_u8(in);
+        if (!back) continue;
+        r[i] = bytes == 1 ? vrev64q_u8(r[i]) : vreinterpretq_u8_u16(vrev64q_u16(vreinterpretq_u16_u8(r[i])));
+        r[i] = vextq_u8(r[i], r[i], 8);
+    }
+    /* the first half of the rows shuffled into the second, as often as a row can be halved */
+    for (int k = n; k > 1; k /= 2) {
+        for (int i = 0; i < n / 2; i++) {
+            const uint8x16_t a = r[i], b = r[i + n / 2];
+            const uint16x8_t aa = vreinterpretq_u16_u8(a), bb = vreinterpretq_u16_u8(b);
+            t[2 * i] = bytes == 1 ? vzip1q_u8(a, b) : vreinterpretq_u8_u16(vzip1q_u16(aa, bb));
+            t[2 * i + 1] = bytes == 1 ? vzip2q_u8(a, b) : vreinterpretq_u8_u16(vzip2q_u16(aa, bb));
+        }
+        memcpy(r, t, sizeof r[0] * (size_t)n);
+    }
+    for (int i = 0; i < n; i++) vst1q_u8(out + i * PANEL_W, r[i]);
+#else
+    for (int y = 0; y < n; y++)
+        for (int x = 0; x < n; x++) memcpy(out + y * PANEL_W + x * bytes, in + x * down + (back ? n - 1 - y : y) * bytes, (size_t)bytes);
+#endif
+}
+
+/* Rows `from` to `to` of a plane whose stored w x h pixels are to be turned. The squares at its edges overlap the ones before,
+ * so there are as many rows to spare in front of `out`. */
+static inline void turn_rows(const uint8_t *in, ptrdiff_t stride, int w, int h, int bytes, int turn, int from, int to, uint8_t *restrict out) {
+    const int n = GROUP / bytes;
+    if (turn == 2) {
+        for (in += (h - 1 - from) * stride; from++ < to; in -= stride, out += PANEL_W)
+            if (bytes == 1) for (int x = 0; x < w; x++) out[x] = in[w - 1 - x];
+            else for (int x = 0; x < w; x++) memcpy(out + 2 * x, in + 2 * (w - 1 - x), 2);
+        return;
+    }
+    const ptrdiff_t right = turn == 1 ? -stride : stride;
+    in += turn == 1 ? (h - 1) * stride : 0;
+    for (int left = 0; left < h; left += n) {
+        const int x = left < h - n ? left : h - n;
+        const uint8_t *ahead = in + (x + BAND) * right + (turn == 1 ? from : w - to) * bytes;
+        for (int i = 0; i < n && x + BAND + i < h; i++, ahead += right) {
+            __builtin_prefetch(ahead);
+            __builtin_prefetch(ahead + (to - from) * bytes - 1);
+        }
+        for (int top = from; top < to; top += n) {
+            const int y = top < to - n ? top : to - n;
+            turn_square(in + x * right + (turn == 1 ? y : w - n - y) * bytes, right, turn == 3, bytes, out + (y - from) * PANEL_W + x * bytes);
+        }
+    }
+}
+
+/* a row of the picture as it is to be seen; turned ones are made some at a time, and the last two lots of them are kept */
+static const uint8_t *seen(const film_picture *p, int c, int y) {
+    static _Alignas(64) uint8_t rows[2][2][GROUP + BAND][PANEL_W];
+    const uint8_t *in = c ? p->chroma : p->luma;
+    if (!p->turn) return in + (size_t)y * (size_t)p->stride;
+    const int band = p->turn == 2 ? 4 : BAND, b = y / band, w = p->w >> c, h = p->h >> c, high = p->turn == 2 ? h : w;
+    uint8_t (*out)[PANEL_W] = rows[c][b & 1] + GROUP;
+    if (has[c][b & 1] != b) {
+        const int from = b * band, to = from + band < high ? from + band : high;
+        if (c) turn_rows(in, p->stride, w, h, 2, p->turn, from, to, *out);
+        else turn_rows(in, p->stride, w, h, 1, p->turn, from, to, *out);
+        has[c][b & 1] = b;
+    }
+    return out[y % band];
+}
+
 /* a row of the picture at the panel's width: itself, or one of the last four that were made */
-static const uint8_t *row_of(const uint8_t *plane, int stride, int c, int y) {
-    const uint8_t *in = plane + (size_t)y * (size_t)stride;
-    if (fit.a[c].same) return in;
+static const uint8_t *row_of(const film_picture *p, int c, int y) {
+    if (fit.a[c].same) return seen(p, c, y);
     uint8_t *out = line[c][y & 3];
     if (is[c][y & 3] != y) {
-        go_across(&fit.a[c], in, out, fit.w);
+        go_across(&fit.a[c], seen(p, c, y), out, fit.w);
         is[c][y & 3] = y;
     }
     return out;
 }
 
-static void one_row(const uint8_t *plane, int stride, int c, int y, uint8_t *out) {
+static void one_row(const film_picture *p, int c, int y, uint8_t *out) {
     const down *d = &fit.d[c];
     const int high = fit.in_h >> c;
-    if (d->same) { memcpy(out, row_of(plane, stride, c, y), (size_t)fit.w); return; }
+    if (d->same) { memcpy(out, row_of(p, c, y), (size_t)fit.w); return; }
     const uint8_t *r[4];
-    for (int j = 0; j < 4; j++) r[j] = row_of(plane, stride, c, within(d->row[y] - 1 + j, high));
+    for (int j = 0; j < 4; j++) r[j] = row_of(p, c, within(d->row[y] - 1 + j, high));
     go_down(r, d->t[y], out, fit.w);
 }
 
-static void rows(const uint8_t *plane, int in_stride, int c, int from, int n, uint8_t *out, int stride) {
+static void rows(const film_picture *p, int c, int from, int n, uint8_t *out, int stride) {
     static const uint8_t black[2] = { 16, 128 };
     const size_t before = (size_t)fit.x, after = (size_t)(PANEL_W - fit.x - fit.w);
     for (int y = from - (fit.y >> c); n--; y++, out += stride) {
-        if (!plane || y < 0 || y >= fit.h >> c) { memset(out, black[c], PANEL_W); continue; }
+        if (!p || y < 0 || y >= fit.h >> c) { memset(out, black[c], PANEL_W); continue; }
         if (before) memset(out, black[c], before);
-        one_row(plane, in_stride, c, y, out + fit.x);
+        one_row(p, c, y, out + fit.x);
         if (after) memset(out + PANEL_W - after, black[c], after);
     }
 }
 
 void film_picture_rows(const film_picture *p, int from, int n, uint8_t *luma, uint8_t *chroma, int stride) {
-    if (!from) memset(is, -1, sizeof is);
-    if (p && (p->w != fit.in_w || p->h != fit.in_h)) p = NULL;
-    rows(p ? p->luma : NULL, p ? p->stride : 0, 0, from, n, luma, stride);
-    rows(p ? p->chroma : NULL, p ? p->stride : 0, 1, from / 2, n / 2, chroma, stride);
+    if (!from) {
+        memset(is, -1, sizeof is);
+        memset(has, -1, sizeof has);
+    }
+    if (p && ((p->turn & 1 ? p->h : p->w) != fit.in_w || (p->turn & 1 ? p->w : p->h) != fit.in_h)) p = NULL;
+    rows(p, 0, from, n, luma, stride);
+    rows(p, 1, from / 2, n / 2, chroma, stride);
 }
