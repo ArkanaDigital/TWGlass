@@ -30,6 +30,8 @@ The screenshots below are cropped host renders at native resolution with simulat
 - DJI's **Switch Aircraft** menu has an **ANALOG** row, and an **HDZERO** row when HDZero is
   installed. OK on one starts that receiver, and OK on an aircraft ends it. Both refuse while DJI
   reports an aircraft in the air.
+- The goggles stay on while Analog or HDZero is open, with a signal or without. Switch them
+  off after flying.
 - Search opens the grid. It marks scan results in green. **Left / Right** move within
   a band and **Up / Down** select the nearest channel in the next band. The grid and bar
   skip frequencies outside the N3 tuner range. **OK** tunes and **Back** cancels.
@@ -50,7 +52,7 @@ The screenshots below are cropped host renders at native resolution with simulat
 | Picture shape | 4:3, 16:9 and Native 2x, drawn with G3's scaler on the display's video layer. Native 2x doubles NTSC pixels. PAL uses full height. |
 | Color saturation | Starts at 100 % of the standard, as does the picture's detail. A saved 60 %, the earlier default, becomes 100 %. |
 | Picture preset | Custom retains manual filters. Sharp disables temporal filtering and line concealment. Rescue enables both. Auto uses the smoothed click rate with hysteresis. All three managed presets use automatic click filtering. |
-| Reception HUD and HUD size | Right, left or off, four sizes, layout, font, colour and preview. HUD changes send only the HUD settings. |
+| Reception HUD and HUD size | Right, left or off, four sizes, layout, font, colour and preview. HUD changes send only the HUD settings. Beside a 4:3 picture the card includes the goggles' battery. |
 | Click filter | Auto, single samples, median 3 or median 5. N3 processes demodulated samples. G3's phase impulse option needs earlier phase data. |
 | Channel filter | G3 filters the combined antenna signal before phase conversion. The N3 picture decoder receives samples after that stage. |
 | Steady black level and sync flywheel | The N3 decoder tracks levels and timing internally. It has no independent G3-compatible switches. |

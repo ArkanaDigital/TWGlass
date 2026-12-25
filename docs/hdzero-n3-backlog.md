@@ -13,8 +13,8 @@ measured on one Goggles N3, firmware 01.00.0900, build 29024.
 
 On 25 December the N3 showed a camera from the air on its panel: **60 pictures
 a second for 45 s, none torn**. The operator saw a few speckles now and then.
-Their cause is found and fixed, but that fix has **only run on recordings, not
-on the goggles**.
+Their cause is found and fixed. That fix has shown a camera for half a minute
+since, but **nobody has moved a hand fast before it yet**.
 
 | Stage | State |
 |---|---|
@@ -23,7 +23,8 @@ on the goggles**.
 | Sample stream to the decoder | 8 bits, continuous: 514,000 packets in three sessions with one gap, at a start. The radio's task never found time to sleep, so it has little to spare. |
 | Signal quality at the decoder | EVM -24.5 dB from the air, -23.1 dB with a hand moving fast before the camera. It was -15.8 dB on 18 December. |
 | Pictures | All of them reach the panel. **Open** on the goggles: the last speckles. |
-| Panel | The display's own video layer, without slices. It holds the last picture for 1.5 s, then shows a status screen. |
+| Panel | The display's own video layer, without slices. It holds the last picture for 1.5 s, then shows a status screen. Beside it the signal card with the goggles' battery, in it the flight controller's OSD. |
+| Power | The goggles stay on while the picture or the status screen is up. |
 | Controls | Own quick bar with 17 channels, Search and Exit. Only L4 has been tried with a camera. |
 
 ## How N3 receives HDZero
@@ -43,7 +44,7 @@ The N3 has no HDZero receiver in its radio. The path is:
    daemon, demodulates on the CPU ([decode.c](../mods/hdzero/n3/decode.c)). It
    removes the radio's offset ([offset.h](../mods/hdzero/n3/offset.h)), brings
    the samples to 17 MS/s ([resample8.h](../mods/hdzero/n3/resample8.h)) and
-   levels each symbol ([level.h](../mods/hdzero/n3/level.h)).
+   levels each symbol ([level.h](../mods/hdzero/view/level.h)).
    The demodulator itself is the pinned G3 source in `third_party/`,
    patched at build time ([hdzero.ts](../host/cli/src/hdzero.ts)).
 5. The viewer in DJI's UI process doubles each picture onto the display's
@@ -71,9 +72,11 @@ the decoder found about 470 of them.
 
 ## Open work, in order
 
-- [ ] **The last speckles.** Install the build with the fix for the edges of the
-  radio's 1 ms window and move a hand fast before the camera. Recordings
+- [ ] **The last speckles.** Move a hand fast before the camera with the build
+  that has the fix for the edges of the radio's 1 ms window. Recordings
   went from 36.7 wrong cells a picture to 1.4.
+- [ ] **On battery.** Leave the picture or the status screen up for more than two
+  minutes without USB. Before the fix the goggles were off after 100 s.
 - [ ] **Channels and Search with a camera.** Both work without one. In a
   simulation a Wi-Fi transmitter within 2 m passed as a camera in 1 to 12 % of
   the looks at its channels. A threshold of 0.5 instead of 0.2 at reduced gain

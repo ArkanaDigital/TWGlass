@@ -170,6 +170,62 @@ sample. Auto with Diversity tried Wide first, then found the camera in Narrow.
 **Not validated:** reception in Wide, Search, and DJI video and control with
 an aircraft after a session.
 
+### HDZero CPU reception: an aircraft in flight
+
+**In simulation only so far, 2026-12-25.** A session of four minutes with an
+aircraft in flight on one Goggles 3 (firmware 01.00.1600, CPU, Narrow, Diversity,
+one 540p60 camera on L4) with the build above gave 60 pictures a second. One
+packet was skipped after the start, and 106 of 121 two-second windows had an EVM
+of -22 dB or better. The goggles' own recording still showed bursts of speckles
+at take-off and in fast turns, and six pictures that were wrong from some row to
+the bottom. The log, the level on the recorded HUD and a simulation give three
+causes:
+
+- **Strength within milliseconds.** Reflections change the signal of a moving
+  aircraft by several dB in a few milliseconds. The receiver averaged the level
+  over 64 symbols (4 ms) and the channel over 32. Its 24 pilots now bring each
+  symbol to unit strength, as on the N3 ([level.h](../mods/hdzero/view/level.h)),
+  and the channel is averaged over 16 symbols and renewed with every fourth.
+- **Symbols between those of the picture.** A transmitter puts other symbols into
+  the picture, a camera usually after 45. The decoder tells them by where their
+  points lie and leaves them out. In a deep fade it took symbols of the picture
+  for such ones, and all that followed moved up. The line now lies between the
+  two groups that recordings of a camera show.
+- **Gain.** The level fell by 24 dB within two seconds of take-off and the gain
+  followed in steps of 6 dB, 1.5 s apart. It now goes to the middle of its range
+  in one step, at most five times a second ([agc.h](../mods/hdzero/view/agc.h)).
+
+The test card through ten moving paths to four antennas and the radio's own
+combining, at a signal-to-noise ratio of 25 dB. Each row is six courses of half
+a second, and a picture has 186,930 cells:
+
+| Speed | Direct path over the reflections | Wrong cells a picture, before | Now |
+| ---: | ---: | ---: | ---: |
+| 0 m/s | 0 dB | 54 | 10 |
+| 5 m/s | 0 dB | 12,302 | 2,732 |
+| 5 m/s | 6 dB | 398 | 3 |
+| 10 m/s | 0 dB | 33,621 | 9,474 |
+| 10 m/s | 3 dB | 15,519 | 1,356 |
+| 10 m/s | 6 dB | 5,666 | 112 |
+| 15 m/s | 6 dB | 12,703 | 957 |
+
+So a fast aircraft without a direct path still has speckles. At 14 dB one that
+stands still gets about a tenth more wrong cells than before (183 instead of
+164), a moving one far fewer (1,287 instead of 8,336 at 10 m/s and 6 dB).
+
+With the level of that flight, fast fades added and the radio's delay of 44 to
+82 ms, the samples' peak stayed below 120 counts for 0.02 to 0.9 s of 132 s, not
+3.5 to 8.0 s, with 39 changes of the gain instead of 33 (16 courses each).
+
+On the goggles two recordings of half a second, the test card and a Wide signal,
+gave as many pictures as before, with an EVM within 0.2 dB. The equalizer's thread
+needed 0.26 to 0.31 s for the card instead of 0.22 to 0.23 s, the tracking thread
+about as long as before. The installed build searched on L4 without a camera and
+returned to DJI.
+
+**Not validated:** a camera on the air with this build, in flight or on the
+bench, and reception in Wide.
+
 ### HDZero 0.3.0 picture timing and DSP startup
 
 The **Left** shortcut in the G3 channel list edits the same receiver and
@@ -1016,9 +1072,31 @@ receiver tuned to R4 and back to L4, searched all channels in under 2 s, kept
 its channel for the next start and returned to DJI. A decoder that stops is
 replaced while the last picture stays, up to three times in a row.
 
-Not tested: the edges of the window on the goggles; Search with a camera on the
-air and any channel but L4 with one; sessions of more than a minute;
-temperatures; DJI video and control with an aircraft after a session.
+**A second pair of goggles, 2026-12-25.** The operator watched an HDZero flight
+on the N3. It showed the picture without signal, battery or OSD and switched
+itself off. DJI's log shows its idle manager at work: without a linked aircraft
+the screensaver came 30 s after the last key, a countdown 10 s later and the
+power-off 60 s after that. Our viewer takes every key while it is open, so none
+reached that timer. On USB the goggles stay on, which hid it on the bench.
+
+- While a receiver's picture or status screen is up, the key guard holds the
+  idle manager in its busy state, as G3 does. That holds for Analog too, with a
+  signal or without: switch the goggles off after flying.
+- The card beside the picture now shows HDZero's channel, antenna, link quality
+  and level. For both receivers it also has the goggles' battery, as DJI's own
+  readout lies behind the picture.
+- The decoder draws the flight controller's OSD with G3's code and font.
+  Betaflight's own symbols are left out, as on G3.
+
+With the operator's camera on L4, over USB: 197 pictures received and shown,
+none dropped, EVM -23.9 dB, with the OSD, four bars, -27 dBm and the battery's
+69 % on the panel. DJI's log has the busy state for the 24 s of the session and
+the normal one after it.
+
+Not tested: two minutes and more without USB; the edges of the window with a hand
+moving fast; the card's other places and sizes over HDZero on the panel; Search
+with a camera on the air and any channel but L4 with one; sessions of more than a
+minute; temperatures; DJI video and control with an aircraft after a session.
 
 A Linux test substituted a synthetic IQ44 sender for the radio and ran the
 standalone decoder through its private pipe. A new 540p60 frame reached
@@ -1731,11 +1809,14 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | N3 Analog: 20 MHz with both antennas on the second scan slot, the offset tracker, queued requests, start and search | host-tested (`mods/analog/test/n3-*.test.ts`, a simulated radio) and **[validated on hardware](#n3-analog-receiver)** on the bench (2026-12-25): a whoop on R1, a bench transmitter on 45 channels, 300 s without a break |
 | N3 Analog: fields on the display's video layer with the Goggles 3 scaler | host-tested (`n3-field-layer.c`, `n3-video-layer.c`); NTSC at 4:3 **validated on hardware** (2026-12-25, 42 s with a whoop); PAL, 16:9 and Native 2x: **not yet validated** |
 | N3 HDZero: 540p60 Narrow on the CPU, on the video layer | host-tested (`mods/hdzero/test/n3*.test.ts`) and **[validated on hardware](#n3-hdzero-continuous-receiver)** on the bench (2026-12-25, one camera on L4, 45 s at 60 pictures a second); other channels and Search with a camera: **not yet validated** |
-| N3 HDZero: the edges of the radio's 1 ms window | host-tested (`n3-offset.c`) and on recordings of the N3; on the goggles: **not yet validated** |
+| N3 HDZero: the edges of the radio's 1 ms window | host-tested (`n3-offset.c`) and on recordings of the N3; on the goggles it runs since 2026-12-25, with a hand moving fast: **not yet validated** |
+| N3 HDZero: signal card, battery and flight controller OSD | host-tested (`mods/analog/test/n3-card.test.ts`, `mods/hdzero/test/osd_test.c`, `n3-session.c`) and **[validated on hardware](#n3-hdzero-continuous-receiver)** (2026-12-25, one camera, over USB) |
+| N3: no sleep while Analog or HDZero is open | host-tested (`mods/analog/test/n3-awake.test.ts`); DJI's idle manager held busy and given back: **validated on hardware** (2026-12-25, over USB); two minutes without USB: **not yet validated** |
 | N3: the ANALOG and HDZERO rows in Switch Aircraft | host-tested (`n3-switch-aircraft.test.ts`) and **validated on hardware** with keys over USB (2026-12-25) |
 | N3: an armed aircraft | the N3 reports none (the daemon's field is a constant zero), so HDZero stays a bench feature and Analog asks you to check |
 | CLI: two goggles with the same ADB serial number on one computer | host-tested (`host/cli/test/adb.test.ts`) |
 | HDZero: frames decoded in strips while they arrive, on the CPU and DSP engines | host-tested (`mods/hdzero/test/strips_test.c`, `scale_test.c`); CPU engine **validated on hardware** in Narrow (2026-12-24, one 540p60 camera); Wide and the DSP engine: **not yet validated** |
+| HDZero: each symbol levelled, a shorter channel average, symbols between the picture's told apart in fades, a gain that follows a take-off | host-tested (`mods/hdzero/test/strength_test.c`, `pilots_test.c`, `agc_test.c`) and [in simulation](#hdzero-cpu-reception-an-aircraft-in-flight); with a camera on the air: **not yet validated** |
 | HDZero: CPU reception without the radio's 500 kHz shift, wider carrier search, 6-bit samples of four antennas in Narrow | host-tested (`mods/hdzero/test/carrier_test.c`); Narrow **[validated on hardware](#hdzero-cpu-reception-carrier-and-sample-width)** on the bench, also from Auto (2026-12-24, one 540p60 camera on L4); Wide and Search: **not yet validated** |
 | Channel pickers that repaint only what moved; popup frames shown at once by core.display | host-tested (`device/core/settings/test/pane_driver.c`); **not yet validated** on hardware |
 | Analog: no screensaver; the UI starting with analog on and no O4 aircraft; the radio staying off O4's channels while the picture is paused | **validated on hardware** (2026-12-08, over USB): a forced screensaver closed 3 of 3 times, 5 of 5 starts, 6 of 6 pauses; 24 analog sessions in a row; 3 of 3 session stops left the stock radio and its service running. With an O4 Pro on, switching there and back and the channel list by hand. Not repeated without the cable |
