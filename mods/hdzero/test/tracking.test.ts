@@ -51,3 +51,13 @@ hostC.test("HDZero CPU keeps the picture's points in place while the signal chan
   ccSanitized(bin, join(dir, "strength_test.c"), ["-O3", "-ffast-math", "-std=gnu11", "-I", view, ...receiver], ["-lm", "-pthread"]);
   t.diagnostic(execFileSync(bin, { encoding: "utf8", timeout: 60_000 }).trim());
 });
+
+hostC.test("HDZero gain keeps up with an aircraft that takes off, in few changes", async t => {
+  const dir = fileURLToPath(new URL(".", import.meta.url));
+  const tmp = tmpDir("tg-hdz-agc-");
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const view = join(await prepareHDZero(join(dir, ".."), tmp), "view");
+  const bin = join(tmp, "agc_test");
+  ccSanitized(bin, join(dir, "agc_test.c"), ["-O2", "-Wall", "-Wextra", "-std=gnu11", "-I", view], ["-lm"]);
+  t.diagnostic(execFileSync(bin, { encoding: "utf8", timeout: 10_000 }).trim());
+});
