@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import type { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1108,10 +1109,12 @@ test("CLI: down --holder releases only the holder up reported; a replacement lin
 
 test("CLI: a holder that exited but is not reaped (a zombie) is no holder", async () => {
   const e = fakeRoot({ conf: "mode=hotspot\n" });
-  // `network` without arguments exits at once; the shell becomes sleep, which never reaps it
-  const sh = spawn("/bin/sh", ["-c", `"${CLI}" 2>/dev/null & echo $!; exec sleep 10`]);
+  // `network` without arguments exits at once; it starts when the shell has become sleep, which never reaps it
+  const sh = spawn("/bin/sh", ["-c", `{ read go; exec "${CLI}" 2>/dev/null; } <&3 & echo $!; exec sleep 10`], { stdio: ["ignore", "pipe", "inherit", "pipe"] });
   try {
-    const zombie = Number(await new Promise<string>((ok) => sh.stdout.once("data", (d) => ok(String(d)))));
+    const zombie = Number(await new Promise<string>((ok) => sh.stdout!.once("data", (d) => ok(String(d)))));
+    await until("sleep", () => readFileSync(`/proc/${sh.pid}/comm`, "utf8").trim() === "sleep");
+    (sh.stdio[3] as Writable).end("\n");
     await until("zombie", () => existsSync(`/proc/${zombie}`) && !running(zombie));
     assert.equal(readFileSync(`/proc/${zombie}/comm`, "utf8").trim(), "network");
     writeFileSync(stateFile(e), `state=up\nlink=wifi\nmode=hotspot\npid=${zombie}\nstart=${startTime(zombie)}\ninterface=wlan0\naddress=192.168.4.1\nssid=x\nsince=1\n`);
