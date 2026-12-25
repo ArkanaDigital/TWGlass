@@ -655,6 +655,7 @@ static int key_next(tg_ui *ui, int timeout_ms) {
                         if (ev.value == 1) ui->back_down_ms = tgc_mono_ms();
                         else if (ev.value == 0 && ui->back_down_ms) { ui->back_down_ms = 0; return TG_UI_BACK; }
                     } else if (ev.value == 1 || (ev.value == 2 && KEYMAP[k].key != TG_UI_OK)) {
+                        ui->held = ev.value == 2;
                         return KEYMAP[k].key;
                     }
                 }
@@ -772,6 +773,8 @@ void tg_ui_key_sound(tg_ui *ui, int k) {
         } else if (ok) ui->sound_warned = 0;
     }
 }
+
+int tg_ui_held(tg_ui *ui) { return ui->held; }
 
 void tg_ui_key_sounds(tg_ui *ui) { ui->key_sounds = 1; }
 

@@ -46,7 +46,9 @@
  *    gate DJI's own cursor keys use) is kept from the UI and starts the
  *    console (core.settings) through a launch request; with a popup, a lease that
  *    takes LEFT (a hidden GUI, or LEFT among the claimed keys) or anything else of
- *    the UI open, LEFT is the UI's as before.
+ *    the UI open, LEFT is the UI's as before. With a menu entry that asks for LEFT
+ *    held (the settings file's hold line), a hold opens that entry and a tap, once
+ *    it is let go, the console.
  *  - The overlay card: one mod's always-on picture (e.g. analog's reception HUD), in
  *    run/display/overlay (tg_popup.h) while it holds flock(LOCK_EX) on
  *    run/display/overlay.lock. A disabled group in the UI's root, as the status
@@ -109,7 +111,9 @@ static volatile int g_alpha_now;     /* the applied lease's GUI alpha (0: hidden
 static volatile int g_popup_now;     /* an app's popup is shown (keys kept from the UI) */
 static volatile int g_ui_busy;       /* the UI shows something that takes the buttons (UI thread) */
 static volatile int g_ui_home;       /* the UI's focus is on its OSD view: the home screen (UI thread) */
-static volatile int g_console_want;  /* the console key was pressed on the home screen; the worker asks */
+static volatile int g_console_want;  /* KF_TAP or KF_HOLD of the console key on the home screen; the worker asks */
+static char g_hold_entry[64];        /* the menu entry a hold opens, "" for none; set before keys are filtered */
+#define HOLD_MS 500
 static volatile int g_console_key;   /* setting "console_key" */
 #define MAX_CLAIM 6
 static unsigned g_claim[MAX_CLAIM];  /* the lease's keys, kept from a shown UI while it is not busy */
@@ -287,8 +291,9 @@ static ssize_t ui_read(int fd, void *buf, size_t count) {
                            !kf_watched(TG_KEY_LEFT_CODE, drop, ndrop) &&
                            __atomic_load_n(&g_ui_home, __ATOMIC_RELAXED) ? TG_KEY_LEFT_CODE : 0;
         int fired = 0;
-        size_t n = kf_filter(&g_kf, (struct input_event *)buf, in, drop, ndrop, g_kf_codes, ncodes, trigger, &fired);
-        if (fired) __atomic_store_n(&g_console_want, 1, __ATOMIC_RELAXED);
+        size_t n = kf_filter(&g_kf, (struct input_event *)buf, in, drop, ndrop, g_kf_codes, ncodes, trigger,
+                             g_hold_entry[0] ? HOLD_MS : 0, &fired);
+        if (fired) __atomic_store_n(&g_console_want, fired, __ATOMIC_RELAXED);
         if (n < in) __atomic_fetch_add(&g_kf_dropped, in - n, __ATOMIC_RELAXED);
         if (n) return (ssize_t)(n * sizeof(struct input_event));
         /* only filtered keys: a non-blocking reader is told "nothing yet", a
@@ -759,6 +764,7 @@ static void badge_load(void) {
     char p[300];
     snprintf(p, sizeof p, "%s/%s", TG_PATH_CURRENT, TG_FILE_SETTINGS);
     if (tg_status_read(p, text, sizeof text) < 0) return;
+    kf_hold_entry(text, g_hold_entry, sizeof g_hold_entry);
     badge_decl decl[BADGE_SOURCES_MAX];
     g_nbsrc = badge_declarations(text, decl);
     for (int i = 0; i < g_nbsrc; i++) {
@@ -1230,14 +1236,16 @@ static void *worker(void *arg) {
         int sample = ++badge_ticks * 20 >= TG_STATUS_BADGE_POLL_MS;
         if (sample) badge_ticks = 0;
         badge_sync(sample);
-        if (__atomic_exchange_n(&g_console_want, 0, __ATOMIC_RELAXED)) {
+        int want = __atomic_exchange_n(&g_console_want, 0, __ATOMIC_RELAXED);
+        if (want) {
             /* a press on the goggles: core.menu starts it with TG_LAUNCHED_BY=menu, as a tap */
-            static const char line[] = "core.settings --console-key\n";
-            char prefix[300], path[TG_REQUEST_PATH];
+            const char *what = want == KF_HOLD ? g_hold_entry : "core.settings --console-key";
+            char line[80], prefix[300], path[TG_REQUEST_PATH];
+            int len = snprintf(line, sizeof line, "%s\n", what);
             snprintf(prefix, sizeof prefix, "%s/%s", TG_PATH_RUN, TG_FILE_LAUNCH);
-            if (tg_request_put(prefix, "display", line, sizeof line - 1, path, sizeof path) < 0)
+            if (tg_request_put(prefix, "display", line, (size_t)len, path, sizeof path) < 0)
                 TG_LOG(H, TG_WARN, "console key: no launch request: %s", strerror(errno));
-            else TG_LOG(H, TG_INFO, "console key: console requested");
+            else TG_LOG(H, TG_INFO, "console key: %s requested", what);
         }
         /* while an app hides the GUI it answers screenshots itself (tg_ui) */
         if (!(g_hidden_now && !g_alpha_now) && access(g_req, F_OK) == 0) { int sc = read_scale(); unlink(g_req); screencap(sc); }
