@@ -14,6 +14,8 @@ import { promisify } from "node:util";
 import { deflateSync } from "node:zlib";
 import { hostC, linuxC } from "../../../host/testing.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
+import contract from "../contract.json" with { type: "json" };
+import { block, el, num, u32 } from "./matroska.ts";
 
 const { after, before, test } = hostC;
 
@@ -27,7 +29,7 @@ before(async () => {
     "-I", join(HERE, "../gen"), "-I", join(ROOT, "device/sdk"), "-I", COMMON, "-I", UI, "-o", out, join(HERE, driver),
     ...src.map((f) => join(HERE, `../src/${f}.c`)), ...more, "-lm", "-lpthread", "-ldl"]);
   const reads = ["film_file", "subtitles", "film_sound", "film_decoder"], plays = [...reads, "player", "song"];
-  await Promise.all([build(BIN, "film_driver.c", [...reads, "film_picture"]), build(PLAY, "play_driver.c", plays, join(COMMON, "tgc.c")),
+  await Promise.all([build(BIN, "film_driver.c", [...reads, "film_picture"], join(COMMON, "tgc.c")), build(PLAY, "play_driver.c", plays, join(COMMON, "tgc.c")),
     build(WATCH, "watch_driver.c", [...plays, "film_play", "film_picture", "film_notes", "parts"], join(UI, "draw.c"), join(COMMON, "tgc.c"))]);
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
@@ -76,7 +78,6 @@ test("a jump goes to a key picture, with the sound and the subtitle that last in
 
 /* ---- MP4 as large films have it ---- */
 
-const u32 = (n: number) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
 const u64 = (n: number) => Buffer.concat([u32(Math.floor(n / 2 ** 32)), u32(n % 2 ** 32)]);
 /** the same file with some of its boxes made anew */
 function remade(b: Buffer, make: (type: string, body: Buffer) => [string, Buffer] | undefined): Buffer {
@@ -117,13 +118,6 @@ test("damaged copies end or are refused, whatever is wrong with them", () => {
 
 /* ---- Matroska as other programs write it ---- */
 
-const el = (id: number, ...body: (Buffer | string)[]) => {
-  const b = Buffer.concat(body.map((x) => Buffer.from(x)));
-  return Buffer.concat([Buffer.from(id.toString(16), "hex"), Buffer.from([1, 0, 0, 0]), u32(b.length), b]);
-};
-const num = (n: number) => u32(n);
-const block = (track: number, at: number, flags: number, ...body: (Buffer | string)[]) =>
-  el(0xa3, Buffer.from([0x80 | track, at >> 8, at & 255, flags]), ...body);
 /** an endless segment and clusters, as something that records live leaves them */
 const endless = (id: string, ...body: Buffer[]) => Buffer.concat([Buffer.from(id, "hex"), Buffer.from("01ffffffffffffff", "hex"), ...body]);
 const packed = (how: number, ...head: Buffer[]) => el(0x6d80, el(0x6240, el(0x5034, el(0x4254, num(how)), ...head)));
@@ -348,7 +342,7 @@ function cinema(which = "long.mp4") {
   const env = { ...process.env, TG_DATA_DIR: dir, TG_RUN_DIR: dir, TG_UI_FONTS: join(UI, "font") };
   return { path, notes: () => readFileSync(join(dir, "films"), "utf8"),
     watch: (from: number, ...script: string[]) => execFileSync(WATCH, [path, String(from)], { env, input: script.join("\n") + "\n" }).toString().trimEnd().split("\n"),
-    show: (from: number, ms: number) => execFileSync(WATCH, ["show", path, String(from), String(ms)], { env, input: "" }).toString().trimEnd().split("\n") };
+    show: (from: number, ms: number, which = path) => execFileSync(WATCH, ["show", which, String(from), String(ms)], { env, input: "" }).toString().trimEnd().split("\n") };
 }
 
 test("the stick: OK pauses, left and right jump, held they search fast, up and down set the volume", () => {
@@ -382,6 +376,7 @@ test("where a film was left is noted, but not so near its start or its end; a ju
   assert.equal(c.notes(), "0 0 \n");
   assert.deepEqual(c.watch(290_000, "found", "key RIGHT", "wait 3000", "see"), [""]);
   assert.equal(c.notes(), "0 0 \n");
+  assert.match(c.watch(301_000, "found", "see")[0]!, /^0 s /, "noted for a longer film of the same name");
 });
 
 test("the bar goes by itself or with BACK, which then leaves; without its headphones the film stands", () => {
@@ -391,6 +386,12 @@ test("the bar goes by itself or with BACK, which then leaves; without its headph
   assert.match(watch(200_000, "found", "wait 300", "bt 0", "wait 900", "see")[0]!, / stands, No headphones at 50, 5:00$/);
   const usb = watch(200_000, "found", "bt 0", "usb 1", "wait 900", "key OK", "wait 900", "see", "key OK", "wait 300", "see", "usb 0", "key OK", "wait 600", "see");
   assert.deepEqual(usb.map((l) => l.replace(/^20\d s /, "")), ["plays, USB-C at 50, 5:00", "stands, USB-C at 50, 5:00", "plays, No headphones at 50, 5:00"], "taken off while it stood: it goes on without");
+});
+
+test("a film that waits for the phone says so, and BACK leaves it: the message would only come again", () => {
+  const says = "says: Waiting for your phone. Keep its page open and its screen on.";
+  const seen = cinema().watch(200_000, "found", "wait 300", "late 2000", "wait 100", "see", "late 0", "key BACK", "wait 100", "see", "late 2000", "wait 100", "key BACK", "see");
+  assert.deepEqual(seen.map((l) => l.replace(/^20\d s /, "")), [`plays, ${SEEN}, ${says}`, "plays, bare"]);
 });
 
 test("the bar's glass, worked out once, is the same when it is copied", () => {
@@ -410,4 +411,11 @@ linuxC.test("the player starts it in a process of its own, and another screen en
   const hung = cinema().show(200_000, 20_000);
   delete process.env.TG_FILM_HANGS;
   assert.deepEqual(hung, ["Night Drive", "-1 The film broke off. Open it again to go on."]);
+});
+
+linuxC.test("a film whose phone takes its time does not hang", () => {
+  process.env.TG_PHONE = film("long.mp4");
+  const shown = cinema().show(200_000, 20_000, `${contract.music.phone}/Night.Drive.mp4`);
+  delete process.env.TG_PHONE;
+  assert.deepEqual(shown, ["Night Drive", "-1"]);
 });

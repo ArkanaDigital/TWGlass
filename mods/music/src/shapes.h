@@ -55,7 +55,7 @@ static inline float d_triangle(float x, float y, float r, float round) {
 }
 
 enum { G_NONE, G_PLAY, G_PAUSE, G_NEXT, G_PREVIOUS, G_FORWARD, G_BACK, G_MORE, G_LESS, G_UP, G_DOWN, G_LEFT, G_RIGHT, G_HEADPHONES,
-       G_EARBUDS, G_CHECK };
+       G_EARBUDS, G_PHONE, G_CHECK };
 
 /* a sign drawn in 20 units */
 static inline float d_sign(int sign, float x, float y) {
@@ -79,6 +79,7 @@ static inline float d_sign(int sign, float x, float y) {
         const float head = d_disc(x, y + 4.6f, 4), bud = fminf(head, d_line(x, y, 2.3f, -4, 2.3f, 7.8f, 1.7f));
         return fminf(fmaxf(bud, 1 - hypotf(x - .2f, y + 4.8f)), fmaxf(d_disc(x + 3.6f, y + 3.9f, 2.6f), .9f - head));
     }
+    case G_PHONE: return fminf(fmaxf(d_box(x, y, 5.8f, 9.8f, 2.2f), -d_box(x, y, 4.6f, 8.6f, 1.1f)), d_box(x, y - 6.8f, 1.5f, .4f, .4f));
     case G_CHECK: return fminf(d_line(x, y, -6.5f, .5f, -2, 5, 1.6f), d_line(x, y, -2, 5, 6.8f, -5, 1.6f));
     default: return 1;
     }

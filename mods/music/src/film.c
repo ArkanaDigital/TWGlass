@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #ifdef __linux__
@@ -20,14 +21,17 @@
 #include "film_play.h"
 #include "music.h"
 #include "parts.h"
+#include "phone.h"
 #include "player.h"
 #include "screen.h"
+#include "tg_music_contract.h"
 #include "tgc.h"
 
 #define SECOND 1000000LL
 #define STAYS_MS 4000               /* the bar, after the last key */
 #define CHOOSES_MS 8000             /* with the choices open */
 #define EXPLAINS_MS 9000
+#define LATE_MS 1500                /* a film waits so long for its phone before it says so */
 #define PAUSED_MS (10 * 60 * 1000)  /* a still picture burns into the panels: then the film is left */
 #define LET_GO_MS 150               /* no repeat for so long: the key has been let go of */
 #define SCAN_MS 200                 /* each key picture of a fast search is seen as long */
@@ -35,6 +39,8 @@
 #ifndef HANGS_MS
 #define HANGS_MS 10000              /* its screen takes no turn for so long: the film's process is ended */
 #endif
+#define SENDS_MS 8000               /* a phone that does not send: before the film's first picture nobody can leave it */
+#define STOPS_MS 90000              /* later */
 
 /* ---- what is drawn over the picture ------------------------------------------------------------------------------- */
 
@@ -288,7 +294,8 @@ static int on_key(int k, int held, int64_t now) {
     const int playing = atomic_load(&f.link->state) == FILM_PLAYING, by = k == TG_UI_RIGHT ? 1 : -1;
     if (k == TG_UI_EXIT) return 1;
     if (k == TG_UI_BACK) {
-        if (!f.row && !(playing && (now - f.used < STAYS_MS || now < f.say_until))) return 1;
+        const int bar = playing && (now - f.used < STAYS_MS || now < f.say_until);
+        if (!f.row && (!bar || film_waits() > LATE_MS)) return 1;       /* that message would only come again */
         if (!f.row) f.used = f.say_until = 0;           /* the bar goes first */
         f.row = R_LINE;
         return 0;
@@ -410,7 +417,12 @@ static const char *watch(void) {
         atomic_fetch_add(&f.link->turns, 1);
         play_turn(&f.v);
         if (f.v.trouble) return f.v.trouble;
-        if (f.v.over) return "";
+        const int64_t to = atomic_exchange(&f.link->jump, 0);
+        if (f.v.over || atomic_load(&f.link->leave)) return "";
+        if (to && !play_fixed()) { f.used = now; jump(to - 1); }
+        if (film_waits() > LATE_MS && now > f.say_until - EXPLAINS_MS / 2) explain("Waiting for your phone. Keep its page open and its screen on.", 1);
+        atomic_store(&f.link->at, f.v.at);
+        atomic_store(&f.link->length, f.v.length);
         const int skips = atomic_exchange(&f.link->skips, 0), playing = atomic_load(&f.link->state) == FILM_PLAYING;
         if (skips && !play_fixed()) { f.used = now; jump(f.v.at + skips * 10 * SECOND); }
         hold_turn(now);
@@ -430,18 +442,28 @@ static const char *watch(void) {
 
 int film_main(int link, int64_t at, const char *path) {
     char lock[TGC_PATH_MAX];
+    struct stat st;
     const char *why = "Live video is on the screen. Close it or switch your aircraft off, then open the film again.";
-    f.link = mmap(NULL, sizeof *f.link, PROT_READ | PROT_WRITE, MAP_SHARED, link, 0);
+    f.link = fstat(link, &st) < 0 ? MAP_FAILED : mmap(NULL, (size_t)st.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, link, 0);
     if (f.link == MAP_FAILED) return 1;
+    if ((size_t)st.st_size > sizeof *f.link) film_from((film_pieces *)(f.link + 1), SENDS_MS);
     f.path = path;
     tgc_join(lock, sizeof lock, getenv("TG_RUN_DIR"), TG_MUSIC_FILM_LOCK);
     const int awake = open(lock, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
     if (awake >= 0) flock(awake, LOCK_EX);              /* for as long as this process lives: awake.c */
     f.ui = tg_ui_open(TG_MUSIC_MOD);
     if (f.ui) {
+        if (st.st_size > (off_t)sizeof *f.link) {       /* a phone's: its first pieces take a moment */
+            film_name(path, f.title, sizeof f.title);
+            tg_ui_rect(f.ui, 0, 0, TG_UI_W, TG_UI_H, 0, 0xff000000u);
+            const int lines = wrapped(f.ui, TG_FONT_TITLE, (box){ 260, 440, TG_UI_W - 520, 0 }, f.title, 2, 1, C_TEXT);
+            wrapped(f.ui, TG_FONT_SMALL, (box){ 260, 460 + lines * tg_ui_line_height(f.ui, TG_FONT_TITLE), TG_UI_W - 520, 0 }, "From your phone", 1, 1, C_SOFT);
+            tg_ui_present(f.ui);
+        }
         memset(tg_ui_pixels(f.ui), 0, (size_t)TG_UI_W * TG_UI_H * 4);
         if (keep_room(BAR) < 0) why = "The goggles have too little memory left for this film.";
         else if (play_open(path, at, f.link, &why) == 0) {
+            film_patience(STOPS_MS);
             begin();
             why = watch();
             note();
@@ -490,17 +512,20 @@ static void become(pid_t parent, int link, const char *number, const char *from,
 int film_show(const char *path, int64_t at, int (*turn)(void), char why[128]) {
     int status = 0, go = -1;
     char number[12], from[24];
-    const int fd = shared();
-    film_link *l = fd < 0 || ftruncate(fd, sizeof *l) < 0 ? MAP_FAILED : mmap(NULL, sizeof *l, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    const int fd = shared(), far = !strncmp(path, TG_MUSIC_PHONE "/", sizeof TG_MUSIC_PHONE);
+    const size_t size = sizeof(film_link) + (far ? sizeof(film_pieces) : 0);
+    film_link *l = fd < 0 || ftruncate(fd, (off_t)size) < 0 ? MAP_FAILED : mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     snprintf(why, 128, "The goggles have too little memory left for this film.");
     if (l == MAP_FAILED) {
         if (fd >= 0) close(fd);
+        if (far) phone_ended(why);
         return -1;
     }
     snprintf(number, sizeof number, "%d", fd);
     snprintf(from, sizeof from, "%lld", (long long)at);
     film_name(path, shown, sizeof shown);
     atomic_store(&l->state, FILM_PLAYING);
+    if (far) phone_shows(l, path);
     player_film(l);
     const pid_t parent = getpid(), pid = fork();
     if (!pid) become(parent, fd, number, from, path);
@@ -508,20 +533,22 @@ int film_show(const char *path, int64_t at, int (*turn)(void), char why[128]) {
     int64_t moved = tgc_mono_ms();
     for (int64_t ends = 0; pid > 0 && waitpid(pid, &status, WNOHANG) == 0; usleep(50000)) {
         const int64_t now = tgc_mono_ms();
-        const uint32_t is = atomic_load(&l->turns);
+        const uint32_t own = atomic_load(&l->turns);    /* none while it opens: then a phone's film waits for its pieces */
+        const uint32_t is = own || !far ? own : atomic_load(&((film_pieces *)(l + 1))->turns);
         const int want = turn();
         if (is != turns) { turns = is; moved = now; }
-        if (want >= 0 && want != SCREEN_FILMS && go < 0) {
+        if (want >= 0 && want != (far ? SCREEN_PHONE : SCREEN_FILMS) && go < 0) {
             go = want;
             ends = now + 3000;
             kill(pid, SIGTERM);
         }
-        if ((ends && now > ends) || now - moved > (is ? HANGS_MS : 3 * HANGS_MS)) kill(pid, SIGKILL);     /* to open one takes longer */
+        if ((ends && now > ends) || now - moved > (own ? HANGS_MS : 3 * HANGS_MS)) kill(pid, SIGKILL);     /* to open one takes longer */
     }
     player_film(NULL);
     snprintf(why, 128, "%s", go >= 0 ? "" : pid > 0 && !status ? l->why : "The film broke off. Open it again to go on.");
     if (status) say("film: ended with %#x", (unsigned)status);
-    munmap(l, sizeof *l);
+    if (far) phone_ended(why);
+    munmap(l, size);
     close(fd);
     shown[0] = 0;
     return go;

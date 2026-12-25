@@ -36,6 +36,7 @@ void text_right(tg_ui *ui, int font, int x, int y, const char *s, uint32_t argb)
 /* in up to `lines` lines, between words, the last one cut; `centre`: about the middle. Returns how many it took. */
 int wrapped(tg_ui *ui, int font, box b, const char *s, int lines, int centre, uint32_t argb);
 void clock_text(char out[16], double s);
+const char *first_sentence(const char *why, char *head, size_t n);      /* what has happened; returns the rest: what to do now */
 
 /* what is played as a line of dots, gold as far as it has been; each pulled out to a bar by its value, 0..1 */
 int dots_n(int x0, int x1);
@@ -70,4 +71,11 @@ static const box CARD = { 886, 90, 906, 872 };
 void card(tg_ui *ui, const char *title, const char *ok, const char *key, const char *does, const char *place);
 void row(tg_ui *ui, int y, int h, int chosen);
 int scrolled(int first, int chosen, int shown);         /* the first row shown of a longer list, the chosen one among them */
+
+/* on that card, above: the goggles, and the sign of what they look for (`there`: it has been found) */
+#define STAGE_Y (CARD.y + 178)
+#define BROKEN_MS 1800
+void pair_of(tg_ui *ui, int other, int cy, int there);
+/* What goes between the two, at height cy. phase: BT_*; `since` ms into it; `broken`: since the last try went wrong. */
+void between(tg_ui *ui, int phase, float cy, int64_t now, int64_t since, int64_t broken);
 #endif

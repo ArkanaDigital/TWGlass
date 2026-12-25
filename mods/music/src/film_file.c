@@ -13,6 +13,9 @@
 #include <unistd.h>
 
 #include "film_file.h"
+#include "film_link.h"
+#include "tg_music_contract.h"
+#include "tgc.h"
 
 /* What a file may take of the goggles' memory, and of their time. */
 #define INDEX_MAX (24u << 20)       /* bytes of its index; three hours take about 6 MB */
@@ -78,10 +81,47 @@ static uint32_t b16(const uint8_t *p) { return (uint32_t)p[0] << 8 | p[1]; }
 static uint32_t b32(const uint8_t *p) { return b16(p) << 16 | b16(p + 2); }
 static uint64_t b64(const uint8_t *p) { return (uint64_t)b32(p) << 32 | b32(p + 4); }
 
+static film_pieces *far;
+static _Atomic int patience;
+
+void film_from(film_pieces *p, int ms) { far = p; film_patience(ms); }
+void film_patience(int ms) { atomic_store(&patience, ms); }
+
+int film_waits(void) {
+    const int64_t since = far ? atomic_load(&far->waits) : 0;
+    return since ? (int)(tgc_mono_ms() - since) + 1 : 0;
+}
+
+/* as pread */
+static ssize_t read_piece(film_pieces *p, void *to, size_t n, uint64_t at) {
+    const int64_t want = (int64_t)(at / PIECE), last = atomic_load(&p->near[0]);
+    const size_t from = at % PIECE;
+    if (n > PIECE - from) n = PIECE - from;
+    if (want < last - 1 || want > last + PIECES_AHEAD) atomic_store(&p->near[1], last);
+    atomic_store(&p->near[0], want);
+    for (int64_t since = 0;; usleep(3000)) {
+        atomic_fetch_add(&p->turns, 1);
+        for (int i = 0; i < PIECES; i++) {
+            if (atomic_load(&p->piece[i].is) != want) continue;
+            memcpy(to, p->piece[i].data + from, n);
+            atomic_thread_fence(memory_order_acquire);
+            if (atomic_load(&p->piece[i].is) != want) break;        /* another one took its place meanwhile */
+            atomic_store(&p->waits, 0);
+            return (ssize_t)n;
+        }
+        const int64_t now = tgc_mono_ms();
+        if (!since) atomic_store(&p->waits, since = now);
+        if (!atomic_load(&p->gone) && now - since < atomic_load(&patience)) continue;
+        errno = EIO;
+        return -1;
+    }
+}
+
 static int read_at(film_file *f, uint64_t at, void *to, size_t n) {
     if (at > f->size || n > f->size - at) return -1;
     for (size_t got = 0; got < n;) {
-        const ssize_t r = pread(f->fd, (uint8_t *)to + got, n - got, (off_t)(at + got));
+        const ssize_t r = f->fd < 0 ? read_piece(far, (uint8_t *)to + got, n - got, at + got)
+                                    : pread(f->fd, (uint8_t *)to + got, n - got, (off_t)(at + got));
         if (r < 0 && errno == EINTR) continue;
         if (r <= 0) return -1;
         got += (size_t)r;
@@ -726,7 +766,7 @@ static int mkv_next(film_file *f, film_packet *k) {
         uint64_t n;
         if (f->at >= f->size) return 0;
         const int head = header_at(f, f->at, &id, &n);
-        if (!head) return read_at(f, f->at, &n, 1);     /* gone, or no Matroska from here on */
+        if (!head) return film_waits() ? -1 : read_at(f, f->at, &n, 1);         /* gone, or no Matroska from here on */
         const uint64_t data = f->at + (uint64_t)head;
         f->at = data;
         if (id == SEGMENT || id == CLUSTER) continue;   /* what is in them comes next */
@@ -781,18 +821,22 @@ static film_file *open_file(const char *path, int peek, const char **why) {
     film_file *f = calloc(1, sizeof *f);
     struct stat st;
     uint8_t h[12];
-    *why = "This file cannot be read. Is the card or drive in?";
+    const int near = !far || strncmp(path, TG_MUSIC_PHONE "/", sizeof TG_MUSIC_PHONE);
+    const char *const nothing = near ? "This file cannot be read. Is the card or drive in?" : "Your phone did not send the film. Choose it there once more.";
+    *why = nothing;
     if (!f) return NULL;
     f->hear = -1;
     f->from = FILM_GOES_ON;
-    f->fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (f->fd >= 0 && fstat(f->fd, &st) == 0) f->size = (uint64_t)st.st_size;
+    f->fd = near ? open(path, O_RDONLY | O_CLOEXEC) : -1;
+    if (!near) f->size = far->size;
+    else if (f->fd >= 0 && fstat(f->fd, &st) == 0) f->size = (uint64_t)st.st_size;
     if (f->size && read_at(f, 0, h, f->size < sizeof h ? (size_t)f->size : sizeof h) == 0) {
         *why = "This is no MP4 or MKV film.";
         if (f->size > sizeof h && b32(h) == 0x1A45DFA3) *why = mkv_open(f, peek);
         for (size_t i = 0; f->size > sizeof h && i < sizeof first / sizeof first[0]; i++)
             if (!memcmp(h + 4, first[i], 4)) *why = mp4_open(f, peek);
     }
+    if (!near && film_waits()) *why = nothing;          /* whatever it looks like without the rest */
     if (!*why) return f;
     film_close(f);
     return NULL;

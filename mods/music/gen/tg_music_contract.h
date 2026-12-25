@@ -14,6 +14,9 @@
 #define TG_MUSIC_FILMS_INTERNAL "/mnt/media_rw/emulated/Movies"
 #define TG_MUSIC_FILM_LOCK "film.lock"
 #define TG_MUSIC_DRIVE "/tmp/tg-music-usb"
+#define TG_MUSIC_PHONE "/tmp/tg-music-phone"
+#define TG_MUSIC_PHONE_PORT 80
+#define TG_MUSIC_PAGE "assets/phone.html"
 
 #define TG_BT_FOLDER "/tmp/tg-music"
 #define TG_BT_BUS "tg_music"

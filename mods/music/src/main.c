@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/* music [show|pair|songs|films|toggle|stop|play|next|previous]
+/* music [show|pair|songs|films|phone|toggle|stop|play|next|previous]
  * One of them runs, however often it is started: a later start hands it the word and ends. */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -92,8 +92,9 @@ static void tell(void) {
 
 /* Does what the word says; the screen it asks for, or -1. */
 static int obey(const char *word) {
-    static const char *const screens[] = { [SCREEN_PLAYER] = "show", [SCREEN_PAIR] = "pair", [SCREEN_SONGS] = "songs", [SCREEN_FILMS] = "films" };
-    for (int i = SCREEN_PLAYER; i <= SCREEN_FILMS; i++) if (!strcmp(word, screens[i])) return i;
+    static const char *const screens[] = { [SCREEN_PLAYER] = "show", [SCREEN_PAIR] = "pair", [SCREEN_SONGS] = "songs", [SCREEN_FILMS] = "films",
+                                         [SCREEN_PHONE] = "phone" };
+    for (int i = SCREEN_PLAYER; i <= SCREEN_PHONE; i++) if (!strcmp(word, screens[i])) return i;
     player_view p;
     player_look(&p);
     if (!strcmp(word, "play")) player_play(!p.playing);
