@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/* screen_driver <fonts> <player|pair|songs> <bottom|left|right>   The mod's screens without goggles: a script on stdin
- * says what the player and Bluetooth report, which keys come and when, and the clock runs only as the script waits.
+/* screen_driver <fonts> <player|pair|songs|films> <bottom|left|right> [Movies folder]   The mod's screens without
+ * goggles: a script on stdin says what the player and Bluetooth report, which keys come and when, and the clock runs only
+ * as the script waits.
  *   set <field> <value>     player: playing output song songs title artist why position length volume;
- *                           bt: phase name bwhy bvolume left right case
+ *                           bt: phase name bwhy bvolume left right case; fwhy: why the next film ends
  *   found <id> <signal> <paired> <name>   lost            the headsets listed
  *   sound <file>            16-bit mono at 44.1 kHz, heard from now on
  *   wait <ms>   key <NAME>   held <NAME>   turn <n>        turn: what main's hook answers next
@@ -13,17 +14,22 @@
 #include <string.h>
 #include <stdio.h>
 
+#include "tgc.h"
+#define tgc_mono_ms the_real_one
+#include "tgc.c"
+#undef tgc_mono_ms
 #include "ui_internal.h"
 #include "../src/bt.h"
+#include "../src/film.h"
 #include "../src/music.h"
 #include "../src/player.h"
 #include "../src/screen.h"
-#include "tgc.h"
 
 static player_view P = { .songs = 12, .title = "An-Najm", .artist = "Mishary Rashid Alafasy", .length = 748, .volume = 40 };
 static bt_view B = { .volume = -1 };
 static int64_t clock_ms = 100000, wait_until;
 static int turns = -1, held, opened;
+static char film_why[128];
 static int16_t *sound;
 static long sound_n, sound_from;
 
@@ -80,7 +86,7 @@ static void set(const char *f, const char *v) {
     };
     static const struct { const char *name; char *to; size_t n; } texts[] = {
         { "title", P.title, sizeof P.title }, { "artist", P.artist, sizeof P.artist }, { "why", P.why, sizeof P.why },
-        { "name", B.name, sizeof B.name }, { "bwhy", B.why, sizeof B.why },
+        { "name", B.name, sizeof B.name }, { "bwhy", B.why, sizeof B.why }, { "fwhy", film_why, sizeof film_why },
     };
     for (size_t i = 0; i < sizeof ints / sizeof ints[0]; i++) if (!strcmp(f, ints[i].name)) { *ints[i].to = atoi(v); return; }
     for (size_t i = 0; i < sizeof texts / sizeof texts[0]; i++) if (!strcmp(f, texts[i].name)) { snprintf(texts[i].to, texts[i].n, "%s", v); return; }
@@ -148,13 +154,22 @@ void bt_look(bt_view *v) { *v = B; }
 void bt_search(int on) { printf("search %d\n", on); }
 void bt_choose(unsigned id) { printf("choose %u\n", id); }
 
+int film_show(const char *path, int64_t at, int (*turn)(void), char why[128]) {
+    (void)turn;
+    printf("film %s from %lld\n", strrchr(path, '/') + 1, (long long)at / 1000);
+    snprintf(why, 128, "%s", film_why);
+    return -1;
+}
+
 static int turn(void) { const int t = turns; turns = -1; return t; }
 
 int main(int argc, char **argv) {
     if (argc < 4) return 2;
     fonts = argv[1];
-    int which = !strcmp(argv[2], "pair") ? SCREEN_PAIR : !strcmp(argv[2], "songs") ? SCREEN_SONGS : SCREEN_PLAYER;
+    int which = !strcmp(argv[2], "pair") ? SCREEN_PAIR : !strcmp(argv[2], "songs") ? SCREEN_SONGS : !strcmp(argv[2], "films") ? SCREEN_FILMS : SCREEN_PLAYER;
     const int place = !strcmp(argv[3], "left") ? PLACE_LEFT : !strcmp(argv[3], "right") ? PLACE_RIGHT : PLACE_BOTTOM;
+    const char *const movies[] = { argc > 4 ? argv[4] : "/nowhere" };
+    films_in(movies, 1);
     tg_ui_key(NULL, 0);
     while (which) which = screen_show(which, place, turn);
     puts("nothing shown");

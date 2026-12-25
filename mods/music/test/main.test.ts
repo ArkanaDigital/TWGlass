@@ -90,6 +90,14 @@ test("switched on again while it is still ending, it starts anew", async () => {
   assert.equal(here(), false);
 });
 
+test("a film is what Home names while one runs; its own process is this program too", async () => {
+  const { p, ended } = start("toggle", { TEST_USB: "1", TEST_FILM: "Night Drive" });
+  await says("tone=green", "value=Night Drive", "detail=Playing", "pill=music green -");
+  p.kill("SIGTERM");
+  assert.equal((await ended).code, 0);
+  assert.equal(execFileSync(BIN, ["film", "7", "5000000", "/card/a b.mp4"], { env: env({}) }).toString(), "film 7 5000000 /card/a b.mp4\n");
+});
+
 test("the player's edge is read each time it opens", async () => {
   mkdirSync(join(TMP, "data/tinkerglass/config"), { recursive: true });
   writeFileSync(join(TMP, "data/tinkerglass/config/music.conf"), "position=Right\n");

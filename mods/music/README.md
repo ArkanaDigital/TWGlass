@@ -1,13 +1,13 @@
 # Music (`music`)
 
-Music while you fly: the MP3 files on the goggles' SD card, played to Bluetooth earbuds and
-headphones of any make, or to headphones in the USB-C socket. Goggles 3 have no speaker.
+Music while you fly, films while you don't: the MP3 files and the films on the goggles' SD card, played to
+Bluetooth earbuds and headphones of any make, or to headphones in the USB-C socket. Goggles 3 have no speaker.
 
 Status: beta, Goggles 3 with 01.00.1600. Tried on the bench with one pair of goggles and AirPods Pro;
 **not flown with yet**, and no other make tried. What was measured and what is still open is in
 [docs/safety.md](../../docs/safety.md#validated-vs-not-yet-validated).
 
-## Use
+## Music
 
 1. Copy MP3 files into a folder named `Music` on the SD card. Folders inside it are read too (four deep,
    500 songs at most). A `Music` folder in the goggles' internal storage works the same way.
@@ -40,6 +40,51 @@ others, and on USB-C, the sound itself is made louder or softer.
 The charge of AirPods and Beats stands by their name: the lower of the two sides in the player, each side
 and the case in the pairing card.
 
+## Films
+
+[![A paused film with a subtitle, and the list of films, drawn on a PC over a made-up scene](../../docs/images/screenshots/goggles-films.jpg)](../../docs/images/screenshots/goggles-films.jpg)
+
+1. Copy films into a folder named `Movies` on the SD card or in the goggles' internal storage. Folders inside it are
+   read as with `Music`. A subtitle file goes beside its film and begins with the film's name (`Ridge.mkv`,
+   `Ridge.en.srt`); any name will do when the film is the only one in its folder.
+2. Leave your aircraft off and close Analog, HDZero and PC Display: they and a film need the same layer of the screen.
+3. More → TWGlass → Mods → Music → **Movies**. OK plays a film from where you left it, the stick to the right from
+   its start. A film you left within its first minute or its last moments starts anew.
+
+**Close the film before you switch your aircraft on.** What DJI's live view does when an aircraft connects during a
+film has not been tried.
+
+| Stick | During a film |
+|---|---|
+| OK | pauses, plays |
+| left, right | 10 s back or on. Held: a fast search, in larger steps the longer it is held |
+| up, down | volume. While paused, up goes to the choices |
+| BACK | puts the bar away, then closes the film. While paused, it closes the film at once |
+
+| Choice | |
+|---|---|
+| Subtitles | off, or any that came with the film |
+| Picture | the whole picture; wide, without black edges, which cuts off its sides or its top and foot; or stretched |
+| Sound timing | the sound up to half a second earlier or later, for headphones that lag |
+
+The choices are kept for the next film. The headphones' buttons pause, and jump 10 s. A film waits a moment for
+headphones that are being connected, runs without any, and pauses when they are taken away. The goggles stay on while
+a film runs. After ten minutes of pause it closes, because a still picture burns into the panels. If a film's
+process hangs, the player ends it after ten seconds and gives you the list back.
+
+| | Plays | Does not play |
+|---|---|---|
+| File | MP4, M4V, MOV, MKV | AVI, TS, WebM, MP4 in fragments |
+| Picture | H.264 with 8 bits, H.265 with 8 or 10, up to 4096 × 2304 | AV1, VP9, DivX and Xvid, H.264 with 10 bits |
+| Sound | AAC and MP3, 5.1 mixed to stereo | AC-3, E-AC-3, DTS, Opus, FLAC: the film runs without sound and says so |
+| Subtitles | `.srt` and `.vtt` beside the film; SRT, ASS and MP4 text inside it; Latin letters | PGS and VobSub (pictures), other scripts |
+
+This gives a film a sound it can play, and leaves its picture as it is:
+
+```sh
+ffmpeg -i film.mkv -map 0 -c copy -c:a aac -ac 2 film-aac.mkv
+```
+
 ## Before you fly with it
 
 - **Bluetooth is a 2.4 GHz radio next to the goggles' receiver.** O4 uses 2.4 and 5.8 GHz. What it costs in
@@ -57,11 +102,17 @@ and the case in the pairing card.
 - One pair of headphones at a time, and no list of pairings to delete one from.
 - No charge of other makes: they tell it on a kind of channel DJI's kernel does not have (RFCOMM).
 - It does not pause while you watch a recording on the goggles.
+- HDR films look pale, as their brightness is not converted, and a film shot upright lies on its side.
+- A film with several sound tracks plays the first one it can decode.
+- A film whose file has no index plays from its start to its end, without jumps.
 
 ## How it works
 
 `music` is one process that runs while Music is on. However often it is started, a later start hands its word
-(`show`, `pair`, `songs`, `toggle`, `stop`, `play`, `next`, `previous`) to the running one over a socket and ends.
+(`show`, `pair`, `songs`, `films`, `toggle`, `stop`, `play`, `next`, `previous`) to the running one over a socket and
+ends. A film is a process of its own (`music film`), because DJI's decoder library cannot let go of the decoder. It
+puts its sound into memory it shares with `music`, which plays it and tells how far it has been heard; the pictures go
+by that.
 
 | File | |
 |---|---|
@@ -71,7 +122,12 @@ and the case in the pairing card.
 | [bt_charge.c](src/bt_charge.c), [airpods.h](src/airpods.h) | the charge of AirPods and Beats, on a channel of their own. The [LibrePods](https://github.com/librepods-org/librepods/blob/main/docs/AAP%20Definitions.md) project describes its messages |
 | [usb.c](src/usb.c) | the USB-C socket, through DJI's `libaudioclient.so` |
 | [song.c](src/song.c), [mp3dec.h](src/mp3dec.h) | the list, the tags, the MP3 decoder ([dr_mp3](https://github.com/mackron/dr_libs)) and the conversion to the output's rate |
-| [player.c](src/player.c), [screen.c](src/screen.c) | what plays, and the three screens |
+| [player.c](src/player.c), [screen.c](src/screen.c), [films.c](src/films.c), [parts.c](src/parts.c) | what plays, its screens, the card with the films, and what all of them are drawn with |
+| [film.c](src/film.c), [film_notes.c](src/film_notes.c) | a film's screen and process; where each film was left, and the choices |
+| [film_play.c](src/film_play.c), [film_link.h](src/film_link.h) | a film from its file to the eye: reading, decoding, jumps, each picture at its time |
+| [film_file.c](src/film_file.c), [subtitles.c](src/subtitles.c) | MP4 and Matroska files, and the subtitles in and beside them |
+| [film_decoder.c](src/film_decoder.c), [film_sound.c](src/film_sound.c), [film_picture.c](src/film_picture.c) | H.264 and H.265 through DJI's `libduml_vcodec.so`, AAC through `libAACdec.so`, and a picture brought to the panel's size (the decoder makes larger ones smaller itself) |
+| [awake.c](awake.c) | runs in DJI's UI: holds its idle manager busy while a film runs |
 
 `/system` is not written to, and names and addresses of headphones do not go into the log
 (`run/music/music.log`) or the status on Home.
@@ -91,9 +147,9 @@ The hold is core.display's: a menu entry with `"key": "left_hold"` ([docs/mods.m
 ## Test
 
 ```sh
-node --import tsx --test mods/music/test/*.test.ts    # list, decoder, player, screens, program (the last on Linux)
+node --import tsx --test mods/music/test/*.test.ts    # lists, decoder, player, screens, films, program (the last on Linux)
 ./tg dev push music                                   # RAM install, gone after a reboot
-./tg dev open music.1                                 # the player; music.0 the switch, music.2 songs, music.3 pairing
+./tg dev open music.1                                 # the player; music.0 the switch, .2 songs, .3 films, .4 pairing
 ./tg dev shell cat /data/tinkerglass/run/music/music.log
 ```
 

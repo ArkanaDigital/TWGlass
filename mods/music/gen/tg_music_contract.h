@@ -10,6 +10,9 @@
 #define TG_MUSIC_SONGS_MAX 500
 #define TG_MUSIC_FOLDER_SD "/mnt/media_rw/sdcard0/Music"
 #define TG_MUSIC_FOLDER_INTERNAL "/mnt/media_rw/emulated/Music"
+#define TG_MUSIC_FILMS_SD "/mnt/media_rw/sdcard0/Movies"
+#define TG_MUSIC_FILMS_INTERNAL "/mnt/media_rw/emulated/Movies"
+#define TG_MUSIC_FILM_LOCK "film.lock"
 
 #define TG_BT_FOLDER "/tmp/tg-music"
 #define TG_BT_BUS "tg_music"

@@ -5,6 +5,11 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 ## Unreleased
 
+### Music 0.2.0
+
+- Films from the SD card's `Movies` folder: MP4 and MKV with H.264 or H.265, subtitles beside or inside them, three ways
+  to fill the screen, a fast search, and each film goes on where it was left ([README](mods/music/README.md#films)).
+
 ### Network 0.3.1
 
 - A network that could not be joined: the goggles say whether it was not found, its router does not let them in, or the
@@ -19,6 +24,7 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 - Manifest: `"key": "left_hold"` on one `menu` entry of a mod: the joystick held left on the home screen opens it.
 - The glyph `music` for `home` and `pills`, and `TG_ICON_MUSIC` in the UI toolkit.
 - UI toolkit: `tg_ui_held` tells the repeat of a held key from a press.
+- UI toolkit: `tg_ui_present_over` lays the canvas of a full-screen app over a moving picture and shows both at a given time.
 
 ### core.display 1.2.0
 

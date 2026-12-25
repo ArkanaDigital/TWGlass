@@ -2,7 +2,7 @@
 // drawn outside the popup, which the driver checks with every frame.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hostC } from "../../../host/testing.ts";
@@ -17,15 +17,17 @@ const TMP = tmpDir("music-screens-");
 const BIN = join(TMP, "screens"), SOUND = join(TMP, "sound");
 before(() => {
   execFileSync("cc", ["-O2", "-Wall", "-Wextra", "-Wno-unused-parameter", "-std=gnu11", "-DTG_HOST", "-I", join(HERE, "../gen"), "-I", join(ROOT, "device/sdk"),
-    "-I", join(ROOT, "device/runtime/common"), "-I", UI, "-o", BIN, join(HERE, "screen_driver.c"), join(HERE, "../src/screen.c"), join(UI, "draw.c"), "-lm"]);
+    "-I", join(ROOT, "device/runtime/common"), "-I", UI, "-o", BIN, join(HERE, "screen_driver.c"),
+    ...["screen", "parts", "films", "film_file", "film_notes", "subtitles", "song"].map((f) => join(HERE, `../src/${f}.c`)), join(UI, "draw.c"), "-lm"]);
   writeFileSync(SOUND, Buffer.from(Int16Array.from({ length: 44100 * 3 }, (_, i) => 12000 * Math.sin(i / 20) + 4000 * Math.sin(i / 3)).buffer));
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
 type Place = "bottom" | "left" | "right";
 const AT = { bottom: "open 370 872 1180 172", left: "open 48 250 344 580", right: "open 1528 250 344 580", card: "open 886 90 906 872" };
-function run(screen: "player" | "pair" | "songs", place: Place, ...script: string[]): string[] {
-  return execFileSync(BIN, [join(UI, "font"), screen, place], { input: script.join("\n") + "\n" }).toString().trimEnd().split("\n");
+const MOVIES = join(TMP, "movies");
+function run(screen: "player" | "pair" | "songs" | "films", place: Place, ...script: string[]): string[] {
+  return execFileSync(BIN, [join(UI, "font"), screen, place, MOVIES], { env: { ...process.env, TG_DATA_DIR: MOVIES }, input: script.join("\n") + "\n" }).toString().trimEnd().split("\n");
 }
 const ON = ["set phase 6", "set output 2", "set name Ann's AirPods Pro"];         // bt.h, player.h: connected, playing there
 
@@ -65,9 +67,21 @@ test("the songs: by one, by eight, as far as the ends; OK plays one and shows th
   assert.deepEqual(run("songs", "bottom", "set songs 0", "wait 500", "key DOWN", "key OK", "key BACK"), [AT.card, "close", "nothing shown"]);
 });
 
+test("the films: the one left last is chosen and goes on from there, RIGHT begins it anew; none is started that cannot be shown, or where it has no place", () => {
+  assert.deepEqual(run("films", "bottom", "wait 500", "key DOWN", "key OK", "key RIGHT", "wait 100", "key BACK"), [AT.card, "close", "nothing shown"], "without any");
+  mkdirSync(MOVIES);
+  for (const [as, from] of [["Alps.mp4", "film.mp4"], ["Night.Drive.mkv", "film.mkv"], ["Zenith.mp4", "long.mp4"]] as const) copyFileSync(join(HERE, "fixtures", from), join(MOVIES, as));
+  writeFileSync(join(MOVIES, "Broken.mp4"), "a text of more than twelve letters");
+  assert.deepEqual(run("films", "bottom", "wait 500", "key OK", "wait 500", "key BACK"), [AT.card, "close", "film Alps.mp4 from 0", AT.card, "close", "nothing shown"]);
+  writeFileSync(join(MOVIES, "films"), "0 0 \n200000 Zenith.mp4\n70000 Night.Drive.mkv\n");
+  assert.deepEqual(run("films", "bottom", "wait 500", "key OK", "wait 10", "key RIGHT", "wait 10", "key UP", "key OK", "wait 10", "key UP", "wait 500", "key OK", "key RIGHT", "key UP", "key RIGHT", "key OK", "key BACK"),
+    [AT.card, "close", "film Zenith.mp4 from 200000", AT.card, "close", "film Zenith.mp4 from 0", AT.card, "close", "film Night.Drive.mkv from 0",
+      AT.card, "close", "film Alps.mp4 from 0", AT.card, "close", "nothing shown"]);
+});
+
 test("another start of the program changes the screen at once", () => {
-  assert.deepEqual(run("player", "bottom", ...ON, "wait 500", "turn 3", "wait 100", "turn 2", "wait 100", "turn 0", "wait 100"),
-    [AT.bottom, "close", AT.card, "close", AT.card, "search 1", "search 0", "close", "nothing shown"]);
+  assert.deepEqual(run("player", "bottom", ...ON, "wait 500", "turn 3", "wait 100", "turn 4", "wait 100", "turn 2", "wait 100", "turn 0", "wait 100"),
+    [AT.bottom, "close", AT.card, "close", AT.card, "close", AT.card, "search 1", "search 0", "close", "nothing shown"]);
 });
 
 test("the longest texts stay inside, whatever is missing", () => {

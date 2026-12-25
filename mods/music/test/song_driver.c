@@ -10,7 +10,7 @@
 int main(int argc, char **argv) {
     if (argc > 2 && !strcmp(argv[1], "list")) {
         static songs_t s;
-        songs_scan(&s, (const char *const *)argv + 2, argc - 2);
+        songs_scan(&s, (const char *const *)argv + 2, argc - 2, SONG_ENDINGS);
         for (int i = 0; i < s.n; i++) {
             char name[SONG_TEXT];
             song_name(s.path[i], name, sizeof name);

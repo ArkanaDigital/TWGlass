@@ -14,6 +14,8 @@
 
 #define BLOCK 1024                  /* frames: a Bluetooth packet's worth */
 #define RING 32768                  /* what was sent last, for the picture of the sound; more than it is behind the ear */
+#define FILM_BLOCK 256              /* frames of a film taken at once */
+#define FILM_WAIT_S 8
 #define BACK_S 3                    /* "previous" this far into a song starts it anew */
 
 static struct {
@@ -26,6 +28,10 @@ static struct {
     songs_t list;
     int order[TG_MUSIC_SONGS_MAX], at, way;         /* way: 1 or -1, as the last step through the order went */
     player_view view;
+    film_link *film;
+    uint32_t part;                  /* of the film's sound, and the next frame of it */
+    int64_t read;
+    int in_film;                    /* the thread is at it */
     int16_t ring[RING];
     int64_t sent, sent_at;          /* frames, and when the last of them went out */
     int rate;
@@ -64,6 +70,9 @@ static void scale(int16_t *pcm, float from, float to) {
     }
 }
 
+/* ms on its way to the ear: what bt.c and usb.c send ahead, and a headset's own buffer (about that much again) */
+static int behind(int out) { return out == PLAYER_USB ? 50 : out == PLAYER_BT ? 300 : 0; }
+
 /* The headphones to play on: what is plugged in, else the headset. 0 while one is still being connected, -1: none. */
 static int find_output(int usb) {
     bt_view v;
@@ -99,6 +108,122 @@ static song_t *open_song(song_t *old, int *failed) {
     return s;
 }
 
+/* a film's next frames; few at a time, as it is told how far they have been taken */
+static int from_film(void *user, int16_t *pcm, int *hz) {
+    film_link *l = user;
+    const uint32_t part = atomic_load(&l->part);
+    if (part != p.part) {
+        p.part = part;
+        p.read = atomic_load(&l->start);
+    }
+    int64_t n = atomic_load(&l->wrote) - p.read;
+    if (n > FILM_BLOCK) n = FILM_BLOCK;
+    /* a film's process may go wrong in any way: whatever it says, nothing outside the ring is read */
+    for (int i = 0; i < n; i++) memcpy(pcm + 2 * i, l->ring[(uint64_t)(p.read + i) % FILM_RING], 4);
+    atomic_thread_fence(memory_order_acquire);
+    if (atomic_load(&l->part) != part) n = 0;           /* a jump meanwhile, and they may have been written over */
+    if (n > 0) p.read += n;
+    const int rate = atomic_load(&l->rate);
+    *hz = rate < 8000 || rate > 96000 ? USB_RATE : rate;
+    return n > 0 ? (int)n : 0;
+}
+
+/* what the film's screen asks for and shows of the headphones; out: those it was heard on last */
+static bt_view film_turn(film_link *l, int out) {
+    bt_view v;
+    char name[sizeof l->name];
+    const int louder = atomic_exchange(&l->louder, 0);
+    player_view now;
+    player_look(&now);
+    if (louder) player_volume(now.volume + louder);
+    bt_look(&v);
+    const int bt = out != PLAYER_USB && v.phase == BT_CONNECTED;
+    snprintf(name, sizeof name, "%s", out == PLAYER_USB ? "USB-C" : bt ? v.name : "");
+    if (strcmp(name, l->name)) memcpy(l->name, name, sizeof name);
+    atomic_store(&l->volume, now.volume);
+    atomic_store(&l->charge, bt ? bt_charge(&v) : 0);
+    if (out != PLAYER_BT) v.volume = -1;
+    return v;
+}
+
+/* With the lock held: the sound of a film until it ends, on the headphones there are. Without any it is taken as fast
+ * as it would be heard, for the picture goes by it, and every second a headset is looked for. */
+static void film(int16_t *pcm) {
+    film_link *l = p.film;
+    int rate = USB_RATE, out = PLAYER_NOWHERE, last = out;      /* last: while it is paused, too */
+    song_t *s = song_from(from_film, l, rate);
+    int64_t look = 0, begun = 0, taken = 0;
+    float gain = 0;
+    int waited = 0;
+    if (!s) {                       /* no memory now: the film stands until there is some */
+        unlock();
+        usleep(100000);
+        lock();
+        return;
+    }
+    p.in_film = 1;
+    p.part = atomic_load(&l->part) - 1;
+    while (p.film == l && !p.stop) {
+        const int volume = p.view.volume;
+        unlock();
+        const bt_view v = film_turn(l, last);
+        const int64_t now = tgc_mono_ms();
+        const int playing = atomic_load(&l->state) == FILM_PLAYING;
+        if (!playing && gain == 0) {
+            if (out == PLAYER_USB) usb_close();
+            out = PLAYER_NOWHERE;
+            look = 0;
+            usleep(5000);
+            lock();
+            continue;
+        }
+        if (!out && now >= look) {
+            const int found = find_output(!look);
+            last = out = found > 0 ? found : PLAYER_NOWHERE;
+            look = now + 1000;
+            /* one that is on its way as the film begins is waited for; later on it goes without */
+            atomic_store(&l->waits, !found && waited < FILM_WAIT_S);
+            if (l->waits) {
+                waited++;
+                usleep(1000000);
+                lock();
+                continue;
+            }
+            waited = FILM_WAIT_S;
+        }
+        const float to = !playing ? 0 : v.volume >= 0 ? 1 : curve(volume);
+        song_rate(s, rate = out == PLAYER_BT ? bt_rate() : USB_RATE);
+        const int n = song_read(s, pcm, BLOCK);
+        memset(pcm + 2 * n, 0, sizeof *pcm * 2 * (size_t)(BLOCK - n));
+        scale(pcm, gain, to);
+        gain = to;
+        int lost = 0;
+        if (out) lost = (out == PLAYER_USB ? usb_write(pcm, BLOCK) : bt_write(pcm, BLOCK)) < 0;
+        else {
+            if (now - begun - taken * 1000 / rate > 100) { begun = now; taken = 0; }
+            taken += BLOCK;
+            const int64_t due = begun + taken * 1000 / rate;
+            if (due > now) usleep((useconds_t)(due - now) * 1000);
+        }
+        /* none after silence: what was sent last is then heard to its end */
+        if (n) film_put_stamp(l, (film_stamp){ p.part, p.read, tgc_mono_ms(), behind(out) });
+        if (lost) {                 /* taken off, or its case is closed: the film waits */
+            if (out == PLAYER_USB) usb_close();
+            last = out = PLAYER_NOWHERE;
+            gain = 0;
+            look = 0;
+            atomic_store(&l->state, FILM_PAUSED);
+        }
+        lock();
+        p.view.output = out;
+    }
+    if (out == PLAYER_USB) usb_close();
+    p.view.output = PLAYER_NOWHERE;
+    p.in_film = 0;
+    song_close(s);
+    pthread_cond_broadcast(&p.wake);
+}
+
 static void *work(void *arg) {
     (void)arg;
     static int16_t pcm[2 * BLOCK];
@@ -116,7 +241,8 @@ static void *work(void *arg) {
             if (out == PLAYER_USB) usb_close();
             p.view.output = out = PLAYER_NOWHERE;
             waited = 0;
-            pthread_cond_wait(&p.wake, &p.mu);
+            if (p.film) film(pcm);
+            else pthread_cond_wait(&p.wake, &p.mu);
             continue;
         }
         if (!song) {                /* none could be read the last time; the card may be back */
@@ -174,7 +300,7 @@ static void *work(void *arg) {
 
 int player_scan(int shuffle) {
     songs_t found = { .n = 0 };
-    const int n = songs_scan(&found, p.folder, p.folders);
+    const int n = songs_scan(&found, p.folder, p.folders, SONG_ENDINGS);
     lock();
     int same = n == p.list.n && shuffle == p.shuffle;
     for (int i = 0; same && i < n; i++) same = !strcmp(found.path[i], p.list.path[i]);
@@ -238,12 +364,23 @@ void player_look(player_view *v) {
     lock();
     if (bt.volume >= 0 && p.view.output != PLAYER_USB) p.view.volume = bt.volume;
     *v = p.view;
+    if (p.film) v->playing = atomic_load(&p.film->state) == FILM_PLAYING;
+    unlock();
+}
+
+void player_film(film_link *l) {
+    lock();
+    p.film = l;
+    if (l) p.view.playing = 0;
+    pthread_cond_broadcast(&p.wake);
+    while (!l && p.in_film) pthread_cond_wait(&p.wake, &p.mu);
     unlock();
 }
 
 void player_play(int on) {
     lock();
-    p.view.playing = on && p.list.n;
+    if (p.film) atomic_store(&p.film->state, on ? FILM_PLAYING : FILM_PAUSED);
+    p.view.playing = on && p.list.n && !p.film;
     p.view.why[0] = 0;
     pthread_cond_signal(&p.wake);
     unlock();
@@ -251,8 +388,8 @@ void player_play(int on) {
 
 void player_skip(int by) {
     lock();
-    if (by < 0 && p.view.position > BACK_S) by = 0;
-    go(by);
+    if (p.film) atomic_fetch_add(&p.film->skips, by);
+    else go(by < 0 && p.view.position > BACK_S ? 0 : by);
     unlock();
 }
 
@@ -284,9 +421,7 @@ void player_name(int song, char *out, size_t n) {
 
 int player_heard(int16_t *out, int n) {
     lock();
-    /* on its way to the ear: what bt.c and usb.c send ahead, and a headset's own buffer (about that much again) */
-    const int64_t behind = p.rate * (p.view.output == PLAYER_USB ? 50 : 300) / 1000;
-    const int64_t end = p.sent + (tgc_mono_ms() - p.sent_at) * p.rate / 1000 - behind;
+    const int64_t end = p.sent + (tgc_mono_ms() - p.sent_at - behind(p.view.output)) * p.rate / 1000;
     for (int i = 0; i < n; i++) {
         const int64_t k = end - n + i;
         out[i] = k >= 0 && k < p.sent && k >= p.sent - RING ? p.ring[k % RING] : 0;

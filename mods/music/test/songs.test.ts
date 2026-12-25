@@ -48,7 +48,7 @@ const lines = (bin: string, ...args: string[]) => execFileSync(bin, args).toStri
 
 test("the list: every MP3 below the folder by name, numbers by value, without what a Mac leaves beside them", () => {
   const dir = folder({ "10 last.mp3": "", "9 b.MP3": "", "9 A.mp3": "", "notes.txt": "", "._9 A.mp3": "", "Album/2 Café.mp3": "", "Album/1.mp3": "", "النجم.mp3": "" });
-  assert.deepEqual(lines(SONG, "list", dir, join(dir, "missing")), ["9 A", "9 b", "10 last", "1", "2 Cafe", "Song without a Latin name"]);
+  assert.deepEqual(lines(SONG, "list", dir, join(dir, "missing")), ["9 A", "9 b", "10 last", "1", "2 Cafe", "No Latin name"]);
 });
 
 test("title and artist from ID3 2.2, 2.3 and 2.4; one the goggles' font cannot show gives way to the file's name", () => {
@@ -140,6 +140,28 @@ test("songs that cannot be read are passed over in either direction; with none a
     .slice(2).map((l) => l.split(" ")[2]), ["2/3", "0/3"]);
   assert.match(lines(PLAYER, folder({ "a.mp3": "", "b.mp3": "" }), "40", BT, "scan=0", "play", "see=:")[1], /^quiet - .*: No song can be read\. Is the SD card in\?$/);
   assert.match(lines(PLAYER, folder({}), "40", BT, "scan=0", "play", "look")[1], /^quiet - 0\/0 \|/);
+});
+
+test("a film's sound: at the headphones' pace, or at its own without any; a jump leaves the rest out; the songs wait", () => {
+  const run = (...steps: string[]) => lines(PLAYER, three(), "50", "scan=0", ...steps).slice(1);
+  const [, waits, loud, taken, again] = run(BT, "play", "see=plays bt", "film=1", "see=quiet -", "put=1300", "state=1", "hear=.4", "peak", "state=0", "rest=50", "taken",
+    "film=0", "play", "see=plays bt");
+  assert.match(waits!, /^quiet - /);
+  assert.ok(Math.abs(Number(loud) / 10000 - 1 / 8) < .01, loud);
+  const [part, ms, behind, state] = taken!.split(" ").map(Number);
+  assert.ok(part === 0 && ms! > 400 && ms! < 900 && behind === 300 && state === 0, taken);
+  assert.match(again!, /^plays bt /);
+  // nobody hears it: 300 ms take 300 ms, then what is left of 1300 is jumped over; a headset comes, and goes
+  const [alone, jumped, found, gone, end] = run("film=1", "put=1300", "state=1", "rest=300", "taken", "jump", "put=100", "rest=400", "taken", BT, "see=plays bt",
+    "put=1000", GONE, "see=quiet -", "taken");
+  assert.ok(Math.abs(Number(alone!.split(" ")[1]) - 300) < 120, alone);
+  assert.equal(jumped, "1 1400 0 1");
+  assert.match(found!, /^plays bt /);
+  assert.match(gone!, /^quiet - /);
+  assert.match(end!, /^1 \d+ 300 0$/, "it pauses the film");
+  // the stick sets the headphones' volume from the film's screen, and their buttons go to the film
+  assert.deepEqual(run("film=1", BT, "state=1", "louder=15", "next", "next", "previous", "rest=60", "link", "pause", "look")
+    .map((l) => l.replace(/ .*\|.*/, "")), ["65 0 1 ", "quiet"]);
 });
 
 test("the picture of the sound shows what has reached the ear, and nothing once it is quiet", () => {
