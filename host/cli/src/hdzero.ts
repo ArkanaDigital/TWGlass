@@ -122,6 +122,12 @@ function prepareCpuTracking(view: string) {
   patch(fe, turn, turn.replace("double b)", "double b, float level)").replace("(double)ca, ci = (double)sa", "(double)ca * level, ci = (double)sa * level"));
   patch(fe, "lo, in->A + in->B * B0, in->B);\n    bp +=", "lo, in->A + in->B * B0, in->B, in->level);\n    bp +=");
   patch(fe, "in->A + in->B * (B0 + lo), in->B);", "in->A + in->B * (B0 + lo), in->B, in->level);");
+  // The transmitter puts symbols of another kind between those of the picture. One of the
+  // picture's taken for such shifts all that follows: a picture broken down to its bottom edge.
+  // In a fade the points still keep off the axes, where the others have theirs.
+  patch(fe, "    if (c.axes < SK_AXES_QAM) return 1;", "    if (c.axes < 0.1f) return 1;");
+  // The DSP's symbols come without that share: at the line, the rules after it decide as before.
+  patch(fe, "const shares_t sh = { inner, 0.0f };", "const shares_t sh = { inner, 0.1f };");
 
   // Average the channel over 16 symbols, renewed every fourth, and anchor its
   // signs to the continual pilots of the symbol being equalized. Two symbols

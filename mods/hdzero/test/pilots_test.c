@@ -71,10 +71,28 @@ static void check_mode(void) {
     assert(vm_mode(&vm) == &HDZ_MODE_540P60);
 }
 
+static float own_share(const void *share) { return *(const float *)share; }
+
+// Which symbols carry the picture. In a fade its points still keep off the axes, but lie as far
+// inside and as loud as those of the symbols the transmitter puts between them.
+static void check_kinds(void) {
+    came_t came[8];
+    sym_kinds_t kinds = { .came = came, .came_n = 8 };
+    float share = 0.1f;
+    sk_reset(&kinds);
+    for (uint64_t s = 0; s < 5; ++s) sk_came(&kinds, s, s == 2 ? 1.2f : 1);
+#define TAKEN(inner, axes) sk_picture_cells(&kinds, 2, (shares_t){ inner, axes }, PLACE_INSIDE, own_share, &share)
+    assert(TAKEN(0.26f, -0.9f) && TAKEN(0.1f, 0.05f));
+    assert(!TAKEN(0, 0.98f) && !TAKEN(0.1f, 0.5f));
+    assert(!TAKEN(0.1f, 0.1f));     // from the DSP, which measures no share on the axes
+#undef TAKEN
+}
+
 int main(void) {
     layout_init();
     check_notch();
     check_mode();
+    check_kinds();
     for (int sign = -1; sign <= 1; sign += 2) {
         check(sign * 0.35, 0, 1);
         check(sign * 0.35, 1, 1);
