@@ -8,8 +8,8 @@
  * peek <file>...            lengths alone
  * text <file> <ms>...       its subtitles at these times: of an .srt, or of a film's first text track
  * beside <film>             the subtitle files that belong to it
- * fit <w> <h> <shape w> <shape h> <how>   a picture that grows lighter evenly, laid on the panel: where it lies there and
- *                           whether it is true to that, but for its outermost lines
+ * fit <w> <h> <shape w> <shape h> <how> <turn>   a picture that grows lighter evenly, laid on the panel from the way it is
+ *                           stored: where it lies there and whether it is true to that, but for its outermost lines
  * harm <file> <seed> <n>    n times a copy with some bytes changed or cut off: nothing may break */
 #include <math.h>
 #include <stdio.h>
@@ -74,19 +74,22 @@ static int harm(const char *path, unsigned seed, int times) {
 
 static double lighter(double x, double y) { return 24 + 110 * x + 90 * y; }     /* 0..1 across and down */
 
-static int fit(int w, int h, double shape, int how) {
-    const int stride = (w + 255) & ~255;
+static int fit(int w, int h, double shape, int how, int turn) {
+    const int lies = turn & 1, stored_w = lies ? h : w, stored_h = lies ? w : h, stride = (stored_w + 255) & ~255;
     const double panel = (double)PANEL_W / PANEL_H, wide = how == FILM_WIDE && shape > panel ? panel / shape : 1,
                  high = how == FILM_WIDE && shape < panel ? shape / panel : 1;      /* the part of it that is seen */
     static uint8_t out[PANEL_H * 3 / 2][PANEL_W];
-    uint8_t *in = malloc((size_t)stride * (size_t)h * 3 / 2);
+    uint8_t *in = malloc((size_t)stride * (size_t)stored_h * 3 / 2);
     double off = 0;
     int left = PANEL_W, right = 0, top = PANEL_H, foot = 0;
     for (int c = 0; c < 2; c++)
-        for (int y = 0; y < h >> c; y++)
-            for (int x = 0; x < w; x++)
-                in[(c * h + y) * stride + x] = (uint8_t)(lighter(((x >> c) + .5) / (w >> c), (y + .5) / (h >> c)) + .5);
-    const film_picture p = { in, in + (size_t)stride * (size_t)h, w, h, stride };
+        for (int y = 0; y < stored_h >> c; y++)
+            for (int x = 0; x < stored_w; x++) {
+                const double u = ((x >> c) + .5) / (stored_w >> c), v = (y + .5) / (stored_h >> c);
+                const double to_right[4] = { u, 1 - v, 1 - u, v }, down[4] = { v, u, 1 - v, 1 - u };
+                in[(c * stored_h + y) * stride + x] = (uint8_t)(lighter(to_right[turn], down[turn]) + .5);
+            }
+    const film_picture p = { in, in + (size_t)stride * (size_t)stored_h, stored_w, stored_h, stride, turn };
     for (int y = 0; y < PANEL_H; y += 8) film_picture_rows(&p, y, 8, out[y], out[PANEL_H + y / 2], PANEL_W);
     for (int y = 0; y < PANEL_H; y++)
         for (int x = 0; x < PANEL_W; x++) {
@@ -117,7 +120,7 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(argv[1], "fit")) {
         film_picture_fit(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), atoi(argv[5]), atoi(argv[6]));
-        return fit(atoi(argv[2]), atoi(argv[3]), atof(argv[4]) / atof(argv[5]), atoi(argv[6]));
+        return fit(atoi(argv[2]), atoi(argv[3]), atof(argv[4]) / atof(argv[5]), atoi(argv[6]), atoi(argv[7]));
     }
     if (!strcmp(argv[1], "beside")) {
         subtitle_file list[SUBTITLE_FILES];
@@ -159,7 +162,7 @@ int main(int argc, char **argv) {
         int w = 0, h = 0, got = 0, more;
         while ((more = film_next(f, &p)) > 0 && t[p.track].kind != TRACK_VIDEO) { }
         if (more > 0) got = film_size(t[p.track].codec, p.data, p.size, &w, &h, &none);
-        if (got > 0) printf("%dx%d of %dx%d\n", w, h, t[p.track].w, t[p.track].h);
+        if (got > 0) printf("%dx%d of %dx%d turned %d\n", w, h, t[p.track].w, t[p.track].h, t[p.track].turn);
         else puts(none);
     } else if (!strcmp(argv[1], "sound")) {
         FILE *out = fopen(argv[3], "wb");

@@ -76,7 +76,7 @@ static struct {
     film_habits habits;
     choice choices[FILM_TRACKS + SUBTITLE_FILES];
     int n, chosen;                  /* -1: no subtitles */
-    int fills;                      /* it has the panel's shape: there is no other way to lay it */
+    int fills, upright;             /* it has the panel's shape, or is higher than wide: there is only one way to lay it */
     int row;
     press pressed;
     int64_t used, volume_at, say_until, asked, noted;
@@ -200,7 +200,7 @@ static void look_now(look *l, int64_t now) {
     }
     const int late = f.habits.late, volume = atomic_load(&f.link->volume);
     snprintf(l->value[R_SUBTITLES], sizeof l->value[0], "%s", !f.n ? "None with this film" : f.chosen < 0 ? "Off" : f.choices[f.chosen].name);
-    snprintf(l->value[R_PICTURE], sizeof l->value[0], "%s", f.fills ? "Fills the screen" : lies[f.habits.picture]);
+    snprintf(l->value[R_PICTURE], sizeof l->value[0], "%s", f.fills ? "Fills the screen" : lies[f.upright ? FILM_WHOLE : f.habits.picture]);
     if (late) snprintf(l->value[R_SOUND], sizeof l->value[0], "0.%02d s %s", abs(late) / 10, late > 0 ? "earlier" : "later");
     else snprintf(l->value[R_SOUND], sizeof l->value[0], "As it is");
     l->stick = f.row ? (dial){ G_UP, G_DOWN, G_LEFT, G_RIGHT, 0, volume, 0 }
@@ -244,7 +244,8 @@ static void lay(void) {
     int w, h, shape_w, shape_h;
     play_size(&w, &h, &shape_w, &shape_h);
     f.fills = abs(shape_w * 9 - shape_h * 16) * 100 < shape_h * 16;
-    film_picture_fit(w, h, shape_w, shape_h, f.habits.picture);
+    f.upright = shape_h > shape_w;
+    film_picture_fit(w, h, shape_w, shape_h, f.upright ? FILM_WHOLE : f.habits.picture);
 }
 
 static void subtitles_choose(int which) {
@@ -280,7 +281,7 @@ static void change(int by) {
     if (f.row == R_SUBTITLES && f.n) {
         subtitles_choose((f.chosen + 1 + by + f.n + 1) % (f.n + 1) - 1);
         snprintf(f.habits.subtitles, sizeof f.habits.subtitles, "%s", f.chosen < 0 ? "Off" : f.choices[f.chosen].name);
-    } else if (f.row == R_PICTURE && !f.fills) {
+    } else if (f.row == R_PICTURE && !f.fills && !f.upright) {
         f.habits.picture = (f.habits.picture + by + 3) % 3;
         lay();
     } else if (f.row == R_SOUND && abs(f.habits.late - by * 50) <= 500) {

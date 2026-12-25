@@ -9,6 +9,7 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 - Films from an iPhone or an Android phone, sent by its browser over Wi-Fi while they play, with the Network mod
   ([README](mods/music/README.md#from-a-phone)).
+- A film that a phone stored lying or upside down is shown the way it was held.
 
 ### Music 0.3.0
 

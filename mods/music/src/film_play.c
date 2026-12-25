@@ -421,7 +421,7 @@ int play_open(const char *path, int64_t at, film_link *link, const char **why) {
     }
     *why = "This film has no pictures.";
     do if (film_next(w.f, &p) <= 0) return -1; while (p.track != video);
-    if (decoder_open(track[video].codec, p.data, p.size, why) < 0) return -1;
+    if (decoder_open(track[video].codec, p.data, p.size, track[video].turn, why) < 0) return -1;
     film_shape(w.f, bars, PLAY_BARS);
     if ((fixed = film_seek(w.f, 0, 0) < 0)) {           /* from its start then, where only opening it leads */
         film_close(w.f);

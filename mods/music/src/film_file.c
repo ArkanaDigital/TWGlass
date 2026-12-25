@@ -286,6 +286,12 @@ static void mp4_video(track *t, table e, table tkhd) {
     if (tkhd.n >= 84 && b16(tkhd.p + tkhd.n - 8) && b16(tkhd.p + tkhd.n - 4)) {
         t->t.w = (int)b16(tkhd.p + tkhd.n - 8);
         t->t.h = (int)b16(tkhd.p + tkhd.n - 4);
+        /* from its matrix, how far down x and y lead. Whether they lead left or right as well does not matter: a picture
+         * that is stored mirrored is shown so, but upright. */
+        const uint8_t *m = tkhd.p + tkhd.n - 44;
+        const int32_t x = (int32_t)b32(m + 4), y = (int32_t)b32(m + 16);
+        t->t.turn = x > 0 ? 1 : x < 0 ? 3 : y < 0 ? 2 : 0;
+        if (t->t.turn & 1) { const int w = t->t.w; t->t.w = t->t.h; t->t.h = w; }
     }
     if (!h264 && !h265) return;
     t->t.codec = h265 ? CODEC_H265 : CODEC_H264;
