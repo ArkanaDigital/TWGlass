@@ -1,0 +1,43 @@
+{
+  "schema": 3,
+  "sdk": "^1.2.0",
+  "id": "music",
+  "name": "Music",
+  "version": "0.1.0",
+  "summary": "Plays the MP3 files on your SD card to Bluetooth or USB-C headphones, also in flight.",
+  "description": "Goggles 3 have no speaker, so the sound goes to Bluetooth earbuds and headphones of any make, or to headphones in the USB-C socket. Copy MP3 files into the Music folder of the SD card. Pair headphones in TWGlass → Mods → Music. Hold the stick left on the home screen or over the live picture and the player opens at the bottom, left or right edge: the stick then plays, pauses, skips and sets the volume, and the player closes by itself while the music goes on. Bluetooth uses 2.4 GHz, as O4 can: its effect on the video link has not been measured.",
+  "authors": [{ "name": "ArkanaDigital" }],
+  "license": "AGPL-3.0-or-later",
+  "links": { "source": "https://github.com/ArkanaDigital/TWGlass/tree/main/mods/music" },
+  "platforms": { "zv902": "1.0.1600" },
+  "requires": { "core.display": "^1.2.0" },
+  "default": false,
+  "maturity": "beta",
+  "capabilities": [
+    "starts the goggles' own Bluetooth chip and services for headphones (with corrections, in a copy in RAM); they stay loaded until power-off, the radio only while Music is on",
+    "plays to USB-C headphones through DJI's audio service",
+    "a process of its own while Music is on, and an MP3 decoder in it",
+    "holding the stick left on the home screen or in flight opens the player"
+  ],
+  "build": { "bins": { "music": { "src": ["src/*.c"], "use": ["ui"] } } },
+  "menu": [
+    { "label": "Music", "subtitle": "Plays the Music folder of the SD card",
+      "run": "music", "args": ["toggle"], "priority": 270, "kind": "toggle", "state": "music/music.pid" },
+    { "label": "Music player", "page_label": "Player", "subtitle": "Or hold the stick left, also in flight",
+      "run": "music", "args": ["show"], "priority": 271, "key": "left_hold" },
+    { "label": "Songs", "subtitle": "Choose what plays", "run": "music", "args": ["songs"], "priority": 272 },
+    { "label": "Pair headphones", "subtitle": "Bluetooth earbuds and headphones of any make",
+      "run": "music", "args": ["pair"], "priority": 273 }
+  ],
+  "config": {
+    "position": { "type": "enum", "label": "Player position", "default": "Bottom", "options": ["Bottom", "Left", "Right"], "live": true, "help": "The edge of the picture the player opens at." },
+    "shuffle": { "type": "bool", "label": "Shuffle", "default": false, "live": true, "help": "Off: by file name." },
+    "volume": { "type": "int", "label": "Volume at start", "default": 40, "min": 0, "max": 100, "step": 5, "unit": "%", "live": true, "help": "Each time Music is switched on. The stick changes it from there." }
+  },
+  "home": {
+    "order": 40, "glyph": "music", "idle": "Off", "hint": "Switch it on, or hold the stick left", "card": true,
+    "footer": "Music", "pills": ["music"],
+    "logs": [{ "label": "Music", "file": "music.log" }]
+  },
+  "page": { "status": true }
+}
