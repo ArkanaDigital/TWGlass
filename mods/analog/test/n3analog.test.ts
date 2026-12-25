@@ -146,6 +146,31 @@ test("N3 Analog RAM install stages, verifies, tunes, returns to DJI and removes"
   assert.match(readFileSync(join(fake.dir, "proc/mounts"), "utf8"), /\sro[,\s]/);
 });
 
+test("N3 Analog opens /data/local/tmp where Android's label shuts the ADB shell out", async t => {
+  const fake = makeFake();
+  t.after(() => rmSync(fake.dir, { recursive: true, force: true }));
+  const gate = { stock: md5Hex(readFileSync(join(fake.dir, cfg.gps.slice(1)))), patched: "unused" };
+  const manifest = testManifest();
+  const relabels = () => fake.rootCommands.filter(c => c.includes("chcon")).length;
+  fake.sealed = true;
+  assert.equal((await inspectAnalog(fake, manifest, gate)).installState, "missing");
+  assert.equal(relabels(), 0, "looking at goggles without the receiver changes nothing");
+  await installAnalog(fake, manifest, {
+    mode: "ram", launch: false, root: fake.root, stopWaitMs: 0, fetchBytes: async e => fake.bundle[e.path],
+  });
+  assert.equal(relabels(), 1);
+  assert.equal(existsSync(join(fake.dir, cfg.stateDir.slice(1), cfg.launch)), true);
+  assert.ok(fake.rootCommands.every(c => new TextEncoder().encode(`foo;${c}`).length <= 254));
+
+  // relabelled again at a later boot: the installed receiver's status is read all the same
+  writeFileSync(join(fake.dir, cfg.status.slice(1)), "die=Stock-O4-Digital\nlink=0\nversion=9.2.0\n");
+  fake.sealed = true;
+  assert.equal((await inspectAnalog(fake, manifest, gate)).running, true);
+  fake.sealed = true;
+  await removeAnalog(fake, manifest, { root: fake.root, settleMs: 0, gate });
+  assert.equal(existsSync(join(fake.dir, cfg.stateDir.slice(1))), false);
+});
+
 test("N3 Analog refuses another model, build, ABI and checksum before writing files", async () => {
   for (const change of [
     { identity: ["zv902", "zv902", "29024", "arm64-v8a", "01.00.0900", "", ""] },
@@ -399,6 +424,8 @@ function makeFake(identity = ["e3t_zv300", "zv300", "29024", "arm64-v8a", "01.00
   const fake = {
     dir: root, pushes, rootCommands,
     running: false,
+    /** /data/local/tmp under Android's own label: the ADB shell gets nothing there until the handler relabels it */
+    sealed: false,
     bundle: Object.fromEntries(testManifest().entries.map((e) => [e.path, new TextEncoder().encode(e.data)])),
     async push(path: string, data: Uint8Array) {
       pushes.push(path);
@@ -410,6 +437,9 @@ function makeFake(identity = ["e3t_zv300", "zv300", "29024", "arm64-v8a", "01.00
       return new Uint8Array(readFileSync(local(path)));
     },
     async sh(cmd: string) {
+      if (fake.sealed && cmd.includes("/data/local/tmp") && !cmd.startsWith("sha256sum "))
+        return cmd.startsWith("if test") ? { code: 0, out: "" }
+          : { code: 1, out: cmd.endsWith("2>/dev/null") ? "" : "mkdir: '/data/local/tmp/odji': Permission denied" };
       if (cmd.startsWith("getprop")) return { code: 0, out: identity.join("\n") };
       if (cmd === "mount -o remount,rw /vendor") { mount(true); return { code: 0, out: "" }; }
       if (cmd === "mount -o remount,ro /vendor") { mount(false); return { code: 0, out: "" }; }
@@ -457,6 +487,10 @@ function makeFake(identity = ["e3t_zv300", "zv300", "29024", "arm64-v8a", "01.00
       rootCommands.push(cmd);
       if (cmd.startsWith("(sh ")) return "ran";
       if (cmd === "sync") return "ran";
+      if (cmd.includes("chcon ")) {   // the last command's result is the handler's answer
+        if (cmd.endsWith("chcon u:object_r:system_data_file:s0 /data/local/tmp")) fake.sealed = false;
+        return "ran";
+      }
       const mapped = local(cmd);
       const r = spawnSync("sh", ["-c", mapped], { encoding: "utf8" });
       return r.status === 0 ? "ran" : "failed";

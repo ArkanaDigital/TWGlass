@@ -1371,6 +1371,12 @@ The receiver writes the following on the N3, only for firmware `01.00.0900` (bui
   memory under `/data/local/tmp/o/`, and a staging directory under `/data/dji/` removed after the
   install. The Sparrow2 radio firmware/hook and channel table live in the radio's RAM only, so a
   power-cycle restores the stock radio and boot; the `/vendor` runtime files stay until **Remove**.
+- On some units `/data/local/tmp` carries Android's own label, `shell_data_file`. The enforcing policy gives the
+  root shell (`su`) nothing there, and an install stopped at `mkdir: '/data/local/tmp/odji': Permission denied`
+  (reported from one N3, 2026-12-25). The installer then has the log-export handler relabel that folder and our two
+  below it to `system_data_file`, the label they have where our own install made them. Nothing else in the folder is
+  touched, and **Remove** leaves the label. The denial and the relabel were reproduced on a Goggles 3 in a folder of
+  its own (kernel log, 2026-12-25); not yet validated on an N3.
 - Start at power-on adds `/vendor/b.so`, `/vendor/odji_boot.sh` and replaces
   `/vendor/lib64/gps.default.so` with a 14-byte `DT_NEEDED` patch (`/vendor/b.so`), accepted only
   when the stock file matches MD5 `3d16501de7a4ed0d7232eb4611dccd03` (patched
