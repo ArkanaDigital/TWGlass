@@ -40,6 +40,7 @@
 #include "tg_radio.h"
 #include "tg_status.h"
 
+#include "agc.h"
 #include "cpu_radio.h"
 #include "hdz_blocks.h"
 #include "hdz_channels.h"
@@ -1187,7 +1188,9 @@ static int run_live(int freq_mhz, int band_sel, int gain_db, int show_osd, const
         if (pthread_create(&fe_th, NULL, fe_worker_fn, &wk) != 0) goto stop_workers;
         fe_started = 1;
 
-        uint64_t last_ui = 0, last_log = now_us(), last_agc = now_us(), last_hud = last_agc;
+        uint64_t last_ui = 0, last_log = now_us(), last_hud = last_log;
+        hdz_agc_t agc = { .at = last_log };
+        int locked = 0;
         uint32_t last_peak = 0, usb_frames = 0, prev_usb = 0;
         int checked_start = 0;
         write_home_status("amber", "Searching", detail, "Search", 0);
@@ -1311,45 +1314,24 @@ static int run_live(int freq_mhz, int band_sel, int gain_db, int show_osd, const
                 wk.drops++;
             }
 
-            /* Periodic HUD snapshot (150 ms) and decoupled AGC (150 ms search / 1500 ms locked, 100 ms emergency clip). */
-            hdz_status_t ast;
-            int have_ast = 0;
             if (now - last_hud >= 150000u) {
                 last_hud = now;
+                hdz_status_t ast;
                 hdz_frontend_status(fe, &ast);
-                have_ast = 1;
                 radio_stats_t hrst;
                 radio_stats(&hrst);
                 for (int a = 0; a < 4; a++) __atomic_store_n(&g_hud_ant_pwr[a], hrst.ant_pwr[a], __ATOMIC_RELAXED);
                 hud_update_state(last_peak, cur_gain, ant, ast.locked, ast.evm_db, ch_idx);
-            }
-            if (!have_ast && ((last_peak >= 1850u && now - last_agc >= 100000u) || now - last_agc >= 150000u)) {
-                hdz_frontend_status(fe, &ast);
-                have_ast = 1;
-            }
-            if (have_ast) {
-                const int locked = ast.locked;
+                locked = ast.locked;
                 if (locked) locked_us = now;
                 else {
                     const uint64_t last = __atomic_load_n(&lctx.last_frame_us, __ATOMIC_ACQUIRE);
                     again = hdz_retry_after_loss(auto_band, now, locked_us, last);
                     if (again) break;
                 }
-                const uint64_t agc_period = locked ? 1500000u : 150000u;
-                if ((last_peak >= 1850u && now - last_agc >= 100000u) || now - last_agc >= agc_period) {
-                    last_agc = now;
-                    int ng = cur_gain;
-                    if (last_peak >= 1850u && cur_gain > RADIO_GAIN_MIN)
-                        ng = cur_gain - 9;
-                    else if (last_peak > (locked ? 1550u : 1200u) && cur_gain > RADIO_GAIN_MIN)
-                        ng = cur_gain - 6;
-                    else if (last_peak < (locked ? 250u : 200u) && cur_gain < 35)
-                        ng = cur_gain + 6;
-                    if (ng < RADIO_GAIN_MIN) ng = RADIO_GAIN_MIN;
-                    if (ng > 35) ng = 35;
-                    if (ng != cur_gain) { cur_gain = ng; radio_gain(cur_gain); }
-                }
             }
+            const int gain = hdz_agc(&agc, last_peak, cur_gain, locked, now);
+            if (gain != cur_gain) radio_gain(cur_gain = gain);
             const uint64_t now_ui = now_us();
             const uint64_t last_f = __atomic_load_n(&lctx.last_frame_us, __ATOMIC_ACQUIRE);
             const uint64_t shown_f = __atomic_load_n(&lctx.shown_frames, __ATOMIC_RELAXED);
