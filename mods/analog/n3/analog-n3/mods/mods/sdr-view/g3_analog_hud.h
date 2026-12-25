@@ -93,6 +93,7 @@ typedef struct {
     uint8_t  sh_b[G3H_MAIN_CAP];
     int      main_w, main_h, main_x, main_y, main_valid;
     int      rec_x, rec_y, rec_valid;
+    unsigned changes;       /* of what is drawn */
     g3h_params_t last_main;
     int      last_rec_on, last_rec_is43, last_rec_banner, last_rec_font;
     uint32_t last_rec_sec;
@@ -844,6 +845,7 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
     const int col_i = (p->hud_color >= 0 && p->hud_color < G3H_COL_COUNT) ? p->hud_color : 0;
 
     if (side == G3H_SIDE_OFF) {
+        c->changes += c->main_valid;
         c->main_valid = 0;
     } else {
         int need_main = (!c->main_valid ||
@@ -977,11 +979,13 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
             }
             c->last_main  = *p;
             c->main_valid = 1;
+            c->changes++;
         }
     }
 
     /* ---- Top-Right Stock DJI Pulsing Red REC Indicator ---- */
     if (!p->recording || side == G3H_SIDE_OFF) {
+        c->changes += c->rec_valid;
         c->rec_valid = 0;
     } else {
         int need_rec = (!c->rec_valid ||
@@ -1017,6 +1021,7 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
             c->last_rec_font   = font;
             c->last_rec_sec    = p->dvr_sec;
             c->rec_valid       = 1;
+            c->changes++;
         }
     }
 }
@@ -1053,7 +1058,8 @@ static inline void g3h_blend_sprite_row(uint32_t *line_1920, int x0, int x1,
         if (r > 255u) r = 255u;
         if (g > 255u) g = 255u;
         if (b > 255u) b = 255u;
-        dst[i] = 0xff000000u | (r << 16) | (g << 8) | b;
+        a += ((bg >> 24) * ia + 127u) / 255u;   /* also over nothing: the picture may lie on the layer below */
+        dst[i] = (a << 24) | (r << 16) | (g << 8) | b;
     }
 }
 

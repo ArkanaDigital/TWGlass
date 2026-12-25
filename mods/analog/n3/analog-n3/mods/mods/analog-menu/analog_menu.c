@@ -120,7 +120,7 @@ typedef struct {
     int fine_tune;       /* 99 = AUTO, else -3..3 */
     int standard;        /* 0 AUTO, 1 NTSC, 2 PAL */
     int video_mode;      /* 0 COLOR, 1 B/W LONG RANGE (v9 RAW CLR = 2 migrates to 0) */
-    int color_sat;       /* colour saturation, % of the standard level (daemon set-sat), default 60 */
+    int color_sat;       /* colour saturation, % of the standard level (daemon set-sat), default 100 */
     int deinterlace;     /* 0 BOB, 1 ELA, 2 WEAVE, 3 ADAPTIVE */
     int scan_bands;      /* 0 ALL 88, 1 COMMON 48 */
     int rx_bw, picture_preset, click_filter, temporal_filter, hold_lost_lines;
@@ -168,12 +168,14 @@ typedef struct {
     int  link, armed, signal_db, temp_c, frames, uptime_s;
     int  recording;
     int  hdz_standalone;
+    int  hdz_mhz, hdz_search;  /* the HDZero session's channel, and whether it is looking for a camera */
     char die[32];
     char air_model[48], air_sw[32], air_hw[32];
     char scan_mask[32]; /* hex, 88 bits: 11 bands x 8 channels */
     char version[16];   /* s2_sdr_daemon build (version=), empty from older daemons */
     int  tuned_band, tuned_ch; /* channel the daemon streams (ch 1-based, 0 = unknown) */
     int  has_perf, fps, dec_us, conc_pct, fp16, dual_fallback;   /* v10 decoder numbers (has_perf: present) */
+    int  rx_mhz;               /* receiver width actually streaming, 0 = unknown */
     char ant_active[16];       /* antenna chain actually streaming (DUAL can fall back to one) */
     unsigned long log_files;
     uint64_t      log_bytes;
@@ -206,7 +208,8 @@ enum {
     AM_RES_SCAN_LOGS  = 6, /* rescan internal log size */
     AM_RES_SOUND_PREV = 7, /* live audio sample while scrolling pack/volume */
     AM_RES_EXIT_HDZERO= 8, /* stop the live stream without touching Analog settings */
-    AM_RES_START_HDZERO=9  /* ask the installed receiver to start on L4 */
+    AM_RES_START_HDZERO=9, /* ask the installed receiver to start on its last channel */
+    AM_RES_HDZERO     = 10 /* pass ui->action to the running HDZero receiver */
 };
 
 typedef struct {
@@ -218,7 +221,7 @@ typedef struct {
 
     unsigned pressed;
     int quick, quick_tile;
-    int hdzero;           /* Exit only. The Analog controls cannot tune this receiver. */
+    int hdzero;           /* The quick bar belongs to HDZero: its channels, nothing of the Analog settings. */
     int direct;           /* Up from live video returns there without entering the console. */
     long quick_until, confirm_until;
     int confirm_id;
@@ -680,7 +683,7 @@ void am_settings_defaults(am_settings_t *s)
     s->fine_tune = 99;         /* AUTO */
     s->standard = 0;           /* AUTO */
     s->video_mode = 0;         /* COLOR */
-    s->color_sat = 60;
+    s->color_sat = 100;
     s->deinterlace = 0;        /* BOB (FAST) */
     s->scan_bands = 1;         /* COMMON 48 */
     s->rx_bw = 20;
@@ -803,6 +806,7 @@ void am_settings_parse(const char *text, am_settings_t *s)
     s->hold_lost_lines = !!s->hold_lost_lines;
     am_get_int(text, "scale_mode", &s->scale_native);
     am_get_int(text, "color_sat", &s->color_sat);
+    if (s->color_sat == 60 && !am_find_key(text, "sat_rev")) s->color_sat = 100;   /* the old default */
     am_get_int(text, "antenna", &s->antenna);
     am_get_int(text, "gain", &s->gain);
     am_get_int(text, "startup", &s->startup);
@@ -896,7 +900,7 @@ int am_settings_format(char *out, size_t n, const am_settings_t *s)
     else snprintf(fine, sizeof fine, "%d", s->fine_tune);
     return snprintf(out, n,
         "mode=%d\nband=%s\nchannel=%d\nfreq_mhz=%d\nfine_tune=%s\n"
-        "standard=%d\nvideo_mode=%d\ncolor_sat=%d\ndeinterlace=%d\nscan_bands=%d\naspect=%d\nscale_mode=%d\nantenna=%d\n"
+        "standard=%d\nvideo_mode=%d\ncolor_sat=%d\nsat_rev=1\ndeinterlace=%d\nscan_bands=%d\naspect=%d\nscale_mode=%d\nantenna=%d\n"
         "gain=%d\nstartup=%d\nmenu_side=%d\ntheme=%s\ntheme_idx=%d\n"
         "night_stock_ui=%d\nbrightness=%d\nhome_bg=%s\nidle_bg=%s\nbg_rev=%d\n"
         "dji_menu_beeps=%d\ndji_warnings=%d\nodji_menu_beeps=%d\n"
@@ -952,11 +956,14 @@ void am_status_parse(const char *text, am_status_t *st)
     am_get_int(text, "conc_pct", &n.conc_pct);
     am_get_int(text, "fp16", &n.fp16);
     am_get_int(text, "dual_fallback", &n.dual_fallback);
+    am_get_int(text, "rx_mhz", &n.rx_mhz);
     am_get_str(text, "ant_active", n.ant_active, sizeof n.ant_active);
     am_get_int(text, "temp_c", &n.temp_c);
     am_get_int(text, "frames", &n.frames);
     am_get_int(text, "uptime_s", &n.uptime_s);
     am_get_int(text, "recording", &n.recording);
+    am_get_int(text, "hdz_mhz", &n.hdz_mhz);
+    am_get_int(text, "hdz_search", &n.hdz_search);
     /* An incomplete snapshot must not turn missing fields into idle zeros. */
     n.hdz_standalone = am_status_flag(text, "hdz_standalone", '1') &&
                        am_status_flag(text, "link", '0') && am_status_flag(text, "armed", '0') &&
@@ -1212,7 +1219,13 @@ static void am_row_value(int id, const am_settings_t *s, const am_status_t *st,
     static const char *const stdn[3]  = { "AUTO", "NTSC", "PAL" };
 
     switch (id) {
-    case R_BANDWIDTH: snprintf(buf, n, "%d MHz", s->video_mode ? 10 : s->rx_bw); return;
+    case R_BANDWIDTH: {
+        const int want = s->video_mode ? 10 : s->rx_bw;
+        /* one antenna, or no clean stream at 20 MHz: show what is received */
+        if (s->mode && st && st->rx_mhz && st->rx_mhz != want) snprintf(buf, n, "%d > %d MHz", want, st->rx_mhz);
+        else snprintf(buf, n, "%d MHz", want);
+        return;
+    }
     case R_CLICK:
         if (!s->picture_preset) { snprintf(buf,n,"%s",AM_CLICKS[s->click_filter]); return; }
         /* fall through */
@@ -1447,7 +1460,7 @@ static void am_pick_label(int row_id, int idx, const am_settings_t *s,
     }
     case R_SAT: {
         int pct = AM_SAT_OPTS[am_clampi(idx, 0, 7)];
-        snprintf(buf, n, "%d%%%s", pct, pct == 60 ? "  (DEFAULT)" : (pct == 100 ? "  (BROADCAST LEVEL)" : ""));
+        snprintf(buf, n, "%d%%%s", pct, pct == 100 ? "  (DEFAULT, BROADCAST LEVEL)" : "");
         return;
     }
     case R_DEINTERLACE: {
@@ -1590,10 +1603,9 @@ static am_rect_t am_pop_rect(const am_settings_t *s, int opt_count)
     return r;
 }
 
-static am_rect_t am_quick_rect(const am_ui_t *ui)
+static am_rect_t am_quick_rect(void)
 {
-    int w = ui->hdzero ? 640 : AM_FRAME_W - 2*AM_EDGE_MGN;
-    return (am_rect_t){(AM_FRAME_W - w)/2, AM_TOP_Y + AM_COL_H - 190, w, 190};
+    return (am_rect_t){AM_EDGE_MGN, AM_TOP_Y + AM_COL_H - 190, AM_FRAME_W - 2*AM_EDGE_MGN, 190};
 }
 
 static am_rect_t am_grid_rect(const am_settings_t *s)
@@ -1635,7 +1647,7 @@ static am_rect_t am_effective_cascade_rect(const am_settings_t *s,
 {
     am_rect_t r;
     if (ui->quick) {
-        r = am_quick_rect(ui);
+        r = am_quick_rect();
     } else if (ui->channel_panel || ui->stats) {
         r = am_grid_rect(s);
     } else {
@@ -2076,26 +2088,28 @@ static int am_keycap(uint32_t *fb, int stride, const am_theme_t *t, int x, int c
 
 enum { Q_EXIT, Q_SEARCH, Q_BAND, Q_CHANNEL, Q_COUNT };
 
+/* The quick bar shows another channel than the receiver is on. */
+static int am_pending(const am_ui_t *ui, const am_settings_t *s, const am_status_t *st)
+{
+    if (ui->hdzero) return AM_BAND_FREQ[ui->chan_band][ui->chan_ch] != st->hdz_mhz;
+    return ui->chan_band != s->band || ui->chan_ch != s->channel;
+}
+
 static void am_draw_quick(uint32_t *fb, int stride, const am_theme_t *t, const am_settings_t *s,
                           const am_status_t *st, const am_ui_t *ui)
 {
-    am_rect_t r = am_quick_rect(ui);
+    am_rect_t r = am_quick_rect();
     am_draw_glass_box(fb, stride, r, t, am_clampi(t->bg_alpha+s->brightness, 150, 250), t->border, 0);
-    if (ui->hdzero) {
-        am_center(fb, stride, AM_FRAME_W/2, r.y+50, "Exit HDZero?", 3, t->accent);
-        am_center(fb, stride, AM_FRAME_W/2, r.y+99, ui->toast[0] ? ui->toast : "Return to DJI O4", 1, t->text);
-        int x = am_keycap(fb, stride, t, r.x+140, r.y+150, "OK", ui->confirm_until ? "Confirm" : "Exit");
-        am_keycap(fb, stride, t, x, r.y+150, "BACK", "Cancel");
-        return;
-    }
-    int pending = ui->chan_band != s->band || ui->chan_ch != s->channel;
+    int pending = am_pending(ui, s, st);
     char channel[16], freq[24], signal[24];
     snprintf(channel, sizeof channel, "%d", ui->chan_ch+1);
     snprintf(freq, sizeof freq, "%d MHz", AM_BAND_FREQ[ui->chan_band][ui->chan_ch]);
     if (st->link) snprintf(signal, sizeof signal, "%d dB", st->signal_db);
     else snprintf(signal, sizeof signal, "No link");
-    const char *label[] = {"Exit Analog", "Search", "Band", "Channel", pending ? "OK to tune" : "Frequency", "Signal"};
-    const char *value[] = {"DJI", ui->scan_running ? "Scanning…" : "Scan", TG_CHANNEL_BANDS[ui->chan_band],
+    const char *label[] = {ui->hdzero ? "Exit HDZero" : "Exit Analog", "Search", "Band", "Channel",
+                           pending ? "OK to tune" : "Frequency", "Signal"};
+    const char *value[] = {"DJI", (ui->hdzero ? st->hdz_search : ui->scan_running) ? "Scanning…" : "Scan",
+                           ui->hdzero && ui->chan_band == 6 ? "L" : TG_CHANNEL_BANDS[ui->chan_band],
                            channel, freq, signal};
     if (ui->confirm_until && ui->quick_tile <= Q_SEARCH) value[ui->quick_tile] = "OK?";
     int w = (r.w - 24)/6;
@@ -2180,7 +2194,7 @@ static int am_draw_rows(uint32_t *fb, int stride, const am_theme_t *t, const am_
             static const char *const subtitle[] = {
                 "Band, picture and recording", "Signal display and placement",
                 "Volume, feedback and sound pack", "Theme, opacity and wallpapers",
-                "DJI tones and calibration notice", "L4 · 540p60 Narrow · CPU"
+                "DJI tones and calibration notice", "540p60 Narrow, on the last channel"
             };
             am_label(fb,stride,left,cy-17,m.label,3,label,sub.w-115);
             const char *hint = id == R_START_HDZERO && ui->confirm_until ?
@@ -2607,6 +2621,14 @@ static int am_hdzero(const am_status_t *st)
     return !strcmp(st->die, "Sparrow2-HDZero-RX");
 }
 
+static void am_hdzero_select(am_ui_t *ui, int mhz)
+{
+    for (int b = 0; b < 11; b++)
+        for (int c = 0; c < 8; c++)
+            if (hdzero_channel(b, c) && AM_BAND_FREQ[b][c] == mhz) { ui->chan_band = b; ui->chan_ch = c; }
+    analog_band_step(&ui->chan_band, &ui->chan_ch, 0, hdzero_channel);
+}
+
 static void am_open_session(am_ui_t *ui, const am_settings_t *s, const am_status_t *st, int key, long ms)
 {
     /* Left opens Home in either mode. OK remains a shortcut into Analog FPV. */
@@ -2623,8 +2645,9 @@ static void am_open_session(am_ui_t *ui, const am_settings_t *s, const am_status
     ui->hdzero = am_hdzero(st);
     if (ui->hdzero) {
         ui->direct = ui->quick = 1;
-        ui->quick_tile = Q_EXIT;
+        ui->quick_tile = key == TG_KEY_BACK_CODE ? Q_EXIT : Q_BAND;
         ui->quick_until = ms + AM_QUICK_IDLE_MS;
+        am_hdzero_select(ui, st->hdz_mhz);
         return;
     }
     if (results) {
@@ -2710,8 +2733,8 @@ static int am_confirm(am_ui_t *ui, int id, long ms)
         ui->toast[0] = 0;
         return 1;
     }
-    am_toast(ui, ui->hdzero ? "Press OK again to exit HDZero" :
-                 id == R_START_HDZERO ? "Bench only. Disarmed? OK to start" :
+    am_toast(ui, id == R_START_HDZERO ? "Bench only. Disarmed? OK to start" :
+                 id == R_MODE && ui->hdzero ? "Press OK again to exit HDZero" :
                  id == R_MODE ? "Press OK again to exit Analog" :
                  id == R_SEARCH ? "Search interrupts video. Press OK again" :
                  "Press OK again to clear internal logs");
@@ -2720,8 +2743,9 @@ static int am_confirm(am_ui_t *ui, int id, long ms)
     return 0;
 }
 
-static int am_quick_input(am_ui_t *ui, const am_settings_t *s, int key, long ms)
+static int am_quick_input(am_ui_t *ui, const am_settings_t *s, const am_status_t *st, int key, long ms)
 {
+    int (*const tunable)(int, int) = ui->hdzero ? hdzero_channel : am_tunable;
     ui->quick_until = ms + AM_QUICK_IDLE_MS;
     if (key == TG_KEY_LEFT_CODE || key == TG_KEY_RIGHT_CODE) {
         ui->quick_tile = am_clampi(ui->quick_tile + (key == TG_KEY_RIGHT_CODE ? 1 : -1), Q_EXIT, Q_COUNT - 1);
@@ -2729,21 +2753,36 @@ static int am_quick_input(am_ui_t *ui, const am_settings_t *s, int key, long ms)
     } else if (key == TG_KEY_UP_CODE || key == TG_KEY_DOWN_CODE) {
         int step = key == TG_KEY_UP_CODE ? 1 : -1;
         if (ui->quick_tile == Q_BAND)
-            analog_band_step(&ui->chan_band, &ui->chan_ch, step, am_tunable);
+            analog_band_step(&ui->chan_band, &ui->chan_ch, step, tunable);
         else if (ui->quick_tile == Q_CHANNEL)
-            ui->chan_ch = analog_channel_step(ui->chan_band, ui->chan_ch, step, am_tunable);
+            ui->chan_ch = analog_channel_step(ui->chan_band, ui->chan_ch, step, tunable);
         else return -1;
         ui->tick_kind = 1;
     } else if (key == TG_KEY_OK_CODE) {
         ui->tick_kind = 2;
         if (ui->quick_tile == Q_EXIT) return R_MODE;
         if (ui->quick_tile == Q_SEARCH) return R_SEARCH;
-        if (am_tunable(ui->chan_band, ui->chan_ch)) {
+        if (tunable(ui->chan_band, ui->chan_ch)) {
             if (!ui->direct) ui->quick = 0;
-            if (ui->chan_band != s->band || ui->chan_ch != s->channel) return R_CHANNEL;
+            if (am_pending(ui, s, st)) return R_CHANNEL;
         }
     }
     return -1;
+}
+
+/* st gets what the receiver will report once it has the line. */
+static int am_hdzero_action(am_ui_t *ui, am_status_t *st, int id, long ms)
+{
+    if (id == R_CHANNEL) {
+        st->hdz_mhz = AM_BAND_FREQ[ui->chan_band][ui->chan_ch];
+        snprintf(ui->action, sizeof ui->action, "hdzero-channel %d", st->hdz_mhz);
+        return AM_RES_HDZERO;
+    }
+    if ((id == R_SEARCH && st->hdz_search) || !am_confirm(ui, id, ms)) return AM_RES_NONE;
+    if (id == R_MODE) return AM_RES_EXIT_HDZERO;
+    st->hdz_search = 1;
+    snprintf(ui->action, sizeof ui->action, "hdzero-search");
+    return AM_RES_HDZERO;
 }
 
 int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
@@ -2761,21 +2800,6 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
         ui->toast[0] = 0;
     }
     if (ui->hdzero != am_hdzero(st)) return AM_RES_CLOSE;
-    if (ui->hdzero) {
-        if (key == TG_KEY_BACK_CODE || key == 1) {
-            ui->tick_kind = 3;
-            return AM_RES_CLOSE;
-        }
-        if (key != TG_KEY_OK_CODE) return AM_RES_NONE;
-        if (st->armed) {
-            ui->confirm_until = 0;
-            am_toast(ui, "Aircraft armed");
-            return AM_RES_NONE;
-        }
-        ui->tick_kind = 2;
-        ui->quick_until = now_ms + AM_QUICK_IDLE_MS;
-        return am_confirm(ui, R_MODE, now_ms) ? AM_RES_EXIT_HDZERO : AM_RES_NONE;
-    }
     if (!ui->stats && !ui->channel_panel && !ui->quick &&
         (key == TG_KEY_LEFT_CODE || key == TG_KEY_RIGHT_CODE)) {
         int inward = key == (s->menu_side ? TG_KEY_LEFT_CODE : TG_KEY_RIGHT_CODE);
@@ -2873,8 +2897,9 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
             am_toast(ui, "Aircraft armed");
             return AM_RES_NONE;
         }
-        quick_id = am_quick_input(ui, s, key, now_ms);
+        quick_id = am_quick_input(ui, s, st, key, now_ms);
         if (quick_id < 0) return AM_RES_NONE;
+        if (ui->hdzero) return am_hdzero_action(ui, st, quick_id, now_ms);
         if (quick_id == R_CHANNEL) {
             s->band = ui->chan_band;
             return am_apply_pick(R_CHANNEL, ui->chan_ch, ui, s, theme_count);
@@ -3643,7 +3668,8 @@ static void am_handle_result(int r)
 {
     /* A web start/stop can race the one-second status refresh. Never send
      * a command or persist a channel from the previous receiver. */
-    if (r == AM_RES_START_HDZERO || r == AM_RES_EXIT_HDZERO || r == AM_RES_APPLY || r == AM_RES_APPLY_CLOSE) {
+    if (r == AM_RES_START_HDZERO || r == AM_RES_EXIT_HDZERO || r == AM_RES_HDZERO ||
+        r == AM_RES_APPLY || r == AM_RES_APPLY_CLOSE) {
         am_status_t st = {0};
         am_read_status(&st);
         if (g_ui.hdzero != am_hdzero(&st)) {
@@ -3653,6 +3679,8 @@ static void am_handle_result(int r)
         if (r == AM_RES_START_HDZERO && am_can_start_hdzero(&g_set, &st) && !am_live_analog_active())
             am_append_cmd("hdzero-start");
         if (r == AM_RES_EXIT_HDZERO && !st.armed) am_append_cmd("set-mode digital");
+        if (r == AM_RES_HDZERO && !st.armed) am_append_cmd("%s", g_ui.action);
+        g_last_status = am_now_ms();   /* leave the receiver the time to report it */
     }
     if (r == AM_RES_SOUND_PREV) {
         if (g_sound_preview && g_ui.preview_vol > 0)
@@ -3785,7 +3813,8 @@ static void am_layer_refresh(void)
     }
 }
 
-/* n straight-alpha layer pixels over dst; empty and opaque runs skip the blend. */
+/* n straight-alpha layer pixels over dst; empty and opaque runs skip the blend. dst is what the
+ * display takes, premultiplied: clear where another of its layers shines through. */
 ODJI_MOD_API_EXPORT void odji_analog_menu_blend(uint32_t *dst, const uint32_t *src, int n)
 {
     int px = 0;
@@ -3805,7 +3834,8 @@ ODJI_MOD_API_EXPORT void odji_analog_menu_blend(uint32_t *dst, const uint32_t *s
         uint8x16x4_t d = vld4q_u8((const uint8_t *)(dst + px));
         uint8x16_t ia = vsubq_u8(v255_16b, a);
         uint8x16x4_t o;
-        for (int ch = 0; ch < 3; ch++) {
+        s.val[3] = v255_16b;
+        for (int ch = 0; ch < 4; ch++) {
             uint16x8_t lo = vmlal_u8(vmlal_u8(v255_16, vget_low_u8(s.val[ch]), vget_low_u8(a)),
                                      vget_low_u8(d.val[ch]), vget_low_u8(ia));
 #if defined(__aarch64__)
@@ -3816,7 +3846,6 @@ ODJI_MOD_API_EXPORT void odji_analog_menu_blend(uint32_t *dst, const uint32_t *s
 #endif
             o.val[ch] = vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8));
         }
-        o.val[3] = v255_16b;
         vst4q_u8((uint8_t *)(dst + px), o);
     }
 #endif
@@ -3830,7 +3859,7 @@ ODJI_MOD_API_EXPORT void odji_analog_menu_blend(uint32_t *dst, const uint32_t *s
         uint32_t d = dst[px];
         uint32_t rb = (((sv & 0x00ff00ffu) * a256 + (d & 0x00ff00ffu) * ia) >> 8) & 0x00ff00ffu;
         uint32_t g  = (((sv & 0x0000ff00u) * a256 + (d & 0x0000ff00u) * ia) >> 8) & 0x0000ff00u;
-        dst[px] = 0xff000000u | rb | g;
+        dst[px] = (255u * a256 + (d >> 24) * ia) >> 8 << 24 | rb | g;
     }
 }
 
@@ -4033,7 +4062,7 @@ static void *am_worker(void *arg)
             }
             am_log("menu open: theme=%s mode=%d depth=%d", g_theme.name, g_set.mode, g_ui.depth);
         }
-        if (on && ms - g_last_status > 1000) {
+        if (on && ms - g_last_status > (g_st.hdz_search ? 250 : 1000)) {
             pthread_mutex_lock(&g_state_mtx);
             am_status_t next_st = g_st;
             pthread_mutex_unlock(&g_state_mtx);
@@ -4042,6 +4071,7 @@ static void *am_worker(void *arg)
             if (am_can_start_hdzero(&g_set, &next_st) != am_can_start_hdzero(&g_set, &g_st) ||
                 next_st.link != g_st.link || next_st.armed != g_st.armed ||
                 next_st.recording != g_st.recording || next_st.signal_db != g_st.signal_db ||
+                next_st.hdz_mhz != g_st.hdz_mhz || next_st.hdz_search != g_st.hdz_search ||
                 next_st.temp_c != g_st.temp_c || strcmp(next_st.scan_mask, g_st.scan_mask) != 0 ||
                 (g_ui.cat == AM_CAT_HOME && (next_st.fps != g_st.fps || next_st.has_perf != g_st.has_perf)) ||
                 (g_ui.stats && (next_st.frames != g_st.frames || next_st.fps != g_st.fps ||
@@ -4070,6 +4100,8 @@ static void *am_worker(void *arg)
                 if (am_scan_result(&g_ui, &g_set, &next_st)) am_write_conf();
                 g_menu_rev++;
             }
+            /* A search has moved the receiver. A channel that the pilot is choosing stays. */
+            if (g_ui.hdzero && !am_pending(&g_ui, &g_set, &g_st)) am_hdzero_select(&g_ui, next_st.hdz_mhz);
             g_st = next_st;
             pthread_mutex_unlock(&g_state_mtx);
             g_last_status = ms;
@@ -4178,7 +4210,7 @@ static int am_start(void)
     char buf[2048];
     int migrate_conf = 0;
     if (am_read_file(AM_CONF_FILE, buf, sizeof buf) > 0) {
-        if (!am_find_key(buf, "bg_rev")) migrate_conf = 1;
+        if (!am_find_key(buf, "bg_rev") || !am_find_key(buf, "sat_rev")) migrate_conf = 1;
         am_settings_parse(buf, &g_set);
     }
     am_scan_themes();

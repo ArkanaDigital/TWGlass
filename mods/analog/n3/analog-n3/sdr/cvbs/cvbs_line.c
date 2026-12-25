@@ -481,7 +481,7 @@ void cvbs_line_chroma_ref(cvbs_t *d, int64_t lam, cvbs_rowc_t *rc)
     float g = (float)S->burst_amp * span / rmag;
     if (g > 4.0f) g = 4.0f;
     if (S->id != CVBS_PAL) g *= 1.0f / (1.0f - 0.075f);   /* NTSC 7.5 IRE setup: luma span shrinks by 0.925 (render) */
-    g *= (float)(d->cfg.sat_pct > 0 ? d->cfg.sat_pct : 60) * 0.01f;   /* standard level looks garish on FPV cameras */
+    g *= (float)(d->cfg.sat_pct > 0 ? d->cfg.sat_pct : 100) * 0.01f;
     if (S->id != CVBS_PAL && d->cfg.ntsc_vsign < 0) sw = -1.0f;
     rc->gu = -2.0f * g / span;
     rc->gv = rc->gu * sw;

@@ -526,7 +526,7 @@ binary or extracted file is included.
 https://github.com/LAP87/OpenDJI/blob/main/tools/duml/exp_blackbox_rce.py
 
 ===================================================================
-OpenN3Display (mods/analog/n3/nv12.h, mods/analog/n3/panel.c, mods/analog/web/n3.ts, host/core/src/persist.ts)
+OpenN3Display (mods/analog/n3/nv12.h, mods/analog/n3/panel.c, mods/analog/n3/analog-n3/mods/mods/sdr-view/video_plane.h, mods/analog/web/n3.ts, host/core/src/persist.ts)
 ===================================================================
 Copyright (c) 2026 OpenN3Display Contributors
 Adapted ADB readiness polling and firmware normalization for the authorized
@@ -556,7 +556,9 @@ The N3 Analog receiver runtime bundles these GPL-3.0-or-later sources: Sparrow2 
 AP/CP hooks, s2_sdr_daemon and CVBS decoder, s2_usb3_ctl, die_probe, s2_rf_switch.sh,
 the odji loader and in-goggles mods (analog-menu, sdr-view, display-hook, input-guard,
 switch-aircraft, sounds, background, cal-hide, menu-inject), the N3 boot starter and
-launcher, and the default menu themes. Code originally from OpenDJI (LAP87) remains
+launcher, and the default menu themes. Its viewer (sdr-view) also contains TWGlass's
+own picture scaler, mods/analog/view/picture.c, under AGPL-3.0-or-later; section 13 of
+both licences allows that combination. Code originally from OpenDJI (LAP87) remains
 MIT. The full GPL text and the original MIT notice are in
 mods/analog/n3/analog-n3/LICENSE, LICENSE.MIT, mods/LICENSE and mods/NOTICE; no DJI
 firmware, decompiled code or vendor binary is included. TWGlass builds these sources

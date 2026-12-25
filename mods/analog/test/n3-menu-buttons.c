@@ -39,7 +39,7 @@ static void transitions(void)
     static uint32_t frame[SV_POP_H + 8][SV_POP_W + 8];
     sv_popup_t pop;
     assert(!sv_parse_popup("UNKNOWN|50|Title|Detail", &pop));
-    assert(sv_parse_popup("SETUP|50|Starting Analog|Preparing the receiver", &pop));
+    assert(sv_parse_popup("SETUP|50|Starting Analog|Preparing the receiver|Analog FPV", &pop));
     sv_draw_popup(&card[0][0], SV_POP_W, SV_POP_H, &pop);
     sv_draw_popup(&frame[0][0], SV_POP_W + 8, SV_POP_H + 8, &pop);
     int ink = 0;
@@ -52,8 +52,15 @@ static void transitions(void)
     }
     assert(ink && card[0][0] == AM_ACCENT && card[0][6] == AM_GROUND);
     assert(card[230][SV_POP_W/2-1] == AM_ACCENT && card[230][SV_POP_W/2] == AM_LINE);
-    assert(sv_parse_popup("REVERT|75|Returning to DJI|Starting the DJI O4 link", &pop));
+    assert(sv_parse_popup("REVERT|75|Returning to DJI|Starting the DJI O4 link|HDZero FPV\nof an earlier line\n", &pop));
+    assert(!strcmp(pop.line1, "Returning to DJI") && !strcmp(pop.line2, "Starting the DJI O4 link"));
+    assert(!strcmp(pop.title, "HDZero FPV"));
+    static uint32_t analog[SV_POP_H][SV_POP_W];
+    sv_popup_t other = pop;
+    strcpy(other.title, "Analog FPV");
+    sv_draw_popup(&analog[0][0], SV_POP_W, SV_POP_H, &other);
     sv_draw_popup(&card[0][0], SV_POP_W, SV_POP_H, &pop);
+    assert(memcmp(analog, card, sizeof card));
     assert(card[230][SV_POP_W/2] == AM_ACCENT);
     assert(sv_parse_popup("DONE|103|Analog is ready|The receiver is already running", &pop));
     sv_draw_popup(&card[0][0], SV_POP_W, SV_POP_H, &pop);
@@ -63,9 +70,36 @@ static void transitions(void)
     assert(!pop.pct && card[0][0] == AM_ERROR && card[230][48] == AM_LINE);
 }
 
+static uint32_t screens[2][SV_FRAME_W * SV_FRAME_H];
+static uint32_t *shown_screen(void) { return screens[1]; }
+
+/* DJI's UI draws into two buffers in turn: the one not on display still has the menu that has just closed. */
+static void covered_screen(void)
+{
+    const size_t at = SV_POP_Y * SV_FRAME_W + SV_POP_X;
+    g_surfs[0] = screens[0];
+    g_surfs[1] = screens[1];
+    g_nsurf = 2;
+    g_get_active_surf = shown_screen;
+    screens[0][at] = 1;
+    screens[1][at] = 2;
+    sv_save_popup_bg();
+    sv_save_video_bg();
+    memset(screens, 0, sizeof screens);
+    sv_restore_popup_bg();
+    assert(screens[0][at] == 2 && screens[1][at] == 2);
+    memset(screens, 0, sizeof screens);
+    sv_restore_video_bg();
+    assert(screens[0][at] == 2 && screens[1][at] == 2);
+    sv_free_backups();
+    g_nsurf = 0;
+    g_get_active_surf = NULL;
+}
+
 int main(void)
 {
     transitions();
+    covered_screen();
     assert(pipe2(keys, O_NONBLOCK) == 0);
     g_menu_open = record_open;
     event(TG_KEY_UP_CODE, 1);

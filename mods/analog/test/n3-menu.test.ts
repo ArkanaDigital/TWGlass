@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { n3MenuFlags } from "../../../host/cli/src/build.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
@@ -13,8 +13,22 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 
 test("N3 presenter draws setup states and distinguishes taps, holds and releases from another menu", () => {
   const bin = join(dir, "buttons");
-  ccSanitized(bin, "mods/analog/test/n3-menu-buttons.c", flags, ["-ldl", "-lpthread", "-lm"]);
+  ccSanitized(bin, "mods/analog/test/n3-menu-buttons.c", flags, ["mods/analog/view/picture.c", "-ldl", "-lpthread", "-lm"]);
   execFileSync(bin, [], { timeout: 10000 });
+});
+
+test("N3 shows HDZero and analog on the video layer, and paints them itself while that layer is not to be had", () => {
+  const bin = join(dir, "layer"), src = join(dir, "layer.c");
+  const mods = "mods/analog/n3/analog-n3/mods/mods";
+  const view = readFileSync(join(mods, "sdr-view/sdr_view.c"), "utf8"), menu = readFileSync(join(mods, "analog-menu/analog_menu.c"), "utf8");
+  const blend = menu.indexOf("ODJI_MOD_API_EXPORT void odji_analog_menu_blend(");
+  assert.ok(blend > 0 && view.includes("sleep(3);"));
+  writeFileSync(src, view.replace("sleep(3);", ";").replaceAll("/data/local/tmp/odji", dir).replaceAll("/tmp/odji-", `${dir}/`) +
+    menu.slice(blend, menu.indexOf("\n}\n", blend) + 3) +
+    `#include ${JSON.stringify(join(process.cwd(), "mods/analog/test/n3-video-layer.c"))}\n`);
+  ccSanitized(bin, src, [...flags, "-rdynamic", `-DN3_ANALOG_VIDEO=${JSON.stringify(join(dir, "sdr-shm.bin"))}`],
+    ["mods/analog/view/picture.c", "-ldl", "-lpthread", "-lm"]);
+  execFileSync(bin, [dir], { timeout: 40_000 });
 });
 
 test("N3 console navigation, preview, temperature and confirmation deadlines", () => {
