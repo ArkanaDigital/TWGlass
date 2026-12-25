@@ -2,6 +2,7 @@
 /* watch_driver <film> <from ms>   A film on the whole screen as the goggles' buttons run it, with the stand-in headphones
  * and the laptop's decoder (film_decoder.c). A script on stdin, in real time:
  *   wait <ms>   key <NAME>   held <NAME> (a repeat)   bt <0|1>   usb <0|1>   found (a jump has led somewhere)
+ *   late <ms>               for so long the film has waited for a phone's next piece; 0: it has come
  *   see                     what stands on the screen: the place in whole seconds, what runs, and every text
  *   dump <file>             the whole screen as a PPM
  *   twice                   whether the bar's glass is the same worked out and copied; spoils the screen
@@ -9,7 +10,8 @@
  * The end of the script is EXIT. Prints what went wrong, if anything did.
  * watch_driver show <film> <from ms> <ms>   The same as the player starts it, in a process of its own, which another
  * screen ends after so many ms: prints that screen, what the film is called meanwhile, and what went wrong. With
- * $TG_FILM_HANGS the film's screen takes no turn after its first. */
+ * $TG_FILM_HANGS the film's screen takes no turn after its first. A film in TG_MUSIC_PHONE is $TG_PHONE, of which each
+ * piece takes the phone five seconds. */
 #define HANGS_MS 1500
 #include "../src/film.c"
 
@@ -120,6 +122,12 @@ int tg_ui_key(tg_ui *ui, int timeout_ms) {
         if (sscanf(line, "wait %d", &n) == 1) { until = tgc_mono_ms() + n; continue; }
         if (sscanf(line, "bt %d", &n) == 1) { phase = n ? BT_CONNECTED : BT_OFF; continue; }
         if (sscanf(line, "usb %d", &n) == 1) { usb_in = n; continue; }
+        if (sscanf(line, "late %d", &n) == 1) {
+            static film_pieces far;
+            film_from(&far, SENDS_MS);
+            atomic_store(&far.waits, n ? tgc_mono_ms() - n : 0);
+            continue;
+        }
         if (!strncmp(line, "found", 5)) { finding = 1; continue; }
         if (!strncmp(line, "see", 3)) { see(); continue; }
         if (sscanf(line, "dump %127s", a) == 1) { dump(a); continue; }
@@ -129,6 +137,29 @@ int tg_ui_key(tg_ui *ui, int timeout_ms) {
         exit(2);
     }
 }
+
+static void *phone(void *to) {
+    film_pieces *p = to;
+    const int fd = open(getenv("TG_PHONE"), O_RDONLY);
+    for (;; usleep(10000)) {
+        const int64_t n = atomic_load(&p->near[0]);
+        if (atomic_load(&p->piece[n % PIECES].is) == n) continue;
+        usleep(5000000);
+        if (pread(fd, p->piece[n % PIECES].data, PIECE, n * PIECE) > 0) atomic_store(&p->piece[n % PIECES].is, n);
+    }
+}
+
+void phone_shows(film_link *l, const char *path) {
+    film_pieces *p = (film_pieces *)(l + 1);
+    pthread_t sends;
+    struct stat st;
+    (void)path;
+    if (stat(getenv("TG_PHONE"), &st) < 0) exit(2);
+    p->size = (uint64_t)st.st_size;
+    for (int i = 0; i < PIECES; i++) atomic_store(&p->piece[i].is, -1);
+    pthread_create(&sends, NULL, phone, p);
+}
+void phone_ended(const char *why) { (void)why; }
 
 static int64_t leaves;
 static int turn(void) {

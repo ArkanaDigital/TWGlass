@@ -1,8 +1,8 @@
 # Music (`music`)
 
 Music while you fly, films while you don't: the MP3 files and the films on the goggles' SD card or a
-[USB drive](#usb-drive), played to Bluetooth earbuds and headphones of any make, or to headphones in
-the USB-C socket. Goggles 3 have no speaker.
+[USB drive](#usb-drive), and films [from a phone](#from-a-phone), played to Bluetooth earbuds and
+headphones of any make, or to headphones in the USB-C socket. Goggles 3 have no speaker.
 
 Status: beta, Goggles 3 with 01.00.1600. Tried on the bench with one pair of goggles and AirPods Pro;
 **not flown with yet**, and no other make tried. What was measured and what is still open is in
@@ -65,7 +65,7 @@ film has not been tried.
 | Choice | |
 |---|---|
 | Subtitles | off, or any that came with the film |
-| Picture | the whole picture; wide, without black edges, which cuts off its sides or its top and foot; or stretched |
+| Picture | the whole picture; wide, without black edges, which cuts off its sides or its top and foot; or stretched. A film higher than wide is always whole |
 | Sound timing | the sound up to half a second earlier or later, for headphones that lag |
 
 The choices are kept for the next film. The headphones' buttons pause, and jump 10 s. A film waits a moment for
@@ -99,6 +99,31 @@ lists, whatever folder they are in (four deep), and **Movies** goes to them. No 
 
 **Not tried with a real drive yet**: whether the goggles give it enough power is open.
 
+## From a phone
+
+A film on an iPhone or an Android phone plays on the goggles without an app: the phone's browser sends it over Wi-Fi
+while it plays.
+
+1. Put the [Network mod](../network/README.md) on the goggles as well. It brings their Wi-Fi.
+2. More → TWGlass → Mods → Music → **Movies from phone**. The goggles join the network you chose for them, or open their
+   own when none is set or it refuses them. The card shows the network's name and an address.
+3. On the phone, join the same Wi-Fi, open the address in the browser and choose a film. For subtitles, choose the
+   `.srt` or `.vtt` file together with it.
+
+The page is then a remote control: pause, 10 s back or on, any place in the film, the volume. The stick does what it
+does during [any film](#films), and the table of what plays goes for these films too.
+
+- Leave the page in front. It keeps the phone's screen on while a film runs, as a locked phone may stop sending. The film
+  then waits for it and closes after a minute and a half, or after 8 s if it had not begun yet. BACK closes it at once.
+- An iPhone copies a film from Photos before it sends it, so a long one takes a moment to begin.
+- The phone may warn that this Wi-Fi has no internet. Stay in it all the same.
+- The film is not kept on the goggles, only its name and the place where you left it.
+- Whoever is in the same Wi-Fi can open the page, stop your film or send another. The page is there only while the card is
+  open or a phone's film runs. Give the goggles' own Wi-Fi a password of yours where strangers are near.
+
+**Not tried with a real phone over Wi-Fi yet**: only with a PC through the USB cable, and with Apple's iPhone Simulator
+against the same program on a Mac.
+
 ## Before you fly with it
 
 - **Bluetooth is a 2.4 GHz radio next to the goggles' receiver.** O4 uses 2.4 and 5.8 GHz. What it costs in
@@ -116,14 +141,15 @@ lists, whatever folder they are in (four deep), and **Movies** goes to them. No 
 - One pair of headphones at a time, and no list of pairings to delete one from.
 - No charge of other makes: they tell it on a kind of channel DJI's kernel does not have (RFCOMM).
 - It does not pause while you watch a recording on the goggles.
-- HDR films look pale, as their brightness is not converted, and a film shot upright lies on its side.
+- HDR films look pale, as their brightness is not converted.
+- It does not mirror a phone, and films of streaming apps do not play: the page can only send a file the phone holds.
 - A film with several sound tracks plays the first one it can decode.
 - A film whose file has no index plays from its start to its end, without jumps.
 
 ## How it works
 
 `music` is one process that runs while Music is on. However often it is started, a later start hands its word
-(`show`, `pair`, `songs`, `films`, `toggle`, `stop`, `play`, `next`, `previous`) to the running one over a socket and
+(`show`, `pair`, `songs`, `films`, `phone`, `toggle`, `stop`, `play`, `next`, `previous`) to the running one over a socket and
 ends. A film is a process of its own (`music film`), because DJI's decoder library cannot let go of the decoder. It
 puts its sound into memory it shares with `music`, which plays it and tells how far it has been heard; the pictures go
 by that.
@@ -141,6 +167,8 @@ by that.
 | [film.c](src/film.c), [film_notes.c](src/film_notes.c) | a film's screen and process; where each film was left, and the choices |
 | [film_play.c](src/film_play.c), [film_link.h](src/film_link.h) | a film from its file to the eye: reading, decoding, jumps, each picture at its time |
 | [film_file.c](src/film_file.c), [subtitles.c](src/subtitles.c) | MP4 and Matroska files, and the subtitles in and beside them |
+| [phone.c](src/phone.c), [phone.html](assets/phone.html) | a small web server and the page it serves. The page asks which part of the film is wanted next and sends that, 512 KB at a time, into memory the reader above takes it from; 16 parts are kept |
+| [phone_card.c](src/phone_card.c), [wifi.c](src/wifi.c) | the card with the address, and the Network mod asked for a link, which is given back at the end if it was brought up for this |
 | [film_decoder.c](src/film_decoder.c), [film_sound.c](src/film_sound.c), [film_picture.c](src/film_picture.c) | H.264 and H.265 through DJI's `libduml_vcodec.so`, AAC through `libAACdec.so`, and a picture brought to the panel's size (the decoder makes larger ones smaller itself) |
 | [awake.c](awake.c) | runs in DJI's UI: holds its idle manager busy while a film runs |
 
@@ -164,7 +192,7 @@ The hold is core.display's: a menu entry with `"key": "left_hold"` ([docs/mods.m
 ```sh
 node --import tsx --test mods/music/test/*.test.ts    # lists, decoder, player, screens, films, program (the last on Linux)
 ./tg dev push music                                   # RAM install, gone after a reboot
-./tg dev open music.1                                 # the player; music.0 the switch, .2 songs, .3 films, .4 pairing
+./tg dev open music.1                                 # the player; music.0 the switch, .2 songs, .3 films, .4 from a phone, .5 pairing
 ./tg dev shell cat /data/tinkerglass/run/music/music.log
 ```
 

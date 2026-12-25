@@ -5,6 +5,11 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 ## Unreleased
 
+### Music 0.4.0
+
+- Films from an iPhone or an Android phone, sent by its browser over Wi-Fi while they play, with the Network mod
+  ([README](mods/music/README.md#from-a-phone)).
+
 ### Music 0.3.0
 
 - Songs and films from a USB drive in the goggles' socket, exFAT or FAT32 ([README](mods/music/README.md#usb-drive)).

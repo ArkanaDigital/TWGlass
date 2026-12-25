@@ -16,9 +16,9 @@ const UI = join(ROOT, "device/lib/ui");
 const TMP = tmpDir("music-screens-");
 const BIN = join(TMP, "screens"), SOUND = join(TMP, "sound");
 before(() => {
-  execFileSync("cc", ["-O2", "-Wall", "-Wextra", "-Wno-unused-parameter", "-std=gnu11", "-DTG_HOST", "-I", join(HERE, "../gen"), "-I", join(ROOT, "device/sdk"),
+  execFileSync("cc", ["-O2", "-Wall", "-Wextra", "-Wno-unused-parameter", "-std=gnu11", "-DTG_HOST", "-DIDLE_MS=20000", "-I", join(HERE, "../gen"), "-I", join(ROOT, "device/sdk"),
     "-I", join(ROOT, "device/runtime/common"), "-I", UI, "-o", BIN, join(HERE, "screen_driver.c"),
-    ...["screen", "parts", "films", "film_file", "film_notes", "subtitles", "song"].map((f) => join(HERE, `../src/${f}.c`)), join(UI, "draw.c"), "-lm"]);
+    ...["screen", "parts", "films", "film_file", "film_notes", "subtitles", "song", "phone_card"].map((f) => join(HERE, `../src/${f}.c`)), join(UI, "draw.c"), "-lm"]);
   writeFileSync(SOUND, Buffer.from(Int16Array.from({ length: 44100 * 3 }, (_, i) => 12000 * Math.sin(i / 20) + 4000 * Math.sin(i / 3)).buffer));
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
@@ -26,7 +26,7 @@ after(() => rmSync(TMP, { recursive: true, force: true }));
 type Place = "bottom" | "left" | "right";
 const AT = { bottom: "open 370 872 1180 172", left: "open 48 250 344 580", right: "open 1528 250 344 580", card: "open 886 90 906 872" };
 const MOVIES = join(TMP, "movies");
-function run(screen: "player" | "pair" | "songs" | "films", place: Place, ...script: string[]): string[] {
+function run(screen: "player" | "pair" | "songs" | "films" | "phone", place: Place, ...script: string[]): string[] {
   return execFileSync(BIN, [join(UI, "font"), screen, place, MOVIES], { env: { ...process.env, TG_DATA_DIR: MOVIES }, input: script.join("\n") + "\n" }).toString().trimEnd().split("\n");
 }
 const ON = ["set phase 6", "set output 2", "set name Ann's AirPods Pro"];         // bt.h, player.h: connected, playing there
@@ -125,4 +125,20 @@ test("the song's line of dots stands up with the sound and lies down when it pau
   const [loud, still] = ["loud", "still"].map((f) => join(TMP, f));
   run("player", "bottom", ...ON, "set playing 1", "set position 374", `sound ${SOUND}`, "wait 1000", `dump ${loud}`, "set playing 0", "wait 1500", `dump ${still}`, "key BACK");
   assert.ok(gold(loud) > gold(still) * 1.3, `${gold(loud)} and ${gold(still)}`);
+});
+
+test("the phone card: Wi-Fi and the page are there as long as it is; a film chosen on the phone runs, then the card is back", () => {
+  const there = ["page phone.html at 80", "wifi on", AT.card], gone = ["close", "page off", "wifi off", "nothing shown"];
+  assert.deepEqual(run("phone", "bottom", "wifi 1 0 - -", "wait 500", "wifi 2 1 192.168.4.1 tinkerglass", "wait 900", "phone 1", "wait 900", "phone 1 Night Drive.mp4", "wait 100", "phone 1", "wait 900", "key BACK"),
+    [...there, "close", "film Night Drive.mp4 from 0", AT.card, ...gone]);
+  assert.deepEqual(run("phone", "bottom", "wifi 2 0 192.168.1.7 Home", "wait 100", "phone 1 Night Drive.mp4", "set fwhy Your phone has stopped sending the film. Its page must stay open.", "wait 100", "key OK", "wait 100", "key BACK"),
+    [...there, "close", "film Night Drive.mp4 from 0", AT.card, ...gone]);
+  assert.deepEqual(run("phone", "bottom", "wifi 2 0 192.168.1.7 Home", "wait 100", "turn 3", "wait 100", "key BACK"), [...there, "close", "page off", "wifi off", AT.card, "close", "nothing shown"], "another screen is asked for");
+});
+
+test("the phone card: Wi-Fi that failed is tried again with OK; without a phone it goes after a while, with one it stays", () => {
+  const there = ["page phone.html at 80", "wifi on", AT.card], gone = ["close", "page off", "wifi off", "nothing shown"];
+  assert.deepEqual(run("phone", "bottom", "wifi 1 0 - -", "wait 100", "key OK", "wifi 3 0 - -", "wwhy The radio does not answer", "wait 900", "key OK", "wait 100", "key BACK"), [...there, "wifi on", ...gone]);
+  assert.deepEqual(run("phone", "bottom", "wifi 2 1 192.168.4.1 tinkerglass", "wait 19000", "phone 1", "wait 19000", "phone 0", "wait 21000", "key BACK"), [...there, ...gone]);
+  assert.deepEqual(run("phone", "bottom", "wifi 2 1 192.168.4.1 tinkerglass", "wait 19000", "phone 1", "wait 40000", "key OK", "wait 100"), [...there, "end of script"]);
 });

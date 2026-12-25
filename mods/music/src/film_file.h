@@ -41,4 +41,10 @@ int film_next(film_file *f, film_packet *p);                /* 0 at the end, -1 
 int64_t film_seek(film_file *f, int64_t us, int on);
 void film_shape(film_file *f, float *bar, int n);           /* how much happens over the film, 0..1: its data rate */
 int64_t film_peek(const char *path);                        /* the length alone, quickly */
+
+/* Films in TG_MUSIC_PHONE are read from these pieces. `patience`: for how many ms one that is missing is waited for. */
+struct film_pieces;
+void film_from(struct film_pieces *p, int patience);
+void film_patience(int ms);
+int film_waits(void);                                       /* for how many ms that has been so just now */
 #endif

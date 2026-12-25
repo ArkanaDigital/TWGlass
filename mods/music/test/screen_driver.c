@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/* screen_driver <fonts> <player|pair|songs|films> <bottom|left|right> [Movies folder]   The mod's screens without
+/* screen_driver <fonts> <player|pair|songs|films|phone> <bottom|left|right> [Movies folder]   The mod's screens without
  * goggles: a script on stdin says what the player and Bluetooth report, which keys come and when, and the clock runs only
  * as the script waits.
  *   set <field> <value>     player: playing output song songs title artist why position length volume;
@@ -7,6 +7,8 @@
  *   found <id> <signal> <paired> <name>   lost            the headsets listed
  *   sound <file>            16-bit mono at 44.1 kHz, heard from now on
  *   drive <folder>          a USB drive with these films comes; "drive -" goes; "drive !" cannot be read
+ *   wifi <phase> <hotspot> <address> <name>   wwhy <text>      as wifi_look tells it; the hotspot's password: "password"
+ *   phone <here> [name]     a phone has the page open, and has chosen that film there
  *   wait <ms>   key <NAME>   held <NAME>   turn <n>        turn: what main's hook answers next
  *   dump <file>             the canvas as raw 0xAARRGGBB
  * What comes before the first wait is so when the screen opens.
@@ -24,8 +26,11 @@
 #include "../src/drive.h"
 #include "../src/film.h"
 #include "../src/music.h"
+#include "../src/phone.h"
 #include "../src/player.h"
 #include "../src/screen.h"
+#include "../src/wifi.h"
+#include "tg_music_contract.h"
 
 static player_view P = { .songs = 12, .title = "An-Najm", .artist = "Mishary Rashid Alafasy", .length = 748, .volume = 40 };
 static bt_view B = { .volume = -1 };
@@ -34,6 +39,8 @@ static int turns = -1, held, opened;
 static char film_why[128], drive[128] = "-";
 static const char *movies[] = { "/nowhere", drive };
 static int drives;
+static wifi_view W;
+static phone_view H;
 static int16_t *sound;
 static long sound_n, sound_from;
 
@@ -122,6 +129,11 @@ int tg_ui_key(tg_ui *ui, int timeout_ms) {
         else if (sscanf(line, "key %127s", a) == 1) return key_named(a);
         else if (sscanf(line, "held %127s", a) == 1) { held = 1; return key_named(a); }
         else if (sscanf(line, "drive %127s", drive) == 1) drives++;
+        else if (sscanf(line, "wifi %d %d %15s %32[^\n]", &W.phase, &W.hotspot, W.address, W.name) == 4) snprintf(W.password, sizeof W.password, "%s", W.hotspot ? "password" : "");
+        else if (sscanf(line, "wwhy %199[^\n]", W.why) == 1) {}
+        else if (sscanf(line, "phone %d %127[^\n]", &H.here, b) >= 1) {
+            if (b[0]) { H.film = 1; snprintf(H.path, sizeof H.path, TG_MUSIC_PHONE "/%s", b); }
+        }
         else if (sscanf(line, "sound %127s", a) == 1) {
             FILE *f = fopen(a, "rb");
             sound = realloc(sound, 2 * 44100 * 60);
@@ -170,12 +182,20 @@ int film_show(const char *path, int64_t at, int (*turn)(void), char why[128]) {
     return -1;
 }
 
+void wifi_on(void) { puts("wifi on"); }
+void wifi_off(void) { puts("wifi off"); }
+void wifi_look(wifi_view *v) { *v = W; }
+int phone_on(int port, const char *page) { printf("page %s at %d\n", strrchr(page, '/') + 1, port); return 0; }
+void phone_off(void) { puts("page off"); }
+void phone_look(phone_view *v) { *v = H; H.film = 0; }
+
 static int turn(void) { const int t = turns; turns = -1; return t; }
 
 int main(int argc, char **argv) {
     if (argc < 4) return 2;
     fonts = argv[1];
-    int which = !strcmp(argv[2], "pair") ? SCREEN_PAIR : !strcmp(argv[2], "songs") ? SCREEN_SONGS : !strcmp(argv[2], "films") ? SCREEN_FILMS : SCREEN_PLAYER;
+    int which = !strcmp(argv[2], "pair") ? SCREEN_PAIR : !strcmp(argv[2], "songs") ? SCREEN_SONGS : !strcmp(argv[2], "films") ? SCREEN_FILMS :
+                !strcmp(argv[2], "phone") ? SCREEN_PHONE : SCREEN_PLAYER;
     const int place = !strcmp(argv[3], "left") ? PLACE_LEFT : !strcmp(argv[3], "right") ? PLACE_RIGHT : PLACE_BOTTOM;
     if (argc > 4) movies[0] = argv[4];
     films_in(movies, 2);

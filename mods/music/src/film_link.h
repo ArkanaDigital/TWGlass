@@ -11,6 +11,9 @@
 #include <string.h>
 
 #define FILM_RING 65536             /* 1.4 s at 48 kHz */
+#define PIECE (512u << 10)
+#define PIECES 16
+#define PIECES_AHEAD 6              /* 3 MB: some seconds of a phone's film, longer than its Wi-Fi stumbles */
 
 enum { FILM_PAUSED, FILM_PLAYING };
 
@@ -37,9 +40,25 @@ typedef struct {
     _Atomic int waits;              /* for headphones that are being connected */
     _Atomic int volume, charge;     /* the headphones': 0..100; percent, 0: not told */
     char name[48];                  /* theirs, "" without any */
+    /* the phone's: its page is a remote control */
+    _Atomic int64_t jump;           /* to there (us) + 1; 0: none */
+    _Atomic int leave;
+    /* the film's, for that page */
+    _Atomic int64_t at, length;
     /* the film's, at its end */
     char why[128];                  /* why it could not go on, "": it could */
 } film_link;
+
+/* Behind the link, when the film lies on a phone: those pieces of its file that are here. The film's process says where
+ * it reads; the player's gets what comes next from the phone (phone.c). */
+typedef struct film_pieces {
+    uint64_t size;                  /* of the file */
+    _Atomic int64_t near[2];        /* the pieces read last, at two places: a file may keep its sound far from its pictures */
+    _Atomic int64_t waits;          /* since when the film has stood still for one (tgc_mono_ms); 0: it does not */
+    _Atomic uint32_t turns;         /* of its reading: to wait for the phone is not to hang */
+    _Atomic int gone;               /* none will come any more */
+    struct { _Atomic int64_t is; uint8_t data[PIECE]; } piece[PIECES];      /* its number in the file, -1: not here */
+} film_pieces;
 
 static inline void film_put_stamp(film_link *l, film_stamp s) {
     atomic_fetch_add(&l->stamps, 1);

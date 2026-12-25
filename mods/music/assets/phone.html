@@ -1,0 +1,277 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- What phone.c serves to a phone's browser: chooses a film, sends the pieces of it the goggles ask for, and is its remote control. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a1220">
+<title>Movies on your goggles</title>
+<style>
+  :root { --night: #0a1220; --sheet: #132944; --edge: #34445a; --gold: #efc381; --lit: #ffc45e; --text: #f6f3ec; --soft: #b0bac9; --ink: #131720; --amber: #ffb020 }
+  * { box-sizing: border-box }
+  html { color-scheme: dark; -webkit-text-size-adjust: 100% }
+  body { margin: 0; min-height: 100svh; display: grid; background: radial-gradient(130% 60% at 50% 0, #17304f, var(--night) 75%) fixed var(--night);
+    color: var(--text); font: 400 17px/1.45 system-ui, sans-serif; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none }
+  main { width: min(100%, 440px); margin: 0 auto; padding: calc(28px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom));
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 24px; text-align: center }
+  [hidden] { display: none !important }
+  section { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 20px; margin: auto 0 }
+  h1 { margin: 0; font-size: 26px; line-height: 1.2; font-weight: 650; letter-spacing: -.01em; text-wrap: balance; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
+  p { margin: 0; color: var(--soft); text-wrap: pretty }
+  #note { min-height: 3em; font-size: 15px }
+  #note.warn, #why { color: var(--amber) }
+  button, label.button { display: inline-block; font: 600 18px/1 system-ui, sans-serif; color: var(--ink); background: var(--gold); border: 0; border-radius: 16px; padding: 19px 30px; cursor: pointer }
+  button.plain, label.button.plain { background: none; color: var(--soft); font-weight: 500; font-size: 16px; padding: 14px 16px }
+  button:active, label.button:active { background: var(--lit) }
+  button.plain:active, label.button.plain:active { background: var(--sheet) }
+  :focus-visible, input:focus-visible + label { outline: 3px solid var(--lit); outline-offset: 3px }
+  .foot { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px }
+  input[type=file] { position: absolute; opacity: 0; pointer-events: none; width: 1px; height: 1px }
+
+  .way { width: 100%; max-width: 340px }
+  .way circle { fill: var(--gold); animation: go 1.5s infinite ease-in-out }
+  @keyframes go { 0%, 70%, 100% { opacity: .22 } 30% { opacity: 1 } }
+
+  /* the goggles' own stick */
+  #stick { width: min(76vw, 300px); touch-action: manipulation }
+  #stick g { cursor: pointer }
+  #stick .rim { fill: #0d1828; stroke: var(--edge); stroke-width: 2 }
+  #stick .loud { fill: none; stroke: var(--gold); stroke-width: 7; stroke-linecap: round; transition: stroke-dasharray .15s }
+  #stick .rest { fill: none; stroke: #22314a; stroke-width: 7 }
+  #stick .hit { fill: transparent }
+  #stick .mark { fill: none; stroke: var(--text); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round }
+  #stick text { fill: var(--soft); font: 600 13px system-ui, sans-serif; text-anchor: middle }
+  #stick .knob { fill: var(--gold) }
+  #stick .act { fill: var(--ink) }
+  #stick g:active .hit { fill: #ffffff12 }
+  #stick g:active .knob { fill: var(--lit) }
+  #stick g:focus-visible { outline: none }
+  #stick g:focus-visible .hit, #stick g:focus-visible .knob { stroke: var(--lit); stroke-width: 4 }
+
+  .line { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 0; font-variant-numeric: tabular-nums; font-size: 15px; color: var(--soft); text-align: left }
+  .line span:last-child { text-align: right }
+  #place { grid-column: 1 / -1; appearance: none; -webkit-appearance: none; width: 100%; height: 36px; margin: 0; background: none; cursor: pointer }
+  #place::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--gold) var(--at, 0%), var(--edge) 0) }
+  #place::-moz-range-track { height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--gold) var(--at, 0%), var(--edge) 0) }
+  #place::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; margin-top: -9px; border-radius: 50%; background: var(--text); border: 0 }
+  #place::-moz-range-thumb { width: 26px; height: 26px; border-radius: 50%; background: var(--text); border: 0 }
+  #awake { position: fixed; width: 1px; height: 1px; opacity: .01; pointer-events: none }
+  @media (max-height: 640px) { main { gap: 12px; padding-top: 16px } #stick { width: min(60vw, 210px) } }
+  @media (prefers-reduced-motion: reduce) { .way circle { animation: none } }
+</style>
+<main>
+  <section id="choose">
+    <svg class="way" viewBox="0 0 340 130" aria-hidden="true">
+      <rect x="19" y="14" width="56" height="102" rx="12" fill="none" stroke="#f6f3ec" stroke-width="6"/><path d="M40 103h14" stroke="#f6f3ec" stroke-width="4" stroke-linecap="round"/>
+      <g id="dots"></g>
+      <path fill="#f6f3ec" fill-rule="evenodd" d="M232 47q0-14 14-14h60q14 0 14 14v34q0 14-14 14h-13q-7 0-10-7-7-9-14 0-3 7-10 7h-13q-14 0-14-14zm11 4v26q0 7 7 7h6q5 0 7-5 13-16 26 0 2 5 7 5h6q7 0 7-7V51q0-7-7-7h-52q-7 0-7 7z"/>
+      <path d="M241 32l-6-14M311 32l6-14" stroke="#f6f3ec" stroke-width="8" stroke-linecap="round"/>
+    </svg>
+    <h1>Watch a film from this phone on your goggles</h1>
+    <!-- the last type is for iPhones, which know neither .mkv nor .srt and let nobody choose them without it -->
+    <div><input type="file" id="file" aria-label="Choose a film" multiple accept="video/*,.mp4,.m4v,.mov,.mkv,.srt,.vtt,application/octet-stream"><label class="button" for="file">Choose a film</label></div>
+    <p>MP4, MOV or MKV. For subtitles, choose the .srt file together with the film.</p>
+  </section>
+
+  <section id="remote" hidden>
+    <h1 id="title"></h1>
+    <svg id="stick" viewBox="0 0 300 300">
+      <circle class="rim" cx="150" cy="150" r="130"/>
+      <circle class="rest" cx="150" cy="150" r="143"/>
+      <circle class="loud" id="loud" cx="150" cy="150" r="143" pathLength="100" stroke-dasharray="0 100" transform="rotate(90 150 150)"/>
+      <g role="button" tabindex="0" data-do="louder" aria-label="Louder"><path class="hit" d="M150 150L58 58A130 130 0 0 1 242 58z"/><path class="mark" d="M150 43v24M138 55h24"/></g>
+      <g role="button" tabindex="0" data-do="back" aria-label="Back ten seconds"><path class="hit" d="M150 150L58 242A130 130 0 0 1 58 58z"/><path class="mark" d="M60 134l-13 12 13 12"/><text x="54" y="184">10 s</text></g>
+      <g role="button" tabindex="0" data-do="on" aria-label="On ten seconds"><path class="hit" d="M150 150L242 58A130 130 0 0 1 242 242z"/><path class="mark" d="M240 134l13 12-13 12"/><text x="246" y="184">10 s</text></g>
+      <g role="button" tabindex="0" data-do="softer" aria-label="Softer"><path class="hit" d="M150 150L242 242A130 130 0 0 1 58 242z"/><path class="mark" d="M138 246h24"/></g>
+      <g role="button" tabindex="0" id="play" aria-label="Pause"><circle class="knob" cx="150" cy="150" r="58"/><path class="act" id="act"/></g>
+    </svg>
+    <div class="line"><input type="range" id="place" min="0" max="1000" value="0" aria-label="Place in the film"><span id="at">0:00</span><span id="length"></span></div>
+  </section>
+
+  <section id="ended" hidden>
+    <h1 id="again-title"></h1>
+    <p id="why" role="status"></p>
+    <button id="again"></button>
+  </section>
+
+  <p id="note" role="status"></p>
+  <div class="foot" id="foot" hidden><button class="plain" id="stop">Stop</button><label class="button plain" for="file">Another film</label></div>
+</main>
+<video id="awake" muted playsinline aria-hidden="true" tabindex="-1"></video>
+<script>
+"use strict";
+const PIECE = 512 * 1024, ROUNDS = 3, KEEP = "Keep this page open and the screen on: the film comes from here.";
+const $ = (id) => document.getElementById(id), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let film = null;            // { file, text, id, broken }
+let now = null, seen = 0;   // the goggles' last answer, and when it came
+let lost = 0, dragged = false;
+let told = "";              // what became of a choice, until the next one
+
+$("dots").innerHTML = Array.from({ length: 9 }, (_, i) => `<circle cx="${97 + i * 14}" cy="65" r="4" style="animation-delay:${i * 90}ms"/>`).join("");
+
+async function post(to, body) {
+  const r = await fetch(to, { method: "POST", body });
+  if (!r.ok) throw new Error(String(r.status));
+  return Number(await r.text());
+}
+
+/** Asks which piece is wanted, sends it, and has the next one's number for an answer: -1 none for now, -2 no more. */
+async function send(mine) {
+  let n = -1, piece, bad = 0;
+  while (film === mine && n !== -2) {
+    try {
+      piece = n < 0 ? undefined : await mine.file.slice(n * PIECE, (n + 1) * PIECE).arrayBuffer();
+      bad = 0;
+    } catch {
+      if (++bad > 4) { mine.broken = true; if (film === mine) tell("what=stop"); return; }
+      await sleep(300);
+      continue;
+    }
+    try { n = await post(n < 0 ? `take?film=${mine.id}` : `piece?film=${mine.id}&n=${n}`, piece); }
+    catch { n = -1; await sleep(300); }
+  }
+}
+
+/** A name no longer than the goggles' files may have. Its end stays, which tells subtitles from films. */
+function fit(name) {
+  const start = [...name], end = start.splice(-20).join("");
+  while (new TextEncoder().encode(start.join("") + end).length > 250) start.pop();
+  return start.join("") + end;
+}
+
+async function begin(file, text) {
+  const mine = film = { file, text, id: 0, broken: false };
+  now = null;
+  told = "";
+  show();
+  for (let i = 0; film === mine && !mine.id; i++) {
+    if (i) await sleep(700);
+    try {
+      mine.id = await post(`film?size=${file.size}&name=${encodeURIComponent(fit(file.name))}` + (text ? `&text=${encodeURIComponent(fit(text.name))}` : ""), text ?? undefined);
+    } catch { if (i > 8 && film === mine) { film = null; told = "The goggles did not take this film. Choose it once more."; show(); } }
+  }
+  if (film !== mine) return;
+  now = null;               // it was about the film before
+  for (let i = 0; i < ROUNDS; i++) send(mine);
+}
+
+const tell = (what) => { if (film?.id) post(`do?film=${film.id}&${what}`).then(look1, () => {}); };
+
+const clock = (s) => {
+  s = Math.max(0, Math.floor(s));
+  const two = (n) => String(n).padStart(2, "0"), h = Math.floor(s / 3600);
+  return h ? `${h}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
+};
+
+function show() {
+  if (film?.id && now && now.film !== film.id) {
+    film = null;
+    told = now.over ? "The goggles have closed that film." : "Another film was chosen for the goggles.";
+  }
+  const over = film?.id && now?.film === film.id && now.over;
+  $("choose").hidden = !!film;
+  $("remote").hidden = !film || over;
+  $("ended").hidden = !film || !over;
+  $("foot").hidden = !film;
+  $("stop").hidden = over;
+  keepAwake(!!film && !over);
+  let note = told || (film && !over ? KEEP : ""), warn = false;
+  if (film && !over && now?.waits) { note = "Sending the film to the goggles…"; }
+  if (lost > 2) { note = "The goggles do not answer. Is their Movies from phone card open, and this phone in the same Wi-Fi?"; warn = true; }
+  if ($("note").textContent !== note) $("note").textContent = note;
+  $("note").className = warn ? "warn" : "";
+  if (!film) { document.title = "Movies on your goggles"; return; }
+  $("why").textContent = !over ? "" : film.broken ? "This phone does not let the page read the film any more. Choose it anew." : now.why;
+  $("why").hidden = !$("why").textContent;
+  $("again").textContent = $("why").hidden ? "Play again" : "Try again";
+  const name = film.file.name.replace(/\.[^.]*$/, "");
+  $("title").textContent = $("again-title").textContent = name;
+  const playing = now ? now.playing : true, length = now?.length || 0;
+  const at = dragged ? $("place").value / 1000 * length : Math.min(length, (now?.at || 0) + (now?.playing && !now.waits ? Math.min(2, (performance.now() - seen) / 1000) : 0));
+  $("act").setAttribute("d", playing ? "M130 126h13v48h-13zM157 126h13v48h-13z" : "M134 122l42 28-42 28z");
+  $("play").setAttribute("aria-label", playing ? "Pause" : "Play");
+  $("loud").setAttribute("stroke-dasharray", `${now?.volume || 0} 100`);
+  $("loud").style.opacity = now?.volume ? 1 : 0;
+  $("at").textContent = clock(at);
+  $("length").textContent = length ? clock(length) : "";
+  if (!dragged) $("place").value = length ? at / length * 1000 : 0;
+  $("place").disabled = !length;
+  $("place").setAttribute("aria-valuetext", clock(at));
+  $("place").style.setProperty("--at", `${$("place").value / 10}%`);
+  document.title = playing ? name : "Movies on your goggles";
+}
+
+async function look1() {
+  const id = film?.id;
+  try {
+    const r = await fetch("now", { signal: AbortSignal.timeout?.(4000) }), got = await r.json();
+    if (film?.id !== id) return;                // another one was chosen meanwhile
+    now = got;
+    seen = performance.now();
+    lost = 0;
+  } catch { lost++; }
+  show();
+}
+(async () => { for (;;) { await look1(); await sleep(500); } })();
+setInterval(() => { if (film && now?.playing && !dragged) show(); }, 250);
+
+/**
+ * With its screen off a phone stops sending. The browsers' own way to keep it on needs https, and a film with sound would
+ * draw the headphones from the goggles to the phone. A film that comes over a connection does it in silence, so the page
+ * calls itself.
+ */
+async function call() {
+  const dark = document.createElement("canvas"), pen = dark.getContext("2d"), a = new RTCPeerConnection(), b = new RTCPeerConnection();
+  dark.width = dark.height = 16;
+  let n = 0;
+  setInterval(() => { pen.fillStyle = n++ % 2 ? "#000" : "#111"; pen.fillRect(0, 0, 16, 16); }, 500);
+  a.onicecandidate = (e) => { if (e.candidate) b.addIceCandidate(e.candidate); };
+  b.onicecandidate = (e) => { if (e.candidate) a.addIceCandidate(e.candidate); };
+  b.ontrack = (e) => { $("awake").srcObject = new MediaStream([e.track]); };
+  a.addTrack(dark.captureStream(2).getTracks()[0]);
+  await a.setLocalDescription();
+  await b.setRemoteDescription(a.localDescription);
+  await b.setLocalDescription();
+  await a.setRemoteDescription(b.localDescription);
+}
+let called = false;
+function keepAwake(on) {
+  const v = $("awake");
+  if (on && !called) { called = true; call().catch(() => {}); }
+  if (v.srcObject && v.paused === on) on ? v.play().catch(() => {}) : v.pause();
+}
+
+// a phone that saves its battery lets a film begin only once a tap has asked for it
+$("file").addEventListener("click", () => { $("awake").play().catch(() => {}); });
+$("file").addEventListener("change", (e) => {
+  const files = [...e.target.files], isText = (f) => /\.(srt|vtt)$/i.test(f.name);
+  const chosen = files.find((f) => !isText(f)), text = files.find((f) => isText(f) && f.size < 2e6);
+  e.target.value = "";
+  if (chosen) begin(chosen, text);
+  else if (text) { told = "That is only the subtitles. Choose the film together with them."; show(); }
+});
+$("again").addEventListener("click", () => begin(film.file, film.text));
+$("stop").addEventListener("click", () => tell("what=stop"));
+for (const g of document.querySelectorAll("#stick g")) {
+  const act = () => {
+    if (g.id !== "play") { tell(`what=${g.dataset.do}`); return; }
+    const on = !(now ? now.playing : true);
+    if (now) now.playing = on;
+    tell(`what=${on ? "play" : "pause"}`);
+    show();
+  };
+  g.addEventListener("click", act);
+  g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); act(); } });
+}
+$("place").addEventListener("input", () => { dragged = true; show(); });
+// put back where it was it has not changed, for a browser
+for (const e of ["pointerup", "pointercancel"]) $("place").addEventListener(e, () => { setTimeout(() => { dragged = false; }, 100); });
+$("place").addEventListener("change", () => {
+  const to = $("place").value / 1000 * (now?.length || 0);
+  dragged = false;
+  if (now) { now.at = to; seen = performance.now(); }
+  tell(`to=${Math.round(to * 1000)}`);
+});
+</script>
+</html>

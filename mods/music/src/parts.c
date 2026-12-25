@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "bt.h"
 #include "music.h"
 #include "parts.h"
 #include "tgc.h"
@@ -63,6 +64,12 @@ void dots(tg_ui *ui, int x0, int x1, int cy, int half, const float *high, float 
         const int h = WIDE + 2 * (int)(high[i] * (float)(half - WIDE / 2) + .5f);
         tg_ui_rect(ui, left + i * STEP, cy - h / 2, WIDE, h, WIDE / 2, ((float)i + .5f) / (float)n <= played ? C_GOLD : C_QUIET);
     }
+}
+
+const char *first_sentence(const char *why, char *head, size_t n) {
+    const char *end = strstr(why, ". ");
+    snprintf(head, n, "%.*s", (int)(end ? end - why : (int)strcspn(why, ".")), why);
+    return end ? end + 2 : "";
 }
 
 /* ---- the stick and the bar ------------------------------------------------------------------------------- */
@@ -221,4 +228,62 @@ void row(tg_ui *ui, int y, int h, int chosen) {
 
 int scrolled(int first, int chosen, int shown) {
     return chosen < first ? chosen : chosen >= first + shown ? chosen - shown + 1 : first;
+}
+
+/* ---- the goggles and what they look for ------------------------------------------------------------------- */
+
+#define GOGGLES_X (CARD.x + 170)
+#define OTHER_X (CARD.x + CARD.w - 170)
+
+static float d_goggles(float x, float y) {
+    const float s = fabsf(x), nose = 19 - hypotf(x, y - 42);
+    const float body = fmaxf(d_box(x, y, 55, 31, 21), nose), lens = fmaxf(d_box(x, y, 44, 20, 12), nose + 10);
+    const float strap = d_box(s - 63, y - 1, 5, 14, 3), antenna = d_line(s, y, 40, -38, 47, -50, 4.6f);
+    return fminf(fminf(fmaxf(body, -lens), strap), antenna);
+}
+
+static void dot(tg_ui *ui, float px, float py, float r, uint32_t argb) {
+    const float fx = px - floorf(px), fy = py - floorf(py);
+    SHAPE(ui, floorf(px), floorf(py), r + 1, argb, d_disc(x - fx, y - fy, r));
+}
+
+void pair_of(tg_ui *ui, int other, int cy, int there) {
+    SHAPE(ui, GOGGLES_X, cy, 72, C_TEXT, d_goggles(x, y));
+    sign(ui, other, OTHER_X, (float)cy, 112, there ? C_TEXT : C_TRACK);
+}
+
+void between(tg_ui *ui, int phase, float cy, int64_t now, int64_t since, int64_t broken) {
+    const float from = GOGGLES_X + 88, to = OTHER_X - 80, wide = to - from;
+    if (broken < BROKEN_MS || phase == BT_FAILED) {
+        const float gone = phase == BT_FAILED ? .5f : (float)broken / BROKEN_MS, apart = 26 + 40 * gone;
+        for (float d = apart; d < wide / 2; d += 13)
+            for (int side = -1; side < 2; side += 2)
+                dot(ui, from + wide / 2 + (float)side * d, cy, 3.5f, fade(C_RED, 1.3f - gone));
+        return;
+    }
+    if (phase == BT_PAIRING || phase == BT_CONNECTING || phase == BT_CONNECTED) {
+        const int done = phase == BT_CONNECTED;
+        for (int i = 0; i <= (int)(wide / 13); i++) {
+            const float at = (float)i * 13 / wide, middle = fabsf(at - .5f) * wide;
+            /* both sides call and meet in the middle */
+            const float run = cosf(2 * (float)M_PI * (fabsf(at - .5f) + (float)(now % 1100) / 1100));
+            const float v = done ? .35f : run > 0 ? run * run * run : 0;
+            if (done && middle < 50) continue;
+            dot(ui, from + (float)i * 13, cy, 3 + 3 * v, done ? C_GREEN : v > .1f ? C_GOLD : C_QUIET);
+        }
+        if (done) {
+            const float turn = unit((float)since / 380);
+            SHAPE(ui, from + wide / 2, cy, 42, C_GREEN, d_arc(x, y, 37, -(float)M_PI / 2 + turn * (float)M_PI, turn * (float)M_PI, 3));
+            if (since > 260) sign(ui, G_CHECK, from + wide / 2, cy, 26 + 20 * unit((float)(since - 260) / 160), C_GREEN);
+        }
+        return;
+    }
+    for (int i = 0; i < 4; i++) {   /* the goggles call */
+        const float t = (float)((now + i * 650) % 2600) / 2600, r = 20 + t * (wide - 10), light = sinf((float)M_PI * sqrtf(t));
+        const int n = (int)(asinf(unit((34 + 70 * sinf((float)M_PI * t)) / r)) * r / 15);
+        for (int k = -n; k <= n; k++) {
+            const float a = (float)k * 15 / r;
+            dot(ui, from - 30 + r * cosf(a), cy + r * sinf(a), 3.2f, fade(C_GOLD, light * (phase == BT_SEARCHING ? 1 : .4f)));
+        }
+    }
 }

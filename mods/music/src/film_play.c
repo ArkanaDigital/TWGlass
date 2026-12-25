@@ -145,7 +145,7 @@ static int read_turn(void) {
     w.full = w.sound.bytes > AHEAD_BYTES;
     if (w.eof || w.full || w.video.bytes > most || (w.video.n >= AHEAD_PACKETS && (w.hear < 0 || w.sound.n >= 8))) return 0;
     const int r = film_next(w.f, &p);
-    if (r < 0) trouble("The film cannot be read any more. Is the card or drive in?");
+    if (r < 0) trouble(film_waits() ? "Your phone has stopped sending the film." : "The film cannot be read any more. Is the card or drive in?");
     if (r <= 0) return w.eof = 1;
     const int kind = track[p.track].kind;
     if (kind == TRACK_TEXT) {
@@ -375,6 +375,7 @@ void play_turn(play_view *v) {
     } else if (c.hunting) {
         hunt(v, all);
         v->rest = 3;
+        if (film_waits()) c.since = now;                /* the file's fault, not the decoder's */
         if (c.hunting && now - c.since > PATIENCE && !v->trouble) v->trouble = "The goggles' decoder does not get on with this film.";
     } else {
         int64_t ear;
@@ -436,7 +437,8 @@ int play_open(const char *path, int64_t at, film_link *link, const char **why) {
     film_hear(w.f, w.hear);
     link_ = link;
     atomic_store(&link->rate, s.rate = 48000);          /* until its sound tells */
-    s.target = fixed ? 0 : at;
+    const int64_t length = film_length(w.f);            /* a place beyond it was noted for another film of this name */
+    s.target = fixed || (length && at >= length) ? 0 : at;
     s.asked = 1;
     *why = "The goggles have too little memory left for this film.";
     return pthread_create(&thread, NULL, work, NULL) ? -1 : 0;
