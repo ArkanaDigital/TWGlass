@@ -82,6 +82,13 @@ int main(int argc, char **argv) {
         snprintf(c.ssid, sizeof c.ssid, "%s", argv[3]);
         if (sys_read(argv[4], text, sizeof text) < 0) return 2;
         printf("rc=%d %s\n", band_seen(&c, text, err, sizeof err), err);
+    } else if (!strcmp(cmd, "why") && argc == 5) {
+        /* why <band> <ssid> <the furthest wpa_state> */
+        char err[400] = "";
+        memset(&c, 0, sizeof c);
+        if (!band_parse(argv[2], &c.band)) return 2;
+        snprintf(c.ssid, sizeof c.ssid, "%s", argv[3]);
+        printf("rc=%d %s\n", join_why(&c, join_stage(argv[4]), err, sizeof err), err);
     } else if (!strcmp(cmd, "warn") && (argc == 3 || argc == 4)) {
         /* warn <mhz>: a 20 MHz channel; warn <lo> <hi>: the occupied span */
         char w[160];

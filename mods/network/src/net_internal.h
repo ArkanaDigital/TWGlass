@@ -149,6 +149,10 @@ int join_up(const net_cfg_t *c, net_addr_t *a, char *err, size_t n);
 int join_keep(void);
 /* wpa_supplicant reports wpa_state=COMPLETED */
 int join_associated(const char *ifname);
+/* how far a join has come, from wpa_state; and what to say of one that came no further */
+typedef enum { JOIN_SEEKS, JOIN_ASKS, JOIN_KEYS, JOIN_DONE } join_stage_t;
+join_stage_t join_stage(const char *wpa_state);
+int join_why(const net_cfg_t *c, join_stage_t got, char *err, size_t n);
 /* the frequency (MHz) wpa_supplicant reports the join on, 0 when it reports none; lo and hi: the channel it
  * occupies (its width around its centre, signal_poll), else 20 MHz around it */
 int join_freq(const char *ifname, int *lo, int *hi);

@@ -5,6 +5,11 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 ## Unreleased
 
+### Network 0.3.1
+
+- A network that could not be joined: the goggles say whether it was not found, its router does not let them in, or the
+  password is wrong.
+
 ### Music 0.1.0
 
 - New mod: the SD card's MP3 files on Bluetooth or USB-C headphones, also in flight ([README](mods/music/README.md)).
