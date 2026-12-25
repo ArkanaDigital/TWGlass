@@ -1,6 +1,6 @@
 # HDZero on Goggles N3 · where it stands and what is open
 
-Updated 2026-12-18. Branch `users/rachmataditiya/n3-hdzero-realtime`.
+Updated 2026-12-25.
 Start with [AGENTS.md](../AGENTS.md). Every measurement quoted here is in
 the [bench record](safety.md#n3-hdzero-continuous-receiver).
 
@@ -11,17 +11,20 @@ measured on one Goggles N3, firmware 01.00.0900, build 29024.
 
 ## Where it stands
 
-On 18 December the operator saw **half of each picture, late and slow, and
-noise in the other half**. Before that day the panel showed only noise.
+On 25 December the N3 showed a camera from the air on its panel: **60 pictures
+a second for 45 s, none torn**. The operator saw a few speckles now and then.
+Their cause is found and fixed, but that fix has **only run on recordings, not
+on the goggles**.
 
 | Stage | State |
 |---|---|
-| Radio set-up and tune | Works. About 31 s to the first sample. After about half of the set-ups the radio ignores tunes for 16 to 33 s more. |
-| Receive bandwidth | Solved on the bench. The radio's second scan slot gives 20 MHz; the whole Narrow signal is in the samples. |
-| Sample stream to the decoder | Continuous. No ring overrun and no skipped packet in most 8 s runs. |
-| Signal quality at the decoder | Good. Lock, EVM -15.8 dB, pilots 0.97. The synthetic test card reads -17.4 dB and 0.96. |
-| Pictures | **Open.** The decoder finds almost every frame, but nearly all arrive incomplete. |
-| Panel | Holds the last picture for 1.5 s, then shows a status screen. No more DJI wallpaper between pictures. |
+| Radio set-up and tune | Works. The first samples come about 3 s after the start. A channel changes in 7 to 18 ms, and samples come 35 ms later. |
+| Receive bandwidth | Solved. The radio's second scan slot gives 20 MHz; the whole Narrow signal is in the samples. |
+| Sample stream to the decoder | 8 bits, continuous: 514,000 packets in three sessions with one gap, at a start. The radio's task never found time to sleep, so it has little to spare. |
+| Signal quality at the decoder | EVM -24.5 dB from the air, -23.1 dB with a hand moving fast before the camera. It was -15.8 dB on 18 December. |
+| Pictures | All of them reach the panel. **Open** on the goggles: the last speckles. |
+| Panel | The display's own video layer, without slices. It holds the last picture for 1.5 s, then shows a status screen. |
+| Controls | Own quick bar with 17 channels, Search and Exit. Only L4 has been tried with a camera. |
 
 ## How N3 receives HDZero
 
@@ -31,20 +34,26 @@ The N3 has no HDZero receiver in its radio. The path is:
    ([s2_rf_switch.sh](../mods/analog/n3/analog-n3/sdr/s2_rf_switch.sh),
    [s2_ap_hook.c](../mods/analog/n3/analog-n3/sdr/s2_ap_hook.c)).
 2. The daemon tunes, moves the radio's search to its second scan slot and
-   asks for the HDZero stream (`hdz_live` and `hdz_second_slot` in
+   asks for the HDZero stream (`hdz_live` in
+   [s2_hdzero.h](../mods/analog/n3/analog-n3/sdr/s2_hdzero.h), `n3_scan_slot` in
    [s2_sdr_daemon.c](../mods/analog/n3/analog-n3/sdr/s2_sdr_daemon.c)).
-3. The add-on packs every second sample of one antenna into 4+4-bit pairs,
-   8,176 pairs a packet, 15.36 MS/s ([radio_iqp.h](../mods/hdzero/n3/radio_iqp.h)).
+3. The add-on packs every second sample of one antenna into 8+8-bit pairs,
+   4,088 pairs a packet, 15.36 MS/s ([radio_iqp.h](../mods/hdzero/n3/radio_iqp.h)).
 4. The daemon writes the packets to a pipe. The decoder, a child of the
-   daemon, demodulates on the CPU and draws on the panel
-   ([decode.c](../mods/hdzero/n3/decode.c), [display.h](../mods/hdzero/n3/display.h)).
+   daemon, demodulates on the CPU ([decode.c](../mods/hdzero/n3/decode.c)). It
+   removes the radio's offset ([offset.h](../mods/hdzero/n3/offset.h)), brings
+   the samples to 17 MS/s ([resample8.h](../mods/hdzero/n3/resample8.h)) and
+   levels each symbol ([level.h](../mods/hdzero/n3/level.h)).
    The demodulator itself is the pinned G3 source in `third_party/`,
    patched at build time ([hdzero.ts](../host/cli/src/hdzero.ts)).
+5. The viewer in DJI's UI process doubles each picture onto the display's
+   video layer, below DJI's UI
+   ([video_plane.h](../mods/analog/n3/analog-n3/mods/mods/sdr-view/video_plane.h)).
 
 Nothing passes through FM demodulation. The Analog module is only the
 code that runs the radio and reads raw samples on N3.
 
-## Measured on 18 December
+## Measured on 18 December, before the fixes
 
 Sessions of 8 s with the VTX on L4 at bench distance, unless noted.
 
@@ -62,77 +71,36 @@ the decoder found about 470 of them.
 
 ## Open work, in order
 
-- [ ] **Complete pictures.** This is the one thing between the present state
-  and video. With lock, an EVM of -15.8 dB and pilots at 0.97, almost every
-  frame still reaches `picture()` in [decode.c](../mods/hdzero/n3/decode.c)
-  with fewer cells than a whole picture, and is counted in `partial`.
-  It reproduces without the radio: a one-second recording of the live
-  stream, replayed through the decoder, gave lock, pilots 0.97, holes
-  0.014 and 59 incomplete frames of 60. So it can be worked on offline.
-  Ruled out with that recording:
-  - Lost samples. The radio adds a small pulse every millisecond, 33
-    samples long; its spacing is exactly 15,360 samples throughout.
-  - That pulse itself. It raises the power of those samples by 0.5 dB.
-  - The 0.5 MHz offset. The recording shifted to the centre on the host
-    still gives no complete frame.
-  - The sample level, the receive bandwidth and CPU time: see the table.
-
-  Not yet looked at:
-  - What makes the frontend deliver a short frame (`hdz_frontend.c`,
-    `hdz_datalink.c` in the pinned source). Start there.
-  - The N3-only patches to that source in [hdzero.ts](../host/cli/src/hdzero.ts):
-    the acquisition window cut from 200 to 64 symbols and the changed
-    resampler kernel. Build the decoder without them and replay the same
-    recording.
-  - The input rate. G3 decodes this transmitter from 20.48 MS/s with the
-    signal centred; N3 feeds 15.36 MS/s, which leaves 0.3 MHz of margin.
-    The add-on could send two of every three samples instead of one of
-    two, as G3's does.
-  - The decoder's `clock_ppm`, which the report does not print yet.
-- [ ] **Latency and frame rate.** The operator called the picture late and
-  slow. With most frames incomplete this cannot be judged yet. Measure
-  after the item above. The picture thread reached about 47 pictures a
-  second on the test card.
-- [ ] **Test the add-on as CI builds it.** Every wide-stream run used an
-  add-on built on a laptop with Arm GCC 16. The add-on must stay under
-  24,576 bytes; the laptop build is 23,832.
-- [ ] **Control the gain.** The search has three gains. The daemon fixes the
-  first, where noise reads an RMS of 1.9 counts and the VTX at bench
-  distance about 150. The third reads noise at 96 counts, 34 dB more, and
-  is what range needs. The Analog receiver has a gain control to copy.
-- [ ] **Make the tune take.** After about half of the set-ups the radio
-  ignores every tune request for 16 to more than 33 s, then takes the next
-  one. The loop retries 24 times, so this costs time, not the session.
-  Tried without effect: setting 10 MHz and 20 MHz again before each retry,
-  and a tune to a channel 37 MHz away first. Next: read the channel word
-  between requests without tuning again, to see whether the radio takes
-  the first request late or needs a new one.
-- [ ] **Shorten the start and show it.** Each session reloads the radio
-  through the Analog set-up script, whose fixed waits add up to about
-  13 s, and each exit reloads it again. G3 loads the same kind of images
-  with 50 ms polls. The panel shows DJI's wallpaper until samples flow;
-  a status screen during set-up would say what is happening.
-- [ ] **Remaining gaps.** One 8 s run with lock had two ring laps, two ring
-  overruns and 71 packets skipped at the pipe. The add-on's ring holds
-  2.13 ms at 30.72 MS/s and each of its watchdog yields costs up to 1 ms.
-  The decoder's sample threads are pinned to cores, so a higher real-time
-  priority on a core holds them.
+- [ ] **The last speckles.** Install the build with the fix for the edges of the
+  radio's 1 ms window and move a hand fast before the camera. Recordings
+  went from 36.7 wrong cells a picture to 1.4.
+- [ ] **Channels and Search with a camera.** Both work without one. In a
+  simulation a Wi-Fi transmitter within 2 m passed as a camera in 1 to 12 % of
+  the looks at its channels. A threshold of 0.5 instead of 0.2 at reduced gain
+  ended that; try it with a camera at 1 m. A near camera on L1 to L3, which the
+  N3 cannot tune to, may be found on another channel.
+- [ ] **Goggles taken off during a session.** The viewer gives up the video layer
+  when the display returns no buffer for 60 pictures. Whether it does so while
+  its panels are off is not known.
+- [ ] **Longer sessions.** The longest was 50 s. Watch the temperature, `gaps`
+  and `over_budget`: the sample threads used up their share of a core 588
+  times in 45 s. The add-on's ring holds 2.13 ms at 30.72 MS/s and each of its
+  watchdog yields costs up to 1 ms.
+- [ ] **Latency.** Not measured from the camera to the eye. From the finished
+  picture to the display's queue it is 2.2 to 2.4 ms.
+- [ ] **Second antenna.** The stream carries one of the two.
 - [ ] **Filter before dropping samples.** Dropping every second sample folds
   the noise from 7.68 to 9.6 MHz into the outer quarter of the band,
   2.5 dB more there. A half-band filter in the add-on would remove it if
   the radio's processor has the time.
-- [ ] **Read which slot the radio is on.** The session infers a missed slot
-  change from the time an epoch takes. Find the search's state in the
-  radio's RAM and read it.
 - [ ] **Verify standalone operation.** With the receiver running, disconnect
   USB. Press **Left → Mods → HDZero FPV → OK → OK** on N3 and use
   **Back → OK → OK** to exit, also over the status screen. Verify DJI
   video and control each time.
-- [ ] **Verify recovery.** After every bench session the stream FIFO and the
-  presenter were released and the status read idle DJI O4. Still open:
-  DJI video and control, loss of signal and its return, a busy presenter.
-- [ ] **Integrate after verification.** Match G3's channel picker, RF Band,
-  source switching, web status, recording and exit behaviour. Keep
+- [ ] **Verify recovery.** The radio and DJI's screen return after every session.
+  Still open: DJI video and control with an aircraft, loss of signal and its
+  return, a busy presenter.
+- [ ] **Match the rest of G3.** RF Band, web status and recording. Keep
   unsupported modes unavailable. Wide needs more than this path gives.
 - [ ] **Demodulate in the radio.** G3's other receiver does, and the host
   reference for it runs on N3 packets
@@ -148,12 +116,32 @@ the decoder found about 470 of them.
 - **20 MHz receive path.** The path the Analog set-up leaves passes 10 MHz
   of the 14.76 MHz signal. See the next section for how the second scan
   slot was found and how the session uses it.
-- **4-bit level.** The add-on aimed the packet peak at 10 steps, which left
-  the samples a spread of 2.4 steps and the decoder's SNR at the 18 dB
-  that allows. It now aims at 14: spread 3.2 steps.
+- **Complete pictures** (24 December, off the goggles). A camera ends its
+  pictures 53 or 876 cells early and the decoder refused all of those.
+- **8-bit samples and a longer resampler** (24 December, off the goggles).
+  4 bits and four taps left 3 to 7 % of a picture's cells wrong.
+- **The add-on's size** (25 December). It may take 24,576 bytes. GCC 16.2 makes
+  24,017 of them and CI's GCC 14.2.1 some 400 more, so the N3 build leaves out
+  the console text and what only the Goggles 3's commands use.
+- **Gain** (24 December). The set-up fixes the search's second gain, which has
+  the front amplifier on, and the Analog receiver's gain control follows the
+  level with limits for OFDM.
+- **Ignored tunes** (25 December). The search reads its channel only when it
+  changes its slot or its gain. The set-up had stopped the timer of both.
+- **Pictures that stopped** (25 December). DJI's kernel ended the decoder when
+  the real-time threads of a core together ran for 950 ms of a second. They
+  now share 60 ms of every 100 ms ([budget.h](../mods/hdzero/n3/budget.h)).
+- **Speckles** (25 December). The radio's offset correction leaves a new offset
+  every millisecond, its zero lay on two carriers of the picture, and a hand
+  before the antenna changes the strength within milliseconds. The decoder
+  removes the first and levels the last. The set-up moves the zero.
+- **Slices in moving pictures** (25 December). Painting DJI's UI layer took
+  15 ms a picture. The video layer takes 2.
+- **Channel, Search and Exit** (25 December). HDZero has its own quick bar and
+  keeps its channel for the next start.
 - **Panel.** The picture thread keeps the panel for the whole stream, holds
   the last picture for 1.5 s as G3 does, then draws G3's status screen.
-- **Pipe and retries.** Up to four epochs of pipe, and 24 tune attempts.
+- **Pipe.** Up to four epochs.
 - **Report.** The decoder reports per-thread CPU and wait times, carrier
   offset, SNR, sample level, packets per scale and status screens. See
   the [README](../mods/hdzero/README.md#n3-bench-replay).
@@ -164,7 +152,9 @@ The radio's own program searches with two scan slots and changes between
 them every 480 counts of its timer. Each slot has a channel and a
 bandwidth code: 4 is 10 MHz at 15.36 MS/s, 5 is 20 MHz at 30.72 MS/s.
 The stock values are 10 MHz on the first slot and 20 MHz on the second.
-The Analog set-up holds the search on the first slot.
+The Analog set-up keeps the search on the first slot. The search's timer
+stays as it is: the search reads the channel only when it changes its slot or
+its gain, and with the timer stopped it ignored new channels.
 
 | Word | Address | Meaning |
 |---|---|---|
@@ -172,23 +162,35 @@ The Analog set-up holds the search on the first slot.
 | Slot channels | 0x71253324, 0x71253328 | channel in the upper half, and in the lower half |
 | Tuned channel | 0x71238dac | upper half |
 | Slot the search wants | 0x73029da4 | stock `f0f1fbb0`; `bf002001` makes it the second slot |
-| Search hold | 0x73029db0 | held `7320e050`, stock `7320d040` |
-| Gain index for the next window | 0x73029c64 | stock `7ba29906`; `22009906` fixes the first of three |
+| Gain the search wants | 0x73029d94 | stock `09122217`; `22012217` fixes the second of three |
+| Search's timer | 0x73029db0 | stock `7320d040`; leave it |
+| Slot in use | 0x7124c500 | second byte |
+| Gain step in use | 0x7124c502 | byte; a wrong value makes the search set up again within 1 ms |
 | Receiver tick counters | 0x520410b8 + 0x1000 per receiver | receivers 2 and 3 run, 0 and 1 do not |
 
-After the tune, `hdz_second_slot` checks the stock words, fixes the gain
-index, lets the search change slot once and holds it again. All of it is
-in the radio's RAM and returns with the radio's reset at the end of the
-session. The add-on then reads a ring at 30.72 MS/s and sends every
-second sample (`hdz_radio_pack2`).
+A tune writes the channel for both slots and then a wrong gain step, so the
+search takes the channel at its next step. `n3_scan_slot` changes the wanted
+slot and waits until it is in use. All of it is in the radio's RAM and returns
+with the radio's reset at the end of the session. The add-on then reads a
+ring at 30.72 MS/s and sends every second sample. The Analog receiver uses
+the same slot for its 20 MHz ([bench record](safety.md#n3-analog-receiver)).
 
-Do not repeat these, they were tried on 18 December:
+Do not repeat these, they were tried between 18 and 25 December:
 
 - Bandwidth code 5 on the first slot: all four receivers stop.
 - The set-up script's `n3_ab_keep2`: no tune takes any more.
-- `n3_ab_profile1`: it forces the gain index, nothing else.
+- Bandwidth code 4 on the second slot, then a change to that slot: the radio
+  stops answering until the daemon resets it.
+- An add-on that stops the running receive DMA to read the whole ring, then a
+  change of bandwidth: the goggles hang and need a power cycle. The ring can
+  only be read while it fills, or with the daemon's `capture`, which starts
+  the DMA again.
 - Reading the radio's main program below 0x71200000 through the add-on
   while the radio runs: the radio stops. The daemon's `readmem` refuses it.
+- The search's timer stopped (`7320e050` at 0x73029db0): every tune is ignored
+  after about half of the set-ups.
+- A test that fills the goggles' memory. There is no swap, and the goggles
+  freeze until a power cycle.
 
 To read more of the radio's program: the search routine and the data
 from 0x71200000 and 0x73018000 up can be read through the add-on's
@@ -217,7 +219,9 @@ On the bench:
 - **Install.** `./tg install --bundle=<dir>` installs a receiver bundle and
   keeps it across restarts. Keep the previous bundle to go back. To try a
   change, replace only the files that changed in the installed bundle and
-  their sizes and hashes in its `manifest.json`.
+  their sizes and hashes in its `manifest.json`. Restart the goggles after
+  several installs, as DJI's log program keeps growing. With a Goggles 3 on the
+  same computer add `--serial=device:e3t_zv300`.
 - **Run.** Start from the goggles, or `./tg dev n3-hdzero --live --bench`
   for 8 s. The session interrupts DJI video and control. Run it only with
   no aircraft linked and the flight controller disarmed.
@@ -239,10 +243,12 @@ there by itself.
 | Symptom | First check |
 |---|---|
 | Receiver refused | [CLI readiness and restore](../host/cli/src/n3hdzero.ts), [target contract](../contract/targets.json) and matching build capability. |
-| No packets | The daemon's `hdzero:` lines name the stage that ended the session and each tune attempt. Check FIFO ownership, idle worker and reader readiness. |
+| No packets | The daemon's `hdzero:` lines name the stage that ended the session. Check FIFO ownership, idle worker and reader readiness. |
+| The picture stops after a second or two | Look for `RT throttling` in the kernel's log, `/blackbox/system/kmsg.log`. It names the program that used a core for too long. |
+| Speckles | Record the stream and replay it. `carrier_hz` reads about +67 kHz when the radio's zero lies on the empty carriers. |
 | Packets but no lock | Record the stream and look at its spectrum: a Narrow signal runs from -7.9 to +6.9 MHz. The report gives `carrier_hz`, `snr_db`, `level` and `shift`. |
 | Frequent resets | The daemon logs the radio's gap causes (control rewritten, ring lap, receiver paused, ring overrun) and the packets a full pipe cost. The report's `thread_ms` gives each thread's time on a CPU and waiting for one: a wait near the run time means the decoder was kept off the cores. |
-| Lock but incomplete pictures | The first open item above. Compare `partial`, `dropped` and `frames` with a replay of the [synthetic test](../mods/hdzero/test/n3.test.ts). |
+| Lock but incomplete pictures | `partial` counts pictures more than a row short, so samples were lost: look at `gaps`. Compare `dropped` and `frames` with a replay of the [synthetic test](../mods/hdzero/test/n3.test.ts). |
 | Lock but no motion | Compare [decoder](../mods/hdzero/n3/decode.c) and [display](../mods/hdzero/n3/display.h) counters. |
 
 ## Other models
