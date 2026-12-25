@@ -66,6 +66,11 @@ void tg_ui_close(tg_ui *ui);
 
 uint32_t *tg_ui_pixels(tg_ui *ui);                /* canvas, TG_UI_W x TG_UI_H */
 int tg_ui_present(tg_ui *ui);                     /* 0 ok */
+/* A moving picture under the canvas (full-screen apps only). `draw` fills n rows of the frame from row `from` on, both
+ * even, from its top to its foot: NV12, BT.709, `stride` bytes a row. The canvas, transparent where the picture is to be
+ * seen, is laid over rows top..bottom alone. Shown at `at` (CLOCK_BOOTTIME, ms), or at once if that is over. */
+typedef void (*tg_ui_picture)(void *user, int from, int n, uint8_t *luma, uint8_t *chroma, int stride);
+int tg_ui_present_over(tg_ui *ui, tg_ui_picture draw, void *user, int top, int bottom, int64_t at);
 /* Next key, waiting up to timeout_ms (-1 = forever). TG_UI_NONE on timeout. */
 int tg_ui_key(tg_ui *ui, int timeout_ms);
 /* 1 when the key returned last was the repeat of one being held, not a new press. */

@@ -56,6 +56,8 @@ struct tg_ui {
     void *desc[UI_FRAMES];
     uint8_t *va[UI_FRAMES];
     int busy[UI_FRAMES];
+    uint32_t turn[UI_FRAMES];        /* which push it was */
+    int over;                        /* 1 + the frame on screen when it holds a picture under the canvas */
     uint8_t *nv12;                   /* staging (cached) before the copy to the frame */
     pthread_mutex_t mu;
     uint32_t pushed;
