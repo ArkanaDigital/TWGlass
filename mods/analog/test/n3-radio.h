@@ -20,6 +20,7 @@ extern struct radio {
     int setups, reverts;
 
     int decoders, running, packets, breaks, searching, said;   /* said: the channel in the last packet's header */
+    unsigned card;                              /* and what it says for the signal card */
     double lives, hangs, seen, dark;            /* a decoder's time until it dies or stops reading; longest time without samples */
     double after;                               /* from the packet that says "searching" to the next with samples */
 } radio;

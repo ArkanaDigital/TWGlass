@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include "sdr_shm3.h"
 #include "../n3/display.h"
+#include "g3_analog_hud.h"
 
 enum { W = 720, H = 536 };
 static uint8_t input[1440 * 1080 * 3 / 2];
@@ -90,6 +91,28 @@ static void motion(void) {
     assert(hdz_n3_frame(&p, input, W, H) == 4);
     assert(hdz_n3_close(&p) == 4);
     assert(!unlink(N3_ANALOG_VIDEO));
+}
+
+// What the presenter makes of the numbers beside a picture.
+static void card(void) {
+    hdz_n3_display_t p = {0};
+    g3h_params_t hud;
+    for (int known = 0; known < 2; ++known) {
+        if (known) {
+            p.link.card = 1 | 32 | 64 | 2 << 10 | 1 << 15 | 1 << 16 | (uint32_t)-62 << 24;
+            p.link.meta = 5 << 2 | 3 << 6 | 1 << 9 | 1 << 27 | 3u << 28;
+        }
+        assert(!hdz_n3_frame(&p, input, W, H));
+        assert((p.m->flags & 9) == 9);
+        g3h_unpack_params(p.m->flags, p.m->hud_meta, p.m->ant_sel, p.m->signal_db, 69, &hud);
+        assert(hud.is_4_3 && hud.ant_sel == 1 && hud.hud_side == (known ? G3H_SIDE_RIGHT : G3H_SIDE_OFF));
+    }
+    assert(hud.hud_layout == G3H_LAY_SIDE_MID && hud.hud_size == 2 && hud.cvbs_ok && hud.bars == 3);
+    assert(hud.sig_db == -62 && hud.bat_pct == 69 && !hud.recording && !hud.show_banner);
+    char name[8];
+    g3h_fmt_ch(hud.band_idx, hud.ch_idx, name);
+    assert(!strcmp(name, "L4"));
+    assert(!hdz_n3_close(&p));
 }
 
 // Something ended the writer between two of its stores. The next one goes on in
@@ -181,6 +204,7 @@ int main(int argc, char **argv) {
     colors(1440, 1080);
     if (argc == 2 && !strcmp(argv[1], "colors")) return 0;
     motion();
+    card();
     successor();
     assert(hdz_n3_present(input, W - 1, H) == 4);
     assert(access(N3_ANALOG_VIDEO, F_OK) != 0);

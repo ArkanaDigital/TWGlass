@@ -33,6 +33,8 @@ static int published_after(const char *video, uint64_t deadline) {
 }
 
 static unsigned channel; // MHz in every packet, as the daemon writes it. 0: not from the daemon
+// Beside it, for the signal card: the HUD on the right at -62 dBm.
+#define CARD (1u | 32u | 64u | 1u << 10 | 1u << 15 | 1u << 16 | (uint32_t)-62 << 24)
 
 static void send_card(const char *card, int writer, const char *video, const char *stop_file) {
     enum { PAIRS = HDZ_PAIRS, HALF = 384 };
@@ -78,6 +80,7 @@ static void send_card(const char *card, int writer, const char *video, const cha
         assert(packet[0] == IQP_MAGIC && packet[1] == ((shift << 24) | (0x28u << 16) | (uint16_t)seq));
         assert(packet[2] == PAIRS && !packet[3]);
         packet[2] |= channel << 16;
+        if (channel) packet[3] = CARD;
         ssize_t n = write(writer, packet, sizeof packet);
         if (n != sizeof packet) {
             assert(stopped && (n > 0 || errno == EPIPE));
@@ -134,6 +137,11 @@ static int replaced(const char *card, int writer, int pid) {
     send_card(card, writer, NULL, NULL);
     for (int i = 0; i < 400 && shown < seq + 5; ++i, usleep(10000))
         assert(pread(fd, &shown, sizeof shown, offsetof(sdr_shm3_t, commit_seq)) == sizeof shown);
+    unsigned flags, meta;
+    int db;
+    assert(pread(fd, &flags, 4, offsetof(sdr_shm3_t, flags)) == 4 && pread(fd, &meta, 4, offsetof(sdr_shm3_t, hud_meta)) == 4);
+    assert(pread(fd, &db, 4, offsetof(sdr_shm3_t, signal_db)) == 4 && db == -62 && flags == ((CARD & 0xffffffu) | 9));
+    assert(meta == (4u << 2 | 0u << 6 | 1u << 9 | 1u << 27 | 4u << 28)); // R1, a clean picture
     assert(shown >= seq + 5 && !stat(N3_ANALOG_VIDEO, &after) && before.st_ino == after.st_ino);
     assert(!close(writer) && !close(fd));
     return hdz_finish_decoder(pid);

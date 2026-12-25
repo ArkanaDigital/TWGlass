@@ -49,6 +49,7 @@
 #include "hud.h"
 #include "later.h"
 #include "load.h"
+#include "osd.h"
 #include "radio.h"
 #include "s2_radio.h"
 #include "../s2_levels.h"
@@ -232,10 +233,6 @@ typedef struct {
     double   evm_db, cp;
 } live_info_t;
 
-static int link_bars(double evm_db) {
-    return evm_db < -16.5 ? 4 : evm_db < -13.5 ? 3 : evm_db < -10.5 ? 2 : 1;
-}
-
 /* Rough input level: same scale as the scan's estimate */
 static int est_dbm(uint32_t peak, int gain_db) {
     return (int)(-95.0 + 20.0 * log10(peak > 1u ? (double)peak : 1.0) - (double)gain_db);
@@ -350,24 +347,6 @@ static void draw_status_screen(live_ctx_t *ctx, const char *headline, hud_color_
     pthread_mutex_unlock(&ctx->screen_mu);
 }
 
-/* The flight controller's OSD (MSP DisplayPort) in the 5x7 font: letters, digits and the few signs it has;
- * Betaflight's own symbols (arrows, battery, ...) are left out. */
-static void draw_osd(screen_buf_t *b, const hdz_mode_t *mode, const hdz_osd_t *o) {
-    if (o->cols <= 0 || o->rows <= 0) return;
-    const int cw = mode->w / o->cols, chh = mode->h / o->rows;
-    int scale = cw / 6 < chh / 8 ? cw / 6 : chh / 8;
-    if (scale < 1) scale = 1;
-    for (int r = 0; r < o->rows && r < HDZ_OSD_ROWS; r++) {
-        for (int c = 0; c < o->cols && c < HDZ_OSD_COLS; c++) {
-            const uint16_t v = o->cell[r][c];
-            if (!((v >= '0' && v <= '9') || (v >= 'A' && v <= 'Z') || (v && strchr(".:-/%()+=", (int)v)))) continue;
-            const char s[2] = { (char)v, 0 };
-            hud_text_rim(b->y, mode->w, mode->h, b->stride, c * cw + (cw - 5 * scale) / 2,
-                         r * chh + (chh - 7 * scale) / 2, scale, s, 235);
-        }
-    }
-}
-
 typedef struct {
     uint64_t wait, decode, scale, push;
     unsigned count;
@@ -455,7 +434,7 @@ static void *pic_worker_fn(void *arg) {
         }
         if (row < 0) continue;
         const uint64_t ready = w->ready[s];
-        if (__atomic_load_n(&g_show_osd, __ATOMIC_RELAXED)) draw_osd(&src, mode, &w->osd[s]);
+        if (__atomic_load_n(&g_show_osd, __ATOMIC_RELAXED)) draw_osd(src.y, src.stride, mode, &w->osd[s]);
         const uint64_t decoded = now_us();
         int dw, dh;
         hdz_dimensions(mode->w, mode->h, __atomic_load_n(&g_shape, __ATOMIC_RELAXED), &dw, &dh);

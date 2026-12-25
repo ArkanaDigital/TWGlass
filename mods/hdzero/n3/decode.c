@@ -19,6 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "budget.h"
+#include "card.h"
 #include "decode.h"
 #include "display.h"
 #include "hdz_channels.h"
@@ -26,6 +27,7 @@
 #include "hdz_hud.h"
 #include "iq_pack.h"
 #include "offset.h"
+#include "osd.h"
 #include "picture.h"
 #include "probe.h"
 #include "radio_iqp.h"
@@ -44,12 +46,13 @@ typedef struct {
     pthread_mutex_t mu;
     pthread_cond_t cv;
     picture_queue_t queue;
-    struct { hdz_mode_t mode; uint64_t ready; size_t size; uint8_t cells[HDZ_MAX_STREAM]; } slot[PIC_SLOTS];
+    struct { hdz_mode_t mode; hdz_osd_t osd; unsigned bars; uint64_t ready; size_t size; uint8_t cells[HDZ_MAX_STREAM]; } slot[PIC_SLOTS];
     int active, stop, noticed;  // noticed: the status screen is up
 } picture_pipe_t;
 
 typedef struct {
     decoder worker;
+    const hdz_frontend_t *fe;
     picture_pipe_t *pictures;
     uint8_t *preview;
     hdz_mode_t first;
@@ -62,6 +65,7 @@ typedef struct {
     uint64_t deadline, next, last_picture;
     int busy, stream, panel;
     unsigned mhz;  // the daemon's channel, 1 while it searches
+    uint32_t card; // the header's word for the signal card (display.h)
     int seen;      // a picture came on this channel
 } result_t;
 
@@ -186,12 +190,20 @@ static int stale(uint64_t ready) {
     return ready && hdz_mono_us() - ready >= N3_IDLE_MS * 1000u;
 }
 
+static void set_card(result_t *r, unsigned mhz, unsigned bars) {
+    r->display.link.card = __atomic_load_n(&r->card, __ATOMIC_RELAXED);
+    r->display.link.meta = hdz_card_meta(mhz, bars);
+    r->display.link.mhz = mhz;
+}
+
 // Returns whether the picture went to the panel, for a stream.
-static int render(result_t *r, const uint8_t *cells, size_t n, const hdz_mode_t *m, uint64_t ready) {
+static int render(result_t *r, const uint8_t *cells, size_t n, const hdz_mode_t *m, const hdz_osd_t *osd, unsigned bars, uint64_t ready) {
     if (finished(r) || stale(ready)) return 0;
     uint8_t *dst = !r->frames && r->preview ? r->preview : scratch;
     decode_picture(&r->worker, m, cells, n, dst, dst + m->w * m->h, m->w);
+    draw_osd(dst, m->w, m, osd);
     if (ready && (finished(r) || stale(ready))) return 0;
+    set_card(r, r->mhz, bars);
     if (!r->frames) r->first = *m;  // Mode names are string literals in hdz_mode.h.
     if (r->stream || !r->deadline) {
         r->frames++;
@@ -222,11 +234,16 @@ static void picture(void *ctx, const uint8_t *cells, size_t n, const hdz_mode_t 
     // More than a row short means that symbols were lost on the way.
     r->partial += n + hdz_mode_row_cells(m) < hdz_mode_stream(m);
     picture_pipe_t *p = r->pictures;
-    if (!p) { render(r, cells, n, m, 0); return; }
+    hdz_status_t status;
+    hdz_frontend_status(r->fe, &status);
+    const unsigned bars = (unsigned)link_bars(status.evm_db);
+    if (!p) { render(r, cells, n, m, hdz_frontend_osd(r->fe), bars, 0); return; }
     if (finished(r)) return;
     pthread_mutex_lock(&p->mu);
     unsigned i = picture_offer(&p->queue, &r->replaced);
     p->slot[i].mode = *m;
+    p->slot[i].osd = *hdz_frontend_osd(r->fe);
+    p->slot[i].bars = bars;
     p->slot[i].ready = hdz_mono_us();
     p->slot[i].size = n;
     memcpy(p->slot[i].cells, cells, n);
@@ -253,6 +270,7 @@ static void notice(result_t *r, unsigned mhz, int lost) {
     hud_text(y, W, H, W, IX, PY + 160, 2, lost ? "CHECK VTX CHANNEL AND POWER" : "SET THE VTX TO 540P60 NARROW", 200);
     hud_fill(y, uv, W, H, W, IX, PY + 208, IW, 2, HUD_LINE);
     hud_text(y, W, H, W, IX, PY + 232, 2, "UP  QUICK BAR     BACK  EXIT", 175);
+    set_card(r, mhz, 0);
     __atomic_store_n(&r->busy, hdz_n3_frame(&r->display, scratch, W, H), __ATOMIC_RELAXED);
     if (!r->busy) ++r->notices;
     __atomic_store_n(&r->last_picture, 0, __ATOMIC_RELAXED);
@@ -291,7 +309,7 @@ static void *show_pictures(void *ctx) {
         p->active = 1;
         pthread_mutex_unlock(&p->mu);
         if (i == PIC_SLOTS) notice(r, mhz, seen);
-        else shown = render(r, p->slot[i].cells, p->slot[i].size, &p->slot[i].mode, p->slot[i].ready);
+        else shown = render(r, p->slot[i].cells, p->slot[i].size, &p->slot[i].mode, &p->slot[i].osd, p->slot[i].bars, p->slot[i].ready);
         pthread_mutex_lock(&p->mu);
         // A picture that came too late to show leaves the panel as it was.
         if (shown) { p->noticed = 0; r->seen = 1; }
@@ -328,6 +346,20 @@ static void tuned(result_t *r, unsigned mhz) {
     if (!p) return;
     p->noticed = 0;
     __atomic_store_n(&r->last_picture, mhz == 1 ? 0 : hdz_mono_us() + TUNED_MS * 1000u - N3_HOLD_MS * 1000u, __ATOMIC_RELAXED);
+    pthread_cond_signal(&p->cv);
+    pthread_mutex_unlock(&p->mu);
+}
+
+// The first packets bring what the card needs to a status screen that is up
+// since before the radio was ready.
+static void new_card(result_t *r, uint32_t word) {
+    const uint32_t was = r->card;
+    if (word == was) return;
+    __atomic_store_n(&r->card, word, __ATOMIC_RELAXED);
+    picture_pipe_t *p = r->pictures;
+    if (!p || !((word ^ was) & 0xffffffu)) return;
+    pthread_mutex_lock(&p->mu);
+    p->noticed = 0;
     pthread_cond_signal(&p->cv);
     pthread_mutex_unlock(&p->mu);
 }
@@ -482,6 +514,10 @@ static int replay_iq(FILE *in, size_t remaining, format_t fmt, unsigned rate, hd
             }
             remaining -= sizeof h;
             ++r->scale[h.shift];
+            if (h.peak) { // from the daemon, which has something else to say here
+                new_card(r, h.lost);
+                h.lost = 0;
+            }
             if (!pairs) tuned(r, h.peak);
             int gap = h.lost || (h.fmt & IQP_FMT_PAUSE) || skipped ||
                       (pairs && (h.seq != next || IQP_FMT_ANT(h.fmt) != antenna || (h.peak && h.peak != r->mhz)));
@@ -607,6 +643,7 @@ static int replay(FILE *in, size_t bytes, format_t fmt, unsigned rate, hdz_band_
     for (;;) {
         hdz_frontend_t *fe = hdz_frontend_create(rate, 0.0, 4, band);
         if (!fe) return -1;
+        r->fe = fe;
         if (fmt != SYMBOLS) hdz_frontend_start_thread(fe);
         rc = fmt == SYMBOLS ? replay_symbols(in, bytes, fe, r) : replay_iq(in, bytes, fmt, rate, band, fe, r, &resume);
         if (fmt != SYMBOLS) {

@@ -188,6 +188,7 @@ static long pipe_write(const uint8_t *p, long n)
     assert(n == PACKET && dec.used + n <= dec.full && p[0] == 'I' && p[8] == (4088 & 255));
     const uint16_t s = (uint16_t)(p[4] | p[5] << 8);
     radio.said = p[10] | p[11] << 8;
+    memcpy(&radio.card, p + 12, 4);
     static double marked;
     if (radio.said == 1) { radio.searching++; marked = radio.time; return n; }
     if (marked) { radio.after = radio.time - marked; marked = 0; }

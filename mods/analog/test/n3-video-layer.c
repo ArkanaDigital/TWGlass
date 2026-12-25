@@ -382,6 +382,11 @@ int main(int argc, char **argv)
             for (int i = 0; i < 300 && !clear(open); i++) usleep(10000);
             assert(clear(open));
         }
+        /* What changes beside it meanwhile, such as the goggles' battery, shows too. */
+        writer.m->flags |= 32 | 64 | 1 << 15 | 1 << 16;
+        writer.m->hud_meta = G3H_META_VALID_BIT;
+        for (int i = 0; i < 300 && !hud(); i++) usleep(10000);
+        assert(hud());
     }
     analog();
     for (int i = 0; i < 300 && ui[front][MID] != DJI; i++) usleep(10000);

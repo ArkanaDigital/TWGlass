@@ -1325,10 +1325,10 @@ static void sv_clear_layer_cb(uint32_t *dst_surf, int is_backbuf, void *arg)
 
 /* Draws the UI layer above the picture again: at once for the menu (`now`), for what the HUD and
  * the top bar say of the signal five times a second at most. */
+static unsigned g_hud_drawn;
 static void sv_update_clear_layer(int now)
 {
     static long at_us;
-    static unsigned hud;
     const long t = sv_now_us();
     if (!now && t - at_us < 200000L) return;
     static uint32_t bar[SHM3_OVL_W * SHM3_OVL_H];
@@ -1336,14 +1336,14 @@ static void sv_update_clear_layer(int now)
     memcpy(bar, g_shm3->ovl, sizeof bar);
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     const int whole = !(drawn & 1u) && drawn == g_shm3->ovl_gen, other = whole && memcmp(g_bar, bar, sizeof bar);
-    if (!now && !other && hud == g_hud_cache.changes) return;
+    if (!now && !other && g_hud_drawn == g_hud_cache.changes) return;
     if (other) {
         pthread_mutex_lock(&g_hud_mtx);
         memcpy(g_bar, bar, sizeof bar);
         pthread_mutex_unlock(&g_hud_mtx);
     }
     at_us = t;
-    hud = g_hud_cache.changes;
+    g_hud_drawn = g_hud_cache.changes;
     g_push_flip(sv_clear_layer_cb, NULL);
 }
 
@@ -2571,6 +2571,14 @@ static void *sv_worker_main(void *arg)
              * and BACK/ENTER keep working and the panel stays at 100 Hz (no stock double
              * blank). The last frame stays frozen on screen; just stop calling it live. */
             __atomic_store_n(&g_video_live, 0, __ATOMIC_RELEASE);
+        }
+        /* HDZero's status screen comes once: no next picture brings what changes beside it, such as the battery. */
+        if (src_px && !seq_changed && g_on_layer) {
+            if (stale && pthread_mutex_trylock(&g_hud_mtx) == 0) {
+                g3h_update_cache(&g_hud_cache, &hud_params);
+                pthread_mutex_unlock(&g_hud_mtx);
+            }
+            if (g_hud_drawn != g_hud_cache.changes) sv_update_clear_layer(0);
         }
 
         if (video_active && sv_shm_mapped()) {
