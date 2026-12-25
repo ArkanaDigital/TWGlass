@@ -67,7 +67,7 @@ static void check(hdz_band_t band, double crystal) {
     hdz_resampler_t rs;
     assert(iq && packed && !hdz_resampler_init(&rs, rate, 0, band));
     hdz_cf_t *y = malloc(hdz_resampler_capacity(&rs, in) * sizeof *y);
-    hdz_frontend_t *fe = hdz_frontend_create(rate, 0, 8, band);
+    hdz_frontend_t *fe = hdz_frontend_create(rate, 0, HDZ_AVERAGE, band);
     assert(y && fe);
     transmit(iq, pairs, fs, chip, offset, shift);
 

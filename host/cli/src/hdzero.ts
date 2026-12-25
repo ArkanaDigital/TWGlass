@@ -102,9 +102,34 @@ function prepareCpuTracking(view: string) {
   patch(fe, "d in [-36..+36]", "d in [-44..+44]");
   patch(fe, "int d = -36; d <= 36;", "int d = -44; d <= 44;");
 
-  // Refresh every two comb cycles and anchor the channel signs to the
-  // continual pilots of the symbol being equalized.
-  patch(fe, "#define GAIN_EVERY   32", "#define GAIN_EVERY   8");
+  // Bring every symbol to one strength before the channel is averaged. In
+  // flight the strength changes within milliseconds.
+  const fit = "int good = hdz_pilot_fit(g_lay.pil_k, phi, mg, &c, &g), was_good = (fe->bad == 0);";
+  patch(fe, '#include "pilots.h"', '#include "pilots.h"\n#include "level.h"');
+  patch(fe, fit, `${fit}\n        if (good) fe->level = hdz_level(fe, mg);`);
+  patch(fe, "int        have_ref, bad;", "int        have_ref, bad;\n    float      level;");
+  patch(fe, "float     dc, bp, hole_pw;", "float     dc, bp, hole_pw, level;");
+  patch(fe, "in->good = (uint8_t)good;", "in->good = (uint8_t)good;\n        in->level = fe->level > 0 ? fe->level : 1;");
+  patch(fe, "hdz_ramp(fe->rot_cr, fe->rot_ci, HDZ_EQ_NB, in->A + in->B * B0, in->B);",
+    `hdz_ramp(fe->rot_cr, fe->rot_ci, HDZ_EQ_NB, in->A + in->B * B0, in->B);
+    for (int k = 0; k < HDZ_EQ_NB; k++) { fe->rot_cr[k] *= in->level; fe->rot_ci[k] *= in->level; }`);
+  const turn = `static float turn_to_ramp_f16(const float16_t *restrict xr, const float16_t *restrict xi,
+                                       float16_t *restrict yr, float16_t *restrict yi, int n, double a, double b) {
+    float sa, ca, sb, cb;
+    sincos_fast(wrap_fast((float)a), &sa, &ca);
+    sincos_fast(wrap_fast((float)b), &sb, &cb);
+    double cr = (double)ca, ci = (double)sa;`;
+  patch(fe, turn, turn.replace("double b)", "double b, float level)").replace("(double)ca, ci = (double)sa", "(double)ca * level, ci = (double)sa * level"));
+  patch(fe, "lo, in->A + in->B * B0, in->B);\n    bp +=", "lo, in->A + in->B * B0, in->B, in->level);\n    bp +=");
+  patch(fe, "in->A + in->B * (B0 + lo), in->B);", "in->A + in->B * (B0 + lo), in->B, in->level);");
+
+  // Average the channel over 16 symbols, renewed every fourth, and anchor its
+  // signs to the continual pilots of the symbol being equalized. Two symbols
+  // further ahead, the 16 stand around the four that use them.
+  patch(join(view, "hdz_frontend.h"), "typedef struct hdz_frontend hdz_frontend_t;",
+    "typedef struct hdz_frontend hdz_frontend_t;\n#define HDZ_AVERAGE 4 /* avg_cycles: comb cycles of four symbols */");
+  patch(fe, "#define GAIN_EVERY   32", "#define GAIN_EVERY   4");
+  patch(fe, "fe->look = fe->avg / 2 - 1;", "fe->look = fe->avg / 2 + 1;");
   patch(fe, "hdz_channel_gain(h2r, h2i, cnt, dc,", `float pilots[24][2];
         for (int i = 0; i < 24; ++i) {
             hdz_cf_t p = in_band_at(then, g_lay.pil[i] - B0);
@@ -148,29 +173,6 @@ export async function n3HDZeroSources(local: string, tmp: string) {
     "void hdz_n3_thread(int core);\nvoid hdz_n3_tick(void);\nstatic void fe_pin_core(int core) {\n    hdz_n3_thread(core);");
   patch(fe, "const eq_msg_t m = fe->rot_q[t % EQ_Q];", "hdz_n3_tick();\n            const eq_msg_t m = fe->rot_q[t % EQ_Q];");
   patch(fe, "eq_run(fe, &fe->q[t % EQ_Q]);", "hdz_n3_tick();\n            eq_run(fe, &fe->q[t % EQ_Q]);");
-  // Bring every symbol to one strength before the channel is averaged, and
-  // average over 16 symbols (n3/decode.c), renewed every fourth.
-  const fit = "int good = hdz_pilot_fit(g_lay.pil_k, phi, mg, &c, &g), was_good = (fe->bad == 0);";
-  patch(fe, '#include "pilots.h"', '#include "pilots.h"\n#include "../n3/level.h"');
-  patch(fe, fit, `${fit}\n        if (good) fe->level = hdz_level(fe, mg);`);
-  patch(fe, "int        have_ref, bad;", "int        have_ref, bad;\n    float      level;");
-  patch(fe, "float     dc, bp, hole_pw;", "float     dc, bp, hole_pw, level;");
-  patch(fe, "in->good = (uint8_t)good;", "in->good = (uint8_t)good;\n        in->level = fe->level > 0 ? fe->level : 1;");
-  patch(fe, "hdz_ramp(fe->rot_cr, fe->rot_ci, HDZ_EQ_NB, in->A + in->B * B0, in->B);",
-    `hdz_ramp(fe->rot_cr, fe->rot_ci, HDZ_EQ_NB, in->A + in->B * B0, in->B);
-    for (int k = 0; k < HDZ_EQ_NB; k++) { fe->rot_cr[k] *= in->level; fe->rot_ci[k] *= in->level; }`);
-  const turn = `static float turn_to_ramp_f16(const float16_t *restrict xr, const float16_t *restrict xi,
-                                       float16_t *restrict yr, float16_t *restrict yi, int n, double a, double b) {
-    float sa, ca, sb, cb;
-    sincos_fast(wrap_fast((float)a), &sa, &ca);
-    sincos_fast(wrap_fast((float)b), &sb, &cb);
-    double cr = (double)ca, ci = (double)sa;`;
-  patch(fe, turn, turn.replace("double b)", "double b, float level)").replace("(double)ca, ci = (double)sa", "(double)ca * level, ci = (double)sa * level"));
-  patch(fe, "lo, in->A + in->B * B0, in->B);\n    bp +=", "lo, in->A + in->B * B0, in->B, in->level);\n    bp +=");
-  patch(fe, "in->A + in->B * (B0 + lo), in->B);", "in->A + in->B * (B0 + lo), in->B, in->level);");
-  patch(fe, "#define GAIN_EVERY   8", "#define GAIN_EVERY   4");
-  // Two symbols further ahead, the 16 stand around the four that use them.
-  patch(fe, "fe->look = fe->avg / 2 - 1;", "fe->look = fe->avg / 2 + 1;");
   // Reuse the four-output NEON kernel for CS16 as well as packed radio IQ.
   // Its phase table wraps once per batch, so short periods use the scalar path.
   const rs = join(view, "hdz_resample.c");

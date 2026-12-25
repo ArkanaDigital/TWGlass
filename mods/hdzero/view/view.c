@@ -574,7 +574,7 @@ static int run_replay(const char *path, uint32_t in_hz, int band_sel, double off
         rewind(f);
         hdz_band_t band = (band_sel >= 0) ? (hdz_band_t)band_sel : HDZ_BAND_WIDE;
         const uint32_t rate = (band == HDZ_BAND_NARROW) ? 17000000u : RADIO_RATE_HDZ27;
-        hdz_frontend_t *fe = hdz_frontend_create(rate, 0.0, 8, band);
+        hdz_frontend_t *fe = hdz_frontend_create(rate, 0.0, HDZ_AVERAGE, band);
         if (!fe) { fclose(f); return 1; }
         struct s2_hdz_sym_pkt pkts[32];
         uint64_t syms = 0u;
@@ -648,7 +648,7 @@ static int run_replay(const char *path, uint32_t in_hz, int band_sel, double off
             free(iq); free(tmp);
             rewind(f);
         }
-        hdz_frontend_t *fe = hdz_frontend_create(in_hz, offset_hz, 8, band);
+        hdz_frontend_t *fe = hdz_frontend_create(in_hz, offset_hz, HDZ_AVERAGE, band);
         hdz_resampler_t rs;
         if (!fe || hdz_resampler_init(&rs, rate, offset_hz, band) < 0 || hdz_frontend_start_thread(fe) < 0) {
             if (fe) hdz_frontend_destroy(fe);
@@ -716,7 +716,7 @@ static int run_replay(const char *path, uint32_t in_hz, int band_sel, double off
     }
     rewind(f);
     hdz_band_t band = (band_sel >= 0) ? (hdz_band_t)band_sel : HDZ_BAND_WIDE;
-    hdz_frontend_t *fe = hdz_frontend_create(in_hz, offset_hz, 8, band);
+    hdz_frontend_t *fe = hdz_frontend_create(in_hz, offset_hz, HDZ_AVERAGE, band);
     if (!fe) { fclose(f); return 1; }
     int16_t *buf = (int16_t *)malloc(65536u * 2u * sizeof(int16_t));
     if (!buf) { hdz_frontend_destroy(fe); fclose(f); return 1; }
@@ -1135,7 +1135,7 @@ static int run_live(int freq_mhz, int band_sel, int gain_db, int show_osd, const
         const char *fmt_tag = (first_fmt == IQP_FMT_IQ88_27M) ? "IQ88" :
                               (first_fmt == IQP_FMT_IQ66_27M) ? "IQ66" : "IQ44";
 
-        hdz_frontend_t *fe = hdz_frontend_create(r_rate, 0.0, 8, band);
+        hdz_frontend_t *fe = hdz_frontend_create(r_rate, 0.0, HDZ_AVERAGE, band);
         hdz_resampler_t rs;
         if (!fe || hdz_resampler_init(&rs, r_rate, 0.0, band) < 0) {
             failed = 1;
@@ -1525,7 +1525,7 @@ static int run_live_s2(int freq_mhz, int band_sel, int use_nco, int gain_db, int
         }
 
         const uint32_t rate = (band == HDZ_BAND_NARROW) ? 17000000u : RADIO_RATE_HDZ27;
-        hdz_frontend_t *fe = hdz_frontend_create(rate, 0.0, 8, band);
+        hdz_frontend_t *fe = hdz_frontend_create(rate, 0.0, HDZ_AVERAGE, band);
         if (!fe) { failed = 1; s2_radio_stop(); break; }
         lctx.fe = fe;
         __atomic_store_n(&lctx.last_frame_us, 0u, __ATOMIC_RELEASE);
