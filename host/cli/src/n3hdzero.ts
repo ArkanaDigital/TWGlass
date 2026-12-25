@@ -62,7 +62,7 @@ register(`${DEV}n3-hdzero`, {
     if (!live && (a.pos.length > 4 || !["narrow", "wide"].includes(band) || !/^\d{8}$/.test(rate) ||
         !["cs16", "s2sym", "iqp"].includes(format))) throw new Error(usage);
     if (format === "iqp" && (band !== "narrow" || rate !== "15360000"))
-      throw new Error("N3 IQP replay expects 15.36 MS/s Narrow IQ44.");
+      throw new Error("N3 IQP replay expects 15.36 MS/s Narrow.");
     if (format === "s2sym" && rate !== (band === "narrow" ? "17000000" : "27000000"))
       throw new Error("N3 DSP symbols expect 17 MS/s Narrow or 27 MS/s Wide.");
     if (stream && process.stdin.isTTY) throw new Error("Pipe packets to stdin.");
@@ -73,7 +73,7 @@ register(`${DEV}n3-hdzero`, {
         throw new Error("Expected a recording within the size limit with complete samples or packets.");
     }
     const exe = readFileSync(join(ROOT, "out/n3/hdzero-decode"));
-    const list = (await adbDevices()).filter(d => d.state === "device" && (!wanted || d.serial === wanted));
+    const list = (await adbDevices(wanted)).filter(d => d.state === "device");
     if (list.length !== 1) throw new Error("Connect one Goggles N3 over ADB or select it with --serial.");
     const dev = new AdbDevice(list[0].serial);
     if (live) {

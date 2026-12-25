@@ -129,11 +129,12 @@ test("N3 Analog RAM install stages, verifies, tunes, returns to DJI and removes"
   await assert.rejects(removeAnalog(fake, manifest, { root: fake.root, settleMs: 0, gate }), /Exit HDZero/);
   assert.equal(fake.rootCommands.length, before);
 
-  writeFileSync(join(fake.dir, cfg.status.slice(1)), "link=1\nsignal_db=-54\ntemp_c=42\nframes=99\nuptime_s=3\nversion=9.2.0\nant_active=DUAL2+3\ntuned_band=4\ntuned_ch=1\n");
+  writeFileSync(join(fake.dir, cfg.status.slice(1)), "link=1\nsignal_db=-54\ntemp_c=42\nframes=99\nuptime_s=3\nversion=9.2.0\nant_active=DUAL2+3\nrx_mhz=20\ntuned_band=4\ntuned_ch=1\n");
   state = await inspectAnalog(fake, manifest, gate);
   assert.equal(state.status.link, 1);
   assert.equal(state.status.signal_db, -54);
   assert.equal(state.status.ant_active, "DUAL2+3");
+  assert.equal(state.status.rx_mhz, 20);
   assert.equal(state.running, true);
 
   await removeAnalog(fake, manifest, { root: fake.root, settleMs: 0, gate });

@@ -31,8 +31,9 @@ export function idle({ running, switching, status }: Receiver) {
 
 async function liveReady(dev: AnalogDevice, continuous: boolean, onboard = false) {
   const state = await readAnalogStatus(dev);
-  if (!/^hdz_iqp=1$/m.test(state.text))
-    throw new Error("The installed N3 receiver does not advertise HDZero IQP support.");
+  // 2: 8+8-bit packets. The staged decoder reads no others.
+  if (!/^hdz_iqp=2$/m.test(state.text))
+    throw new Error("The installed N3 receiver does not advertise this version's HDZero IQP support. Update it.");
   if (continuous && !/^hdz_continuous=1$/m.test(state.text))
     throw new Error("Update the N3 HDZero receiver to use continuous video.");
   if (onboard && !/^hdz_standalone=1$/m.test(state.text))

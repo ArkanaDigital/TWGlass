@@ -44,6 +44,14 @@ static void colors(unsigned w, unsigned h) {
     free(src);
 }
 
+// The top left pixel's shade. 540p stays NV12, for the display's video layer; the presenter gets the others as ARGB.
+static unsigned shade(const sdr_shm3_t *m, unsigned slot) {
+    const sdr_shm3_slot_t *s = &m->slot[slot];
+    const unsigned px = m->pixels[slot][0];
+    if (s->fmt == SHM3_FMT_NV12) return assert(s->w == W && s->stride == W && s->h == H), px & 255;
+    return assert(!s->fmt && s->w == SHM3_MAX_W && s->stride == s->w && px == 0xff000000u + (px & 255) * 0x10101u), px & 255;
+}
+
 static void motion(void) {
     hdz_n3_display_t p = {0}, other = {0};
     const unsigned widths[] = {720, 960, 1440, 720};
@@ -60,8 +68,9 @@ static void motion(void) {
         assert(m->magic == SDR_SHM3_MAGIC && m->commit_seq == i+1 && m->pub_seq == i+1);
         assert(m->slot[slot].gen == i+1 && m->slot[slot].rows_ready == (h < SHM3_MAX_H ? h : SHM3_MAX_H));
         assert(m->slot[slot].ts_us && m->slot[slot].ts_us == m->frame_ts_us);
-        assert(!m->slot[slot].fmt && m->pixels[slot][0] == 0xff000000u + (i+1)*0x10101u);
-        if (i) assert(m->pixels[last][0] == 0xff000000u + i*0x10101u);
+        assert(m->slot[slot].fmt == (w == W ? SHM3_FMT_NV12 : 0) && shade(m, slot) == i+1);
+        if (w == W) assert(!memcmp(m->pixels[slot], input, W*H*3/2));
+        if (i) assert(shade(m, last) == i);
         last = slot;
         assert(hdz_n3_frame(&other, input, w, h) == 4);
         assert(!hdz_n3_close(&other));
@@ -83,6 +92,49 @@ static void motion(void) {
     assert(!unlink(N3_ANALOG_VIDEO));
 }
 
+// Something ended the writer between two of its stores. The next one goes on in
+// the same file, with the last whole picture still on the panel.
+static void successor(void) {
+    memset(input + W * H, 128, W * H / 2);
+    for (int stop = 0; stop < 4; ++stop) {
+        hdz_n3_display_t old = {0}, next = {0};
+        assert(hdz_n3_adopt(&next) == 4);
+        for (int i = 1; i <= 5; ++i) {
+            memset(input, 40 * i, W * H);
+            assert(!hdz_n3_frame(&old, input, W, H));
+        }
+        sdr_shm3_t *m = old.m;
+        struct stat before, after;
+        assert(!stat(N3_ANALOG_VIDEO, &before));
+        const unsigned slot = sdr_shm3_next_slot(old.active);
+        if (stop) m->slot[slot].gen = stop > 1 ? 6 : 0;
+        if (stop > 1) m->build_slot = slot;
+        m->pixels[slot][0] = 0xff123456u;
+        close(old.fd);
+        m->source = SHM3_SOURCE_ANALOG;
+        assert(hdz_n3_adopt(&next) == 4 && m->commit_seq == 5);
+        m->source = SHM3_SOURCE_HDZERO;
+        if (stop == 3) m->pub_seq = 4;
+        assert(!hdz_n3_adopt(&next));
+        assert(next.seq == 5 && m->commit_seq == 5 && m->pub_seq == 5 && shade(m, m->active_slot) == 200);
+        memset(input, 17, W * H);
+        assert(!hdz_n3_frame(&next, input, W, H));
+        assert(m->commit_seq == 6 && m->slot[m->active_slot].gen == 6 && shade(m, m->active_slot) == 17);
+        assert(!stat(N3_ANALOG_VIDEO, &after) && before.st_ino == after.st_ino);
+        assert(!hdz_n3_close(&next) && access(N3_ANALOG_VIDEO, F_OK) && !m->magic);
+        munmap(m, sizeof *m);
+    }
+    // Ended before its first picture: the next one starts afresh.
+    for (int sized = 0; sized < 2; ++sized) {
+        hdz_n3_display_t old, next = {0};
+        assert(!hdz_n3_open(&old));
+        if (!sized) assert(!truncate(N3_ANALOG_VIDEO, 0));
+        assert(hdz_n3_adopt(&next) == 4 && access(N3_ANALOG_VIDEO, F_OK));
+        assert(!hdz_n3_frame(&next, input, W, H) && !hdz_n3_close(&next));
+        close(old.fd);
+    }
+}
+
 static void observe(void) {
     int fd = -1;
     struct stat st;
@@ -102,13 +154,11 @@ static void observe(void) {
     unsigned slot = m->active_slot;
     assert(slot < SHM3_NSLOTS);
     const sdr_shm3_slot_t *s = &m->slot[slot];
-    assert(s->gen && s->w == SHM3_MAX_W && s->stride == s->w && s->h == H);
-    assert(s->frame_h == H && s->rows_ready == H && !(s->fmt & (SHM3_FMT_FIELD | SHM3_FMT_UI)));
-    const unsigned *px = m->pixels[slot];
-    assert(px[s->w / 4] == 0xff404040u);
-    assert(px[(H - 1) * s->w + s->w / 4] == 0xffc0c0c0u);
-    unsigned red = px[3 * s->w / 4];
-    assert(red >> 24 == 255 && ((red >> 16) & 255) > 220 && ((red >> 8) & 255) < 40 && (red & 255) < 40);
+    assert(s->gen && s->fmt == SHM3_FMT_NV12 && s->w == W && s->stride == W && s->h == H);
+    assert(s->frame_h == H && s->rows_ready == H);
+    const uint8_t *px = (const uint8_t *)m->pixels[slot], *uv = px + W * H;
+    assert(px[W / 4] == 64 && px[(H - 1) * W + W / 4] == 192 && px[3 * W / 4] == 76);
+    assert(uv[W / 4] == 128 && uv[3 * W / 4] == 85 && uv[3 * W / 4 + 1] == 255);
     munmap((void *)m, sizeof(*m));
 }
 
@@ -131,6 +181,7 @@ int main(int argc, char **argv) {
     colors(1440, 1080);
     if (argc == 2 && !strcmp(argv[1], "colors")) return 0;
     motion();
+    successor();
     assert(hdz_n3_present(input, W - 1, H) == 4);
     assert(access(N3_ANALOG_VIDEO, F_OK) != 0);
     // Full-range neutral grays on the left, red on the right (NV12, U before V).

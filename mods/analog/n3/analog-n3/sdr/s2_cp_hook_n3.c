@@ -314,7 +314,8 @@ static __attribute__((noinline)) void cp_reset_state(void)
  * ~1 MHz black/white zebra static + single-line dashed tears (flight AnalG3N_0008.avi, f_015/f_016).
  * Instead, use the circle midpoint (min+max)/2 — unbiased by FM frequency dwell — gated strictly on
  * a balanced full-circle span (span_i, span_q >= 2*ma and within 3:4 aspect), smoothed 1/16 EMA
- * (n3_cal_align_and_dc already disables the 1 ms hardware DC jumps via DC_TRACK=0x00000100). */
+ * (DC_TRACK=0x00000100 does not stop the radio's 1 ms offset jumps, N3 2026-12-24: dcs_next in s2_dcf.h follows
+ * them, and this function only runs with set-dcfit 0). */
 static __attribute__((noinline)) uint32_t cp_update_dc(
     const uint32_t *src, uint32_t word_stride, uint32_t n_samps,
     int32_t *io_dci, int32_t *io_dcq, uint32_t *io_ma, int cold_seed)
@@ -385,7 +386,7 @@ static __attribute__((noinline)) uint32_t cp_update_dc(
     "ldrlo   r2,  [sp, #0]\n\t" \
     "str     r2,  [sp, #0]\n\t"
 
-/* Same without the click hold (5 instructions less): the dup=1 kernel reads 16 B/sample and is memory bound */
+/* Same without the click hold (5 instructions less): mode 2 reads 16 B/sample and is memory bound */
 #define CP_STEP64_NC(TMP) \
     "eor.w   r14, r2,  r2,  asr #31\n\t" \
     "eor.w   " TMP ", r12, r12, asr #31\n\t" \
@@ -399,8 +400,14 @@ static __attribute__((noinline)) uint32_t cp_update_dc(
     "bfi     r2,  r12, #6, #6\n\t" \
     "ldrb.w  r2,  [r11, r2]\n\t"
 
+/* Next sample of mode 2: antenna A is the sum of words 0 and 2, B of words 1 and 3, less twice the DC */
+#define CP_PAIR(A, B) \
+    "ldmia.w r0!, {" A ", " B ", r12, r14}\n\t" \
+    "sadd16  " A ", " A ", r12\n\t"  "sadd16 " B ", " B ", r14\n\t" \
+    "ssub16  " A ", " A ", r8\n\t"   "ssub16 " B ", " B ", r9\n\t"
+
 /* Full 15.36 MSPS exact cross-product FM demodulator (+ Instantaneous 360-deg Coherent Dual MRC!)
- * mode: 0 = 1-ant (8 B/s), 1 = 2-ant 360-MRC (dup=0, 8 B/s), 2 = 2-ant 360-MRC (dup=1, 16 B/s),
+ * mode: 0 = 1-ant (8 B/s), 1 = 2-ant 360-MRC (dup=0, 8 B/s), 2 = 2-ant 360-MRC (word pairs, 16 B/s),
  *       3 = 1-ant 7.68M B/W (2-trans), 4 = 2-ant 7.68M B/W dup=0, 5 = 2-ant 7.68M B/W dup=1 */
 static __attribute__((naked, noinline)) void cp_demod_asm(
     const uint32_t *src __attribute__((unused)),
@@ -483,41 +490,38 @@ static __attribute__((naked, noinline)) void cp_demod_asm(
         "bne.w   20b\n\t"
         "b.w     90f\n\t"
 
-        /* ==== MODE 2: 2-ANT 360-DEG COHERENT MRC (dup=1, 16B/s!) @ 15.36 MSPS (4 samps/STR, 0 stack ops!) ==== */
+        /* ==== MODE 2: 2-ANT 360-DEG COHERENT MRC (word pairs, 16B/s!) @ 15.36 MSPS (4 samps/STR, 0 stack ops!)
+         * The pair is two samples of the 20 MHz path (30.72 MSPS), or the two half-updated beats of one sample at
+         * 10 MHz (dup=1): there it leaves B half a sample behind A, which costs nothing (offline, docs/safety.md). ==== */
         "30:\n\t"
         "ldr     r4,  [sp, #12]\n\t"        /* r4 = prev_za */
         "ldr     r5,  [sp, #24]\n\t"        /* r5 = prev_zb */
-        "ldr     r8,  [sp, #28]\n\t"        /* r8 = dc_a */
-        "ldr     r9,  [sp, #32]\n\t"        /* r9 = dc_b */
+        "ldr     r8,  [sp, #28]\n\t"  "sadd16 r8, r8, r8\n\t"   /* r8 = 2 x dc_a */
+        "ldr     r9,  [sp, #32]\n\t"  "sadd16 r9, r9, r9\n\t"   /* r9 = 2 x dc_b */
         "ldr     r10, [sp, #16]\n\t"        /* r10 = end_ptr */
         "31:\n\t"
         "pld     [r0, #256]\n\t"
         "pld     [r0, #288]\n\t"
         /* s0 */
-        "ldr     r3,  [r0, #0]\n\t"   "ldr r6, [r0, #12]\n\t"
-        "ssub16  r3,  r3,  r8\n\t"    "ssub16 r6, r6, r9\n\t"
+        CP_PAIR("r3", "r6")
         "smuad   r2,  r3,  r4\n\t"    "smusdx r12, r4, r3\n\t"
         "smlad   r2,  r6,  r5, r2\n\t" "smlsdx r12, r5, r6, r12\n\t"
         CP_STEP64_NC("r4")
         "mov     r7,  r2\n\t"
         /* s1 */
-        "ldr     r4,  [r0, #16]\n\t"  "ldr r5, [r0, #28]\n\t"
-        "ssub16  r4,  r4,  r8\n\t"    "ssub16 r5, r5, r9\n\t"
+        CP_PAIR("r4", "r5")
         "smuad   r2,  r4,  r3\n\t"    "smusdx r12, r3, r4\n\t"
         "smlad   r2,  r5,  r6, r2\n\t" "smlsdx r12, r6, r5, r12\n\t"
         CP_STEP64_NC("r3")
         "orr.w   r7,  r7,  r2, lsl #8\n\t"
         /* s2 */
-        "ldr     r3,  [r0, #32]\n\t"  "ldr r6, [r0, #44]\n\t"
-        "ssub16  r3,  r3,  r8\n\t"    "ssub16 r6, r6, r9\n\t"
+        CP_PAIR("r3", "r6")
         "smuad   r2,  r3,  r4\n\t"    "smusdx r12, r4, r3\n\t"
         "smlad   r2,  r6,  r5, r2\n\t" "smlsdx r12, r5, r6, r12\n\t"
         CP_STEP64_NC("r4")
         "orr.w   r7,  r7,  r2, lsl #16\n\t"
         /* s3 */
-        "ldr     r4,  [r0, #48]\n\t"  "ldr r5, [r0, #60]\n\t"
-        "add     r0,  r0,  #64\n\t"
-        "ssub16  r4,  r4,  r8\n\t"    "ssub16 r5, r5, r9\n\t"
+        CP_PAIR("r4", "r5")
         "smuad   r2,  r4,  r3\n\t"    "smusdx r12, r3, r4\n\t"
         "smlad   r2,  r5,  r6, r2\n\t" "smlsdx r12, r6, r5, r12\n\t"
         CP_STEP64_NC("r3")

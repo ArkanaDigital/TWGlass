@@ -56,6 +56,8 @@ export interface AnalogStatus {
   conc_pct?: number;
   ant_active?: string;
   dual_fallback?: number;
+  /** Receiver width in use: 20 MHz needs both antennas and falls back to 10. */
+  rx_mhz?: number;
   tuned_band?: number;
   tuned_ch?: number;
   scan_mask?: string;
@@ -386,7 +388,7 @@ function parseStatus(text: string): AnalogStatus {
     if (i <= 0) continue;
     const key = line.slice(0, i).trim(), raw = line.slice(i + 1).trim();
     if (["link", "armed", "signal_db", "temp_c", "frames", "uptime_s", "recording", "fps",
-      "dec_us", "conc_pct", "dual_fallback", "tuned_band", "tuned_ch"].includes(key)) {
+      "dec_us", "conc_pct", "dual_fallback", "rx_mhz", "tuned_band", "tuned_ch"].includes(key)) {
       const n = Number(raw);
       out[key] = /^-?\d+$/.test(raw) && Number.isSafeInteger(n) ? n : undefined;
     } else if (key === "version" || key === "ant_active" || key === "scan_mask" || key === "die") out[key] = raw;

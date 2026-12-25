@@ -52,7 +52,11 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #else
 /* ---- Verified N3 01.00.0900 AP Thumb-2 symbols (bit0 = 1) ---- */
 #define STOCK_OMC_INIT   ((omc_init_fn)0x00028781u)
+#ifdef ODJI_N3_RX_ONLY   /* nothing reads the radio's console here, and the text does not fit */
+#define AP_LOG(...)      do { if (0) ((ap_log_fn)0x0000587du)(__VA_ARGS__); } while (0)
+#else
 #define AP_LOG           ((ap_log_fn)0x0000587du)
+#endif
 #define KAL_TASK_CREATE  ((kal_task_create_fn)0x00023391u)
 #define VTASK_DELAY      ((vtask_delay_fn)0x0003a7d9u)
 #define XTASK_GET_TICK   ((xtask_tick_fn)0x0003f6e9u)
@@ -128,6 +132,14 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define L1C_SCAN_SLOT0       0x71253324u
 #define L1C_SCAN_SLOT1       0x71253328u
 #define L1C_RF_CUR_NF        0x71238dacu
+#define L1C_SEARCH_GAIN      0x7124c502u  /* byte: the gain step the search has set up */
+#define L1C_SEARCH_FIXED     0x73029d94u  /* 0x22012217 once s2_rf_switch.sh has fixed that step to the second */
+
+/* Until its first tune the radio still fills the scan table itself: some 0.7 s after this hook's first answer. */
+static void n3_wait_search(void)
+{
+    for (uint32_t ms = 0u; ms < 1500u && (REG32(L1C_RF_CUR_NF) >> 16) == 0u; ms++) VTASK_DELAY(1);
+}
 #endif
 
 struct __attribute__((packed)) odji_req {
@@ -194,13 +206,17 @@ _Static_assert(TX_SLOT_BYTES == HDZ_PACKET_BYTES, "IQP must fit one USB slot");
 #define HDZ_RX_FLAG (1u << 31) /* internal only, never passed through from FM */
 static uint16_t hdz_seq;
 static uint32_t hdz_last_yield;
-/* Why the IQ stream had gaps since the last epoch header, one saturating byte each:
- * dump control rewritten, ring polled a lap late, receiver paused, ring overrun. */
+/* Since the last epoch header, saturating. Four bits each for why the IQ stream had gaps: dump control
+ * rewritten, ring polled a lap late, receiver paused, ring overrun. From bit 16 a byte that counts this
+ * task's 1 ms sleeps for want of samples: how much time the radio core has left. */
 static uint32_t hdz_why;
-#define HDZ_WHY(n) do { if (((hdz_why >> (8u * (n))) & 0xffu) != 0xffu) hdz_why += 1u << (8u * (n)); } while (0)
+#define HDZ_COUNT(at, max) do { if (((hdz_why >> (at)) & (max)) != (max)) hdz_why += 1u << (at); } while (0)
+#define HDZ_WHY(n) HDZ_COUNT(4u * (n), 15u)
+#define HDZ_SLEPT() HDZ_COUNT(16u, 255u)
 #else
 #define HDZ_RX_FLAG 0u
 #define HDZ_WHY(n) ((void)0)
+#define HDZ_SLEPT() ((void)0)
 #endif
 static uint32_t          g_tx_len[TX_RING_SLOTS];
 static volatile uint32_t g_tx_wr = 0u;
@@ -220,7 +236,7 @@ static uint32_t g_warm_ma_ab[2];    /* [0]=maA,[1]=maB */
 static uint32_t g_warm_mean_abs;
 /* gap filler across epochs, reader-relative: [0]=fill_pending [1]=gap offset [2]=off_env [3]=off_env_ok [4]=last_adv_c [5]=cyc0 */
 static uint32_t g_warm_gf[7];   /* [6] = rate_q20 the envelope was projected with (O07) */
-static uint8_t  g_warm_dup2;        /* 1 if 2-ant RXDFE DMA writes 16 B/sample half-updated beats */
+static uint8_t  g_warm_dup2;        /* bit 0: 16 B per output sample; bit 1: they are half-updated 2-ant beats */
 #if defined(TARGET_G3_1400) || defined(ENABLE_CP_OFFLOAD)
 /* CP 624 MHz DSP offload (G3 + opt-in N3 -DENABLE_CP_OFFLOAD, ported from OpenN3Display GPL-3.0) */
 static uint8_t  g_cp_need_reseed;   /* 1 = force CP cold DC/envelope seed on next chunk */
@@ -531,7 +547,11 @@ typedef void  (*usb_pool_put_fn)(void *req);
 #define USB_POOL_PUT     ((usb_pool_put_fn)0x00027aafu)
 #endif
 #define USB_REQ_STOCK_SZ 0x800u
+#ifdef N3_HDZERO_IQP
+#define USB_REQ_BIG_N    7u            /* the receive-only build has no g_stream_buf */
+#else
 #define USB_REQ_BIG_N    4u            /* 96 KiB: what the hook's 512 KiB .bss has left */
+#endif
 #define USB_REQ_BIG_SZ   24576u        /* 3 x 8 KiB TX slots, a multiple of the 1024 B SS packet */
 static uint8_t  g_usb_req_big[USB_REQ_BIG_N][USB_REQ_BIG_SZ] __attribute__((aligned(32)));
 static uint32_t g_usb_req_big_used;    /* big buffers handed out (0..USB_REQ_BIG_N), once per radio boot */
@@ -558,6 +578,26 @@ static void usb_tx_pool_upgrade(void *dev)
         USB_POOL_PUT(r);
     }
 }
+#endif
+
+#ifdef N3_HDZERO_IQP
+/* The stock write copies word by word into its request, and a word from this RAM is slow to read. Bring a
+ * request's worth over in bursts first, into fast RAM (DTCM) on the task's own stack. On the G3 the copy
+ * from there took 3.5 times fewer cycles (docs/safety.md). NULL: the stack is elsewhere, copy directly. */
+static uint8_t *g_tx_fast;
+static const uint8_t *tx_fast_copy(const uint8_t *src, uint32_t len)
+{
+    if (!g_tx_fast || len < TX_SLOT_BYTES || len > USB_REQ_BIG_SZ) return src;
+    uint8_t *dst = g_tx_fast;
+    __asm__ volatile(
+        "1: ldmia %[s]!, {r4, r5, r6, r8, r9, r10, r12, lr}\n stmia %[d]!, {r4, r5, r6, r8, r9, r10, r12, lr}\n"
+        "subs %[n], %[n], #32\n bhi 1b\n"
+        : [s] "+r"(src), [d] "+r"(dst), [n] "+r"(len) :
+        : "r4", "r5", "r6", "r8", "r9", "r10", "r12", "lr", "cc", "memory");
+    return g_tx_fast;
+}
+#else
+#define tx_fast_copy(src, len) (src)
 #endif
 
 static void odji_usb_tx_task(void *arg)
@@ -595,7 +635,7 @@ static void odji_usb_tx_task(void *arg)
             }
         }
         if (dev && len > 0u && !g_tx_err) {
-            if (usb_send_all(dev, g_fm_field + (slot * TX_SLOT_BYTES), len) < 0) {
+            if (usb_send_all(dev, tx_fast_copy(g_fm_field + (slot * TX_SLOT_BYTES), len), len) < 0) {
                 g_tx_err = 1;
             }
         }
@@ -603,6 +643,15 @@ static void odji_usb_tx_task(void *arg)
         g_tx_rd = rd + batch_slots;
     }
 }
+
+#ifdef N3_HDZERO_IQP
+static void odji_usb_tx_task_fast(void *arg)
+{
+    uint8_t fast[USB_REQ_BIG_SZ] __attribute__((aligned(32)));
+    if (((uintptr_t)fast >> 20) == 0x200u) g_tx_fast = fast;
+    odji_usb_tx_task(arg);
+}
+#endif
 
 /* Map 0x73000000..0x733fffff (4 MiB SHARERAM/HARQRAM) RW Normal Non-Cacheable via MPU R12
  * (Normal memory enables AXI INCR8 bursts via LDMIA even with Cortex-M7 D-cache off). */
@@ -687,7 +736,7 @@ static void g3_rfic_spi_write(uint32_t ch, uint32_t reg, uint32_t val)
     REG32(base + 0x50u) = 2u;
 }
 
-static __attribute__((noinline)) uint32_t g3_rfic_spi_read(uint32_t ch, uint32_t reg)
+static __attribute__((noinline, unused)) uint32_t g3_rfic_spi_read(uint32_t ch, uint32_t reg)
 {
     uint32_t base = (ch == 0u) ? 0x52008800u : 0x52009000u;
     uint32_t trg  = (ch == 0u) ? 0x00a42001u : 0x00a42021u;
@@ -783,13 +832,17 @@ static uint32_t g3_set_rx_gain(uint32_t arg, uint32_t rfic_mask, uint32_t out_re
 {
     g3_rfic_save_lut_once();
     g3_rfic_scan_templates_once();
-    int restore = (arg == 0xffu) ? 1 : 0;
+#ifdef ODJI_N3_RX_ONLY
+    const int restore = 0, raw = 0;   /* the N3 daemon sends table steps only and ends a session with a radio reset */
+#else
+    const int restore = arg == 0xffu, raw = (arg & 0x80000000u) != 0u;
+#endif
     uint32_t r21, r25;
     if (restore) {
         r21 = 0x7cu;
         r25 = 0x16u;
         g_rfic_gain_custom = 0;
-    } else if (arg & 0x80000000u) {
+    } else if (raw) {
         r21 = (arg >> 8) & 0xfeu;
         r25 = arg & 0x7fu;
         g_rfic_gain_custom = 1;
@@ -851,13 +904,13 @@ static uint32_t g3_set_rx_gain(uint32_t arg, uint32_t rfic_mask, uint32_t out_re
     __asm__ volatile("dsb sy\n\t" ::: "memory");
 
     g3_rfic_apply_live_spi(r21_lo, r25, rfic_mask);
-    uint32_t rb0 = g3_rfic_spi_read(0u, 0x25u) & 0xffu;
-    uint32_t rb1 = g3_rfic_spi_read(1u, 0x25u) & 0xffu;
     if (out_res) {
         out_res[0] = r21_lo;
         out_res[1] = r25;
         out_res[2] = g_rfic_full_cnt + g_rfic_short_cnt + (g_rfic_lut_saved ? 0x1000u : 0u);
-        out_res[3] = (rb0 << 8) | rb1;
+#ifndef ODJI_N3_RX_ONLY
+        out_res[3] = (g3_rfic_spi_read(0u, 0x25u) & 0xffu) << 8 | (g3_rfic_spi_read(1u, 0x25u) & 0xffu);
+#endif
     }
     return 0u;
 }
@@ -1008,10 +1061,11 @@ static uint32_t set_bw_code(uint32_t bw)
     }
     return REG32(L1C_RF_CUR_NF);
 #else
-    /* N3 (2026-12-12): with byte 2 = 5 (0x00050402) the analog tune still runs at 15.36 MSPS; setting byte 1
-     * to 5 as well (0x00050502) crashes the radio at every stream start. 20 MHz on the N3 needs the L1C
-     * bandwidth path found first. */
+    /* Byte 2 is the code of the second scan slot, byte 1 that of the first, where the set-up holds the search:
+     * 0x00050402 runs at 15.36 MSPS until the daemon changes the slot (n3_scan_slot). 5 in byte 1 as well
+     * (0x00050502) crashes the radio at every stream start. */
     n3_set_seize_suppress(0);
+    n3_wait_search();
     uint32_t cur = REG32(L1C_SCAN_BW);
     REG32(L1C_SCAN_BW) = (cur & 0x0000ffffu) | (bw << 16);
     __asm__ volatile("dsb sy\n\t" ::: "memory");
@@ -1019,7 +1073,7 @@ static uint32_t set_bw_code(uint32_t bw)
 #endif
 }
 
-static void restore_digital_stock(void)
+static void __attribute__((unused)) restore_digital_stock(void)
 {
     stop_warm_dma_if_active();
 #ifdef TARGET_G3_1400
@@ -1064,11 +1118,17 @@ static uint32_t tune_5g_sync(uint32_t nf, uint32_t *out_ms)
     REG32(G3_SCAN_SLOT0_B) = bw0 | nf;
     REG32(G3_SCAN_SLOT1_B) = bw1 | nf;
 #else
-    n3_cal_align_and_dc(1);   /* align 5.8 GHz path modes -> dup=0 and disable 1 ms quick DC jumps */
+    n3_wait_search();
+    n3_cal_align_and_dc(1);   /* align 5.8 GHz path modes -> dup=0 (its DC word does not stop the 1 ms jumps: s2_dcf.h) */
     uint32_t w0 = (REG32(L1C_SCAN_SLOT0) & 0x0000ffffu) | (nf << 16);
     uint32_t w1 = (REG32(L1C_SCAN_SLOT1) & 0xffff0000u) | nf;
     REG32(L1C_SCAN_SLOT0) = w0;
     REG32(L1C_SCAN_SLOT1) = w1;
+    __asm__ volatile("dsb sy\n\t" ::: "memory");
+    /* With its slot and gain fixed the search tunes only when one of them is wrong, so make the gain wrong: it puts
+     * that right at its next 1 ms step and reads the table then. */
+    if ((REG32(L1C_RF_CUR_NF) >> 16) != nf && REG32(L1C_SEARCH_FIXED) == 0x22012217u)
+        *(volatile uint8_t *)L1C_SEARCH_GAIN = 0u;
 #endif
     __asm__ volatile("dsb sy\n\t" ::: "memory");
     uint32_t cur = 0u;
@@ -1693,10 +1753,8 @@ static __attribute__((noinline)) uint32_t fm_seed_dc_env(
 }
 
 #ifndef TARGET_G3_1400
-/* N3 DC-fit tuning, set live with w32 (0 = default): [0] probe spacing A, [1] spacing B (both odd),
- * [2] 1 = copy each segment to SRAM first (measured slower: SRAM is not much faster than SHARERAM),
- * [3] segment length in samples (multiple of 12, 120..8184; 0 = N3_DCF_SEG). */
-static volatile uint32_t g_dcf_cfg[4] __attribute__((used));
+/* N3 DC-fit tuning, set live with w32 (0 = default): [0] probe spacing A, [1] spacing B (both odd) */
+static volatile uint32_t g_dcf_cfg[2] __attribute__((used));
 /* Default probe spacing: 27/37 with the LK-SRAM ring (fit ~7 + demod ~23 cycles per sample), 37/91 with the
  * slower SHARERAM ring (demod ~35 leaves no room for more probes). g_dcf_cfg[0..1] override both. */
 static volatile uint32_t g_dcf_lk;   /* the current stream reads the LK-SRAM ring */
@@ -1704,11 +1762,9 @@ static volatile uint32_t g_dcf_lk;   /* the current stream reads the LK-SRAM rin
 #define DCF_PB ((g_dcf_cfg[1] | 1u) > 1u ? (g_dcf_cfg[1] | 1u) : (g_dcf_lk ? 37u : 91u))
 #endif
 #include "s2_dcf.h"   /* G3: CP offload DC segments; N3: burst_pack_fm_i8_dcf below */
+static dcs_t g_dcs;
 
 #ifndef TARGET_G3_1400
-/* N3 0900 segment length for the circle-fit DC: <= DCF_TAKE and a multiple of the discriminator's
- * 12-sample group. */
-#define N3_DCF_SEG 504u
 #ifndef DWT_CYCCNT_REG
 #define DWT_CYCCNT_REG (*(volatile uint32_t *)0xE0001004u)
 #endif
@@ -1718,50 +1774,26 @@ static volatile uint32_t g_dcf_lk;   /* the current stream reads the LK-SRAM rin
  * of the 8-sample mean tracker of burst_pack_fm_i8_dc. The radio re-programs its DC compensation every
  * 1 ms; a mean cannot follow it and the residual beats with the carrier (weave pattern, dashed lines and
  * wavy bands; measured on N3 as a 9-code ripple at the carrier offset in the sync tips). The chunk is
- * demodulated in segments of <= N3_DCF_SEG samples, each with the DC fitted on its own samples; a DC
- * step cuts the segment there (rounded down to 12 samples).
+ * demodulated in the segments of dcs_next, each with its own DC.
  * @param src          ring samples, 8 B each (sample in the even word)
  * @param dst32        output, 2 bytes per 3 input samples
  * @param take         samples, a multiple of 12
  * @param io_state     FM state (io_state[0] = previous phase byte)
  * @param st           DC tracker state
- * @param io_dc_i_q10  running DC I, Q10
- * @param io_dc_q_q10  running DC Q, Q10
+ * @param io_dc_q10    running DC I, Q, Q10
  * @param io_mean_abs  envelope mean_abs for the AGC
  */
 static __attribute__((noinline)) void burst_pack_fm_i8_dcf(
-    const uint32_t *src, uint32_t *dst32, uint32_t take, uint32_t io_state[5], dcf_t *st,
-    int32_t *io_dc_i_q10, int32_t *io_dc_q_q10, uint32_t *io_mean_abs)
+    const uint32_t *src, uint32_t *dst32, uint32_t take, uint32_t io_state[5], dcs_t *st,
+    int32_t *io_dc_q10, uint32_t *io_mean_abs)
 {
-    static uint32_t seg_buf[N3_DCF_SEG * 2u] __attribute__((aligned(32)));
-    const int copy = g_dcf_cfg[2] != 0u;
-    uint32_t seg_max = (g_dcf_cfg[3] / 12u) * 12u;          /* live segment length, 0 = N3_DCF_SEG */
-    if (seg_max < 120u || seg_max > 8184u || copy) seg_max = N3_DCF_SEG;
     uint32_t off = 0u;
     while (off < take) {
-        uint32_t len = take - off;
-        if (len > seg_max) len = seg_max;
-        uint32_t cut = 0u;
         const uint32_t *s = src + off * 2u;
         const uint32_t c0 = DWT_CYCCNT_REG;
-        if (copy) {
-            /* 32-byte bursts (4 samples) from uncached SHARERAM into SRAM; len is a multiple of 12 */
-            const uint32_t *p = s;
-            uint32_t *q = seg_buf;
-            for (uint32_t n = len >> 2; n; n--) {
-                __asm__ volatile("ldmia %0!, {r4, r5, r6, r7, r8, r9, r10, r11}\n\t"
-                                 "stmia %1!, {r4, r5, r6, r7, r8, r9, r10, r11}\n\t"
-                                 : "+r"(p), "+r"(q) : : "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11",
-                                   "memory");
-            }
-            s = seg_buf;
-        }
-        const uint32_t dc = dcf_update(s, 2u, len, st, io_dc_i_q10, io_dc_q_q10, io_mean_abs, &cut);
+        uint32_t dc;
+        const uint32_t len = dcs_next(st, s, 2u, 1u, take - off, 12u, io_dc_q10, io_mean_abs, &dc);
         const uint32_t c1 = DWT_CYCCNT_REG;
-        if (cut) {
-            cut = (cut / 12u) * 12u;
-            if (cut >= 12u && cut < len) { len = cut; g_fm_cost[4]++; }
-        }
         uint32_t agc_q10 = fm_calc_agc_q10(*io_mean_abs ? *io_mean_abs : 256u);
         uint32_t ctrl    = ((io_state[0] & 0xffu) << 24) | agc_q10;
         io_state[0] = m7_fm_32_asm(s, dst32 + off / 6u, len / 6u, ctrl, dc, g_atan2_6x6);
@@ -1839,24 +1871,23 @@ static __attribute__((naked, noinline)) uint32_t m7_fm_loop4_lag2_asm(
 
 /**
  * N3 20 MHz packer: lag-2 discriminator over 30.72 MSPS ring samples, 1 output byte per 2 input samples.
- * With st, the DC comes from the circle fit per segment (as burst_pack_fm_i8_dcf, cut rounded to 8);
+ * With st, the DC comes from the circle fit per segment (dcs_next: antenna A of the dual 20 MHz layout);
  * without, from the 8-probe mean of fm_update_dc_pack.
  * @param src          ring samples, 8 B each (sample in the even word)
  * @param dst32        output, 1 byte per 2 input samples
  * @param take         samples, a multiple of 8
  * @param io_state     io_state[0] = previous DC-free halved sample (lag-2 state)
  * @param st           DC tracker state, NULL = mean tracker
- * @param io_dc_i_q10  running DC I, Q10
- * @param io_dc_q_q10  running DC Q, Q10
+ * @param io_dc_q10    running DC I, Q, Q10
  * @param io_mean_abs  envelope mean_abs (level readout)
  */
 static __attribute__((noinline)) void burst_pack_fm_i8_lag2(
-    const uint32_t *src, uint32_t *dst32, uint32_t take, uint32_t io_state[5], dcf_t *st,
-    int32_t *io_dc_i_q10, int32_t *io_dc_q_q10, uint32_t *io_mean_abs)
+    const uint32_t *src, uint32_t *dst32, uint32_t take, uint32_t io_state[5], dcs_t *st,
+    int32_t *io_dc_q10, uint32_t *io_mean_abs)
 {
     if (!st) {
         const uint32_t ng = take >> 3;
-        const uint32_t dc = fm_update_dc_pack(src, (ng >= 8u) ? (ng << 1) : 0u, io_dc_i_q10, io_dc_q_q10,
+        const uint32_t dc = fm_update_dc_pack(src, (ng >= 8u) ? (ng << 1) : 0u, &io_dc_q10[0], &io_dc_q10[1],
                                               io_mean_abs);
         const uint32_t c0 = DWT_CYCCNT_REG;
         io_state[0] = m7_fm_loop4_lag2_asm(src, dst32, ng, io_state[0], dc, g_atan2_6x6);
@@ -1864,19 +1895,13 @@ static __attribute__((noinline)) void burst_pack_fm_i8_lag2(
         g_fm_cost[6] += take;
         return;
     }
-    uint32_t seg_max = g_dcf_cfg[3] & ~7u;                  /* live segment length, 0 = N3_DCF_SEG */
-    if (seg_max < 128u || seg_max > 8184u) seg_max = N3_DCF_SEG;
     uint32_t off = 0u;
     while (off < take) {
-        uint32_t len = take - off;
-        if (len > seg_max) len = seg_max;
-        uint32_t cut = 0u;
         const uint32_t *s = src + off * 2u;
         const uint32_t c0 = DWT_CYCCNT_REG;
-        const uint32_t dc = dcf_update(s, 2u, len, st, io_dc_i_q10, io_dc_q_q10, io_mean_abs, &cut);
+        uint32_t dc;
+        const uint32_t len = 2u * dcs_next(st, s, 4u, 1u, (take - off) >> 1, 4u, io_dc_q10, io_mean_abs, &dc);
         const uint32_t c1 = DWT_CYCCNT_REG;
-        cut &= ~7u;
-        if (cut >= 8u && cut < len) { len = cut; g_fm_cost[4]++; }
         io_state[0] = m7_fm_loop4_lag2_asm(s, dst32 + off / 8u, len / 8u, io_state[0], dc, g_atan2_6x6);
         g_fm_cost[0] += c1 - c0;
         g_fm_cost[1] += DWT_CYCCNT_REG - c1;
@@ -2391,7 +2416,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
     const int wait_win      = (flags & 1u) ? 1 : 0;
     const int decim2_bw     = (flags & 2u) ? 1 : 0;
     const int keep_dma_warm = (flags & 8u) ? 1 : 0;
-#if !defined(TARGET_G3_1400) && defined(ENABLE_CP_OFFLOAD)
+#if !defined(TARGET_G3_1400) && defined(ENABLE_CP_OFFLOAD) && !defined(N3_HDZERO_IQP)   /* no room for both */
     const int use_dsp       = (!decim2_bw && (flags & 262144u) &&
                                ((dsp_ctrl_t *)(uintptr_t)DSP_CTRL_ADDR)->magic == DSP_READY_MAGIC) ? 1 : 0;
 #else
@@ -2404,11 +2429,15 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
 #endif
 #ifdef TARGET_G3_1400
     const int wide_lag2     = 0;
+    const int wide_pair     = 0;
     const int ring_lk       = 0;
 #else
-    /* flag 32768: 20 MHz (bw=5) lag-2 discriminator, 15.36 MSPS out; flag 65536: ring in LK-SRAM (1 antenna) */
+    /* flag 32768: the ring holds 30.72 MSPS (second scan slot, 20 MHz), 15.36 MSPS out. One antenna on the M7:
+     * lag-2 discriminator. Both on the CP: one pair of clean samples has the stride and rate of one dup=1 sample,
+     * and the CP averages it. flag 65536: ring in LK-SRAM (1 antenna) */
     const int one_ant       = (popcount4(ant_sel_to_mask(ant_sel)) == 1u) ? 1 : 0;
     const int wide_lag2     = ((flags & 32768u) && one_ant && !decim2_bw && !use_cp) ? 1 : 0;
+    const int wide_pair     = ((flags & 32768u) && !one_ant && !decim2_bw && use_cp && !use_dsp) ? 1 : 0;
     const int ring_lk       = ((flags & 65536u) && one_ant && !use_cp) ? 1 : 0;
 #endif
     const int half_rate     = (decim2_bw || wide_lag2) ? 1 : 0;   /* 1 output byte per 2 ring samples */
@@ -2422,11 +2451,12 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
     }
     total_out_bytes &= ~31u;
     if (total_out_bytes < 1024u) total_out_bytes = 1024u;
-    uint32_t response = CMD_IQ_FIELD_FM, header_bytes = 0;
+    uint32_t response = CMD_IQ_FIELD_FM, tx_chunk_max = TX_SLOT_BYTES;
 #ifdef N3_HDZERO_IQP
     if (iqp) {
+        /* IQP counts its output in pairs until the tail, and fills a slot at a time */
         response = CMD_HDZ_IQP;
-        header_bytes = HDZ_HEADER_BYTES;
+        tx_chunk_max = HDZ_PAIRS;
         total_out_bytes = HDZ_PAIRS * HDZ_PACKETS;
     }
 #endif
@@ -2489,7 +2519,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
      * (ends 0x733b7000 < 0x733c0000). 0x117000 = 1,142,784 B (9.3 ms), a multiple of 96 and 256 B, and
      * larger than the 6 ms snap + 32768-sample lap margin. */
     /* CP offload (ENABLE_CP_OFFLOAD, OpenN3Display GPL-3.0): CP reads SHARERAM via MPU R10
-     * (0x73200000..0x733bffff). With our N3 seize fix (L1C2 search-hold + DSP decode suppress),
+     * (0x73200000..0x733bffff). With our N3 seize fix (search on one slot and gain, no DSP decode),
      * the full 0x732a0000..0x733b6fff ring (0x00117000 B = 9.30 ms) is proven clean on CP
      * (uniform noise across all 16 ring slices, 0 holes / 0 slips over 2+ min DUAL2+3) and
      * avoids the ~0.7 holes/s mid-epoch snaps caused by the old 3.60 ms (0x0006c000) ring. */
@@ -2510,9 +2540,10 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
     uint32_t ant_mask = ant_sel_to_mask(ant_sel);
     const int      dual_mrc       = (popcount4(ant_mask) == 2u) ? 1 : 0;
     const uint32_t expected_ctl   = 1u | (1u << 8) | (ant_mask << 16);
-    const uint32_t warm_key       = expected_ctl | ((uint32_t)iqp << 24) | ((uint32_t)decim2_bw << 31) |
+    const int      dc_fit         = (flags & 16384u) ? 1 : 0;   /* circle-fit DC (daemon set-dcfit): G3 CP, N3 1-ant */
+    const uint32_t warm_key       = expected_ctl | ((uint32_t)dc_fit << 23) | ((uint32_t)iqp << 24) | ((uint32_t)decim2_bw << 31) |
                                     ((uint32_t)decim32_clr << 30) | ((uint32_t)use_cp << 29) |
-                                    ((uint32_t)wide_lag2 << 28) | ((uint32_t)ring_lk << 27)
+                                    ((uint32_t)(wide_lag2 | wide_pair) << 28) | ((uint32_t)ring_lk << 27)
 #ifdef ENABLE_CP_OFFLOAD
                                     | ((uint32_t)cp_small_ring << 26)   /* a ring change must start cold */
                                     | ((uint32_t)use_dsp << 25)
@@ -2530,12 +2561,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
     fm_dc_q10[0] = 0; fm_dc_q10[1] = 0; fm_dc_q10[2] = 0; fm_dc_q10[3] = 0;
     uint32_t fm_ma_ab[2];
     fm_ma_ab[0] = 0u; fm_ma_ab[1] = 0u;
-    const int dc_fit = (flags & 16384u) ? 1 : 0;   /* circle-fit DC (daemon set-dcfit): G3 CP, N3 1-ant */
-    dcf_t dcf_a;
-    dcf_reset(&dcf_a);
 #if defined(TARGET_G3_1400) || defined(ENABLE_CP_OFFLOAD)
-    dcf_t dcf_b;
-    dcf_reset(&dcf_b);
     cp_ctrl_t *const cpc = (cp_ctrl_t *)(uintptr_t)CP_CTRL_ADDR;
     uint32_t cp_inflight = 0u;   /* seq of the CP job in flight (dc_fit pipeline), 0 = none */
     uint32_t cp_pub      = 0u;   /* g_tx_wr to publish once it is done, 0 = nothing */
@@ -2543,11 +2569,12 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
 #endif
     int      dc_seeded   = 0;
     int      warm_ok     = 0;
-    int      dup2        = 0;
+    int      dup2        = wide_pair; /* 16 B per 15.36 MSPS sample */
+    int      beats       = 0;         /* the probe found half-updated dup=1 beats: reported to the host */
     uint32_t start_lag_b = 0u; /* DMA bytes still unread when this epoch starts */
     uint32_t overruns    = 0u;
 
-    if (keep_dma_warm && g_warm_ctl == warm_key &&
+    if (keep_dma_warm && g_warm_ctl == warm_key && XTASK_GET_TICK() - g_warm_tk < 6000u &&   /* CYCCNT is good for 6.88 s */
         REG32(L1C_RXDFE_DUMP_CTL + 0x00u) == expected_ctl) {
         uint32_t wr = REG32(base + 0x5cu);
         uint32_t wr_cyc = DWT_CYCCNT_REG;
@@ -2565,7 +2592,8 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
                                                             : (ring_len - g_warm_rd_off + g_warm_wr);
             uint32_t tk_el = XTASK_GET_TICK() - g_warm_tk;
             prev_wr = wr_off;
-            dup2    = (int)g_warm_dup2;
+            dup2    = (int)(g_warm_dup2 & 1u);
+            beats   = (int)(g_warm_dup2 >> 1);
             start_lag_b = lag;
             rd_off    = g_warm_rd_off;
             dma_total = lag;
@@ -2574,8 +2602,12 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
             if (tk_el > 31u || wr_cyc == g_warm_cyc || end_lag + est_adv + 16384u >= ring_len) {
                 overruns    = 1u;
                 start_lag_b = ring_len;
-                rd_off      = wr_off;
-                dma_total   = 0u;
+                rd_off      = wr_off - wr_off % 384u;   /* whole sample groups of every packer */
+                dma_total   = wr_off - rd_off;
+                /* the DC tracker counts on: what the radio wrote since, laps of the ring included */
+                uint32_t gone = (rd_off >= g_warm_rd_off) ? rd_off - g_warm_rd_off : ring_len - g_warm_rd_off + rd_off;
+                while (gone + (ring_len >> 1) < end_lag + est_adv) gone += ring_len;
+                dcs_skip(&g_dcs, gone >> (dup2 ? 4u : 3u));
             }
             dc_seeded = 1;
             for (uint32_t i = 0u; i < 5u; i++) fm_state[i]  = g_warm_fm_state[i];
@@ -2643,7 +2675,6 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
     if (flags & 4096u) usb_tx_pool_upgrade(dev);   /* bit 12: 24 KiB USB TX requests (see usb_tx_pool_upgrade) */
 #endif
     /* Always stream via overlapped 8 KiB USB3 TX ring (odji_usb_tx_task) for both streaming & one-shot! */
-    uint32_t tx_chunk_max = TX_SLOT_BYTES - header_bytes;
     uint32_t tx_slot_seq = 0u;
     uint32_t tx_fill     = 0u;
     uint32_t tx_target   = (total_out_bytes >= tx_chunk_max) ? tx_chunk_max : total_out_bytes;
@@ -2669,7 +2700,8 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
                 uint32_t probe_off = (prev_wr >= seed_bytes) ? ((prev_wr - seed_bytes) & ~31u) : 0u;
                 const uint32_t *psrc = (const uint32_t *)(uintptr_t)(ring_base + probe_off);
                 if (dual_mrc) {
-                    dup2 = detect_dual_dup2(psrc);
+                    beats = detect_dual_dup2(psrc);
+                    dup2  = beats | wide_pair;
                     uint32_t ws    = dup2 ? 4u : 2u;
                     uint32_t b_off = dup2 ? 3u : 1u;
                     fm_ma_ab[0] = fm_seed_dc_env(psrc + 0u,    ws, &fm_dc_q10[0], &fm_dc_q10[1]);
@@ -2725,7 +2757,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
         hp[2] = st_w;
         hp[3] = total_out_bytes;
 #ifdef N3_HDZERO_IQP
-        if (iqp) { hp[2] = warm_ok ? hdz_why : 0u; hp[3] = HDZ_WIRE_TOTAL; hdz_why = 0u; }
+        if (iqp) { hp[2] = (warm_ok ? hdz_why : 0u) | (g_tx_fast ? 1u << 31 : 0u); hp[3] = HDZ_WIRE_TOTAL; hdz_why = 0u; }
 #endif
         g_tx_len[tx_slot_seq & TX_RING_MASK] = sizeof(struct odji_rsp);
         g_tx_err = 0;
@@ -2743,6 +2775,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
     int      stalling        = 0;
     const uint32_t samp_shift     = dup2 ? 4u : 3u;
     const uint32_t need_dma_bytes = need_samps << samp_shift;
+    if (!warm_ok) dcs_start(&g_dcs, rd_off >> samp_shift);   /* a cold start arms the DMA at offset 0 */
     g_diag[3] = t_field0;
     g_diag[4] = 0u;
 
@@ -2824,15 +2857,20 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
                 REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = expected_ctl;
             }
             uint32_t wr = REG32(base + 0x5cu);
-            {
-                const uint32_t pc = DWT_CYCCNT_REG;
-                if (pc - last_poll_c > lap_cyc) { g_lk_laps++; gap = 1; HDZ_WHY(1u); }
-                last_poll_c = pc;
-            }
+            const uint32_t pc = DWT_CYCCNT_REG, since = pc - last_poll_c;
+            if (since > lap_cyc) { g_lk_laps++; gap = 1; HDZ_WHY(1u); }
+            last_poll_c = pc;
             if (wr >= ring_base && wr < ring_base + ring_len) {
                 uint32_t wr_off = (wr - ring_base) & ~31u;
                 uint32_t delta = (wr_off >= prev_wr) ? (wr_off - prev_wr)
                                                      : (ring_len - prev_wr + wr_off);
+                {   /* unread samples overwritten: whole laps, which the DC tracker has to count */
+                    uint32_t unread = delta + ((prev_wr >= rd_off) ? (prev_wr - rd_off) : (ring_len - rd_off + prev_wr));
+                    if (since > lap_cyc)
+                        for (uint32_t d = delta + (ring_len >> 1); d < (uint32_t)(((uint64_t)since * rate_q20) >> 20); d += ring_len)
+                            unread += ring_len;
+                    if (unread >= ring_len) dcs_skip(&g_dcs, (unread - unread % ring_len) >> samp_shift);
+                }
                 prev_wr = wr_off;
                 dma_total += delta;
                 if (delta != 0u) {   /* gap detection + ring-rate measurement */
@@ -2909,6 +2947,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
             }
             rd_off += snap_bytes;
             if (rd_off >= ring_len) rd_off -= ring_len;
+            dcs_skip(&g_dcs, snap_samps);
             avail -= snap_bytes;
         }
 #ifdef N3_HDZERO_IQP
@@ -2962,6 +3001,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
                     dma_frozen = 1; /* DMA stalled: zero-fill, then re-arm cold (not warm) */
                     break;
                 }
+                HDZ_SLEPT();
                 VTASK_DELAY(1);
                 last_yield_tick = XTASK_GET_TICK();
             }
@@ -3018,11 +3058,9 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
         uint32_t n_out   = half_rate ? (take >> 1) : (full_rate ? take : ((take / 3u) << 1));
 #ifdef N3_HDZERO_IQP
         if (iqp) {
-            /* half_rate: the ring runs at 30.72 MSPS (second scan slot), two samples per pair sent */
-            hdz_radio_packet_at(out_ptr32, hdz_seq++, chunk_src, take >> half_rate,
-                                (const uint32_t *)(uintptr_t)ring_base, half_rate);
+            hdz_radio_packet(out_ptr32, hdz_seq++, chunk_src, take >> 1, (const uint32_t *)(uintptr_t)ring_base);
             n_out = HDZ_PAIRS;
-            take = HDZ_PAIRS << half_rate;
+            take = HDZ_PAIRS << 1;
         } else
 #endif
         if (fill_n) {
@@ -3039,25 +3077,12 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
                     if (fm_ma_ab[0] == 0u) fm_ma_ab[0] = live_mean_abs;
                     uint32_t off = 0u;
                     while (off < take) {
-                        uint32_t len = take - off;
-                        if (len > DCF_TAKE) len = DCF_TAKE;
-                        uint32_t cut = 0u;
                         const uint32_t *s = chunk_src + (off << 1);
-                        const uint32_t da = dcf_update(s, 2u, len, &dcf_a, &fm_dc_q10[0], &fm_dc_q10[1],
-                                                       &fm_ma_ab[0], &cut);
-                        const uint32_t pulse = cut & 1u;   /* a recalibration pulse: antenna B restarts with A */
-                        cut &= ~7u;
-                        if (cut) {
-                            len = (cut + 8u) & ~15u;
-                            if (len < 16u) len = 16u;
-                            if (len > take - off) len = take - off;
-                        }
-                        const uint32_t db = !dual_mrc ? 0u
-                                          : pulse ? dcf_hold(&dcf_b, &fm_dc_q10[2], &fm_dc_q10[3])
-                                          : dcf_update(s + 1u, 2u, len, &dcf_b, &fm_dc_q10[2], &fm_dc_q10[3],
-                                                       &fm_ma_ab[1], NULL);
+                        uint32_t dc[2] = {0u, 0u};
+                        const uint32_t len = dcs_next(&g_dcs, s, 2u, dual_mrc ? 2u : 1u, take - off, 16u,
+                                                      fm_dc_q10, fm_ma_ab, dc);
                         if (!dsp_demod_chunk(s, (uint32_t *)((uint8_t *)out_ptr32 + off), len,
-                                             dual_mrc, 0, fm_dc_q10, fm_ma_ab, 0, 1, da, db, &dsp_ma)) {
+                                             dual_mrc, 0, fm_dc_q10, fm_ma_ab, 0, 1, dc[0], dc[1], &dsp_ma)) {
                             dma_frozen = 1;
                             break;
                         }
@@ -3081,29 +3106,24 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
                            (dup2 ? CP_FLG_DUP2 : 0u) |
                            (g_cp_need_reseed ? CP_FLG_SEED_DC : 0u);
             if (dc_fit) {
-                /* DC per <= 512-sample segment from the circle fit (lane A cuts a segment at a DC step),
-                 * fitted while the CP still demodulates the previous chunk */
+                /* DC per <= 512-sample segment (dcs_next), worked out while the CP still demodulates the
+                 * previous chunk */
                 const uint32_t fit_c0 = DWT_CYCCNT_REG;
-                const uint32_t ws = dup2 ? 4u : 2u, b_off = dup2 ? 3u : 1u;
+                const uint32_t ws = dup2 ? 4u : 2u;
                 if (fm_ma_ab[0] == 0u) fm_ma_ab[0] = live_mean_abs;
                 uint32_t ns = 0u, off = 0u;
-                while (off < take && ns < CP_MAX_SEG) {
-                    uint32_t len = take - off;
-                    if (len > DCF_TAKE && ns < CP_MAX_SEG - 1u) len = DCF_TAKE;
-                    uint32_t cut = 0u;
-                    const uint32_t *s = chunk_src + off * ws;
-                    const uint32_t da = dcf_update(s, ws, len, &dcf_a, &fm_dc_q10[0], &fm_dc_q10[1],
-                                                   &fm_ma_ab[0], &cut);
-                    const uint32_t pulse = cut & 1u;   /* a recalibration pulse: antenna B restarts with A */
-                    if (cut & ~7u) len = cut & ~7u;
-                    const uint32_t db = !dual_mrc ? 0u
-                                      : pulse ? dcf_hold(&dcf_b, &fm_dc_q10[2], &fm_dc_q10[3])
-                                      : dcf_update(s + b_off, ws, len, &dcf_b, &fm_dc_q10[2], &fm_dc_q10[3],
-                                                   &fm_ma_ab[1], NULL);
-                    stg[ns][0] = len;
-                    stg[ns][1] = da;
-                    stg[ns][2] = db;
-                    ns++;
+                while (off < take) {
+                    uint32_t dc[2] = {0u, 0u};
+                    const uint32_t len = dcs_next(&g_dcs, chunk_src + off * ws, ws, dual_mrc ? 2u : 1u, take - off, 4u,
+                                                  fm_dc_q10, fm_ma_ab, dc);
+                    if (ns == CP_MAX_SEG) {      /* never seen: the rest keeps the last DC */
+                        stg[ns - 1u][0] += len;
+                    } else {
+                        stg[ns][0] = len;
+                        stg[ns][1] = dc[0];
+                        stg[ns][2] = dc[1];
+                        ns++;
+                    }
                     off += len;
                 }
                 const uint32_t fc = DWT_CYCCNT_REG - fit_c0;
@@ -3143,8 +3163,8 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
             uint32_t n_units = decim2_bw ? (take >> 2) : (take / 3u);
 #ifndef TARGET_G3_1400
             if (wide_lag2) {
-                burst_pack_fm_i8_lag2(chunk_src, out_ptr32, take, fm_state, dc_fit ? &dcf_a : NULL,
-                                      &fm_dc_q10[0], &fm_dc_q10[1], &live_mean_abs);
+                burst_pack_fm_i8_lag2(chunk_src, out_ptr32, take, fm_state, dc_fit ? &g_dcs : NULL,
+                                      fm_dc_q10, &live_mean_abs);
             } else
 #endif
             if (dual_mrc) {
@@ -3154,8 +3174,8 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
             }
 #ifndef TARGET_G3_1400
             else if (dc_fit && !decim2_bw) {
-                burst_pack_fm_i8_dcf(chunk_src, out_ptr32, take, fm_state, &dcf_a,
-                                     &fm_dc_q10[0], &fm_dc_q10[1], &live_mean_abs);
+                burst_pack_fm_i8_dcf(chunk_src, out_ptr32, take, fm_state, &g_dcs,
+                                     fm_dc_q10, &live_mean_abs);
             }
 #endif
             else {
@@ -3172,7 +3192,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
         produced += n_out;
         tx_fill  += n_out;
         if (tx_fill >= tx_target) {
-            g_tx_len[slot] = tx_fill + header_bytes;
+            g_tx_len[slot] = iqp ? TX_SLOT_BYTES : tx_fill;
             __asm__ volatile("dmb sy\n\t" ::: "memory");
             tx_slot_seq++;
 #if defined(TARGET_G3_1400) || defined(ENABLE_CP_OFFLOAD)
@@ -3257,7 +3277,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
         g_warm_wr        = prev_wr;
         g_warm_tk        = XTASK_GET_TICK();
         g_warm_cyc       = last_poll_c;
-        g_warm_dup2      = (uint8_t)dup2;
+        g_warm_dup2      = (uint8_t)(dup2 | (beats << 1));
         for (uint32_t i = 0u; i < 5u; i++) g_warm_fm_state[i] = fm_state[i];
         for (uint32_t i = 0u; i < 4u; i++) g_warm_dc_q10[i]   = fm_dc_q10[i];
         g_warm_ma_ab[0]  = fm_ma_ab[0];
@@ -3287,7 +3307,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
      * send_rsp drains before any direct write. g_tx_dev stays set until the tail is sent. */
     g_last_stream_overruns = (((XTASK_GET_TICK() - t_field0) & 0xffu) << 24) |
                              (((max_avail >> 12) & 0x3ffu) << 6) | (overruns & 0x3fu);
-    g_last_stream_tx_diag  = ((uint32_t)(dup2 ? 1u : 0u) << 9) | ((tx_full_waits & 7u) << 6);
+    g_last_stream_tx_diag  = ((uint32_t)beats << 9) | ((tx_full_waits & 7u) << 6);
 }
 
 /* Zero-copy continuous raw 16-bit I/Q DMA streamer (CMD_IQ_STREAM_RAW) */
@@ -3650,14 +3670,12 @@ static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, ui
 static void odji_sdr_task(void *arg)
 {
     (void)arg;
-    VTASK_DELAY(1500);
-    AP_LOG(4, "[ODJI-AP] tick=%u\r\n", XTASK_GET_TICK());
-
     void *dev = NULL;
-    for (int i = 0; i < 50 && !dev; i++) {
+    for (int i = 0; i < 500 && !dev; i++) {
+        VTASK_DELAY(20);
         dev = DEV_FIND_NAME("usb0bulk10");
-        if (!dev) VTASK_DELAY(200);
     }
+    AP_LOG(4, "[ODJI-AP] tick=%u\r\n", XTASK_GET_TICK());
     if (!dev) {
         AP_LOG(4, "[ODJI-AP] no dev\r\n");
         for (;;) VTASK_DELAY(1000);
@@ -3894,23 +3912,24 @@ static void odji_sdr_task(void *arg)
             run_iq_stream_raw(opened, req->a0, req->a1, req->a2, req->a3);
             break;
         }
-#endif
         case CMD_RESTORE_DIGITAL: {
             restore_digital_stock();
             uint32_t ok = REG32(L1C_SCAN_BW);
             send_rsp(opened, CMD_RESTORE_DIGITAL, 0u, &ok, 4u);
             break;
         }
+#endif
 #ifdef N3_HDZERO_IQP
         case CMD_HDZ_IQP:
-            if (req->a0 != HDZ_WIRE_TOTAL || req->a1 > 1u || req->a2 || req->a3) {
+            /* a2: the inline CH0 gain word of the FM stream, or none */
+            if (req->a0 != HDZ_WIRE_TOTAL || req->a1 || (req->a2 && (req->a2 >> 24) != 0x20u) || req->a3) {
                 send_rsp(opened, CMD_HDZ_IQP, 1u, NULL, 0u);
                 break;
             }
-            /* Fixed ANT2, 15.36 MS/s, warm receive ring, 24 KiB USB requests (4096): the pair that
-             * streamed without a gap on the N3 bench (2026-12-17). 2 KiB requests were not re-tested. */
-            /* a1 = 1: the radio is on its second scan slot, 30.72 MSPS in the ring (flag 32768) */
-            run_iq_field_fm(opened, HDZ_WIRE_TOTAL, 0u, 0u, HDZ_RX_FLAG | 65536u | 8u | 4096u | (req->a1 ? 32768u : 0u));
+            /* Fixed ANT2, warm receive ring, 24 KiB USB requests (4096): the pair that streamed without a
+             * gap on the N3 bench (2026-12-17). 2 KiB requests were not re-tested. The radio is on its
+             * second scan slot: 30.72 MSPS in the ring (32768), two samples per pair sent. */
+            run_iq_field_fm(opened, HDZ_WIRE_TOTAL, 0u, req->a2, HDZ_RX_FLAG | 65536u | 8u | 4096u | 32768u);
             break;
 #endif
         case CMD_IQ_FIELD_FM: {
@@ -3972,6 +3991,10 @@ int odji_omc_hook(void)
 
     int ret = STOCK_OMC_INIT();
     int rc  = spawn_task(&g_task_handle, "odji_sdr", 0x1000u, 0x1au, odji_sdr_task);
+#ifdef N3_HDZERO_IQP
+    (void)spawn_task(&g_tx_task_handle, "odji_tx", 0x0c00u + USB_REQ_BIG_SZ, 0x1bu, odji_usb_tx_task_fast);
+    if (!g_tx_task_handle)   /* no room for the big stack */
+#endif
     (void)spawn_task(&g_tx_task_handle, "odji_tx", 0x0800u, 0x1bu, odji_usb_tx_task);
 
     AP_LOG(4, "[ODJI-AP] hook %d %d %p %p\r\n",
