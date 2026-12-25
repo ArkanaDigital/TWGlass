@@ -46,6 +46,7 @@
 
 #define IG_JUMP_LEN     16
 #define IG_COOLDOWN_MS  250L
+#define IG_AWAKE_MS     250L
 
 /* ------------------------------------------------------------- pure logic */
 
@@ -96,6 +97,29 @@ void ig_patch(uint8_t *code, uint64_t target, uint8_t saved[IG_JUMP_LEN])
 {
     memcpy(saved, code, IG_JUMP_LEN);
     ig_encode_jump(code, target);
+}
+
+/* DJI's UI counts as idle while a view of ours is open: it sees neither keys nor an aircraft. After 40 s it warns, behind
+ * our picture, and 60 s later it switches the goggles off (N3 01.00.0900). Held as on Goggles 3 (mods/hdzero/stock_ui.c):
+ * its busy state stops those timers and its motion check. No reason of our own: DJI's UI takes one for a liveview. */
+enum { IG_BUSY = 3, IG_SWITCHING_OFF = 6 };     /* MxPowerManagement::IdleManager's */
+typedef struct {
+    void *object, *class;
+    void *(*get)(void *, void *);
+    int (*state)(void *), (*reason)(void *);
+    void (*busy)(void *), (*leave)(void *);
+} ig_idle_t;
+
+/* Again and again while a view is open: whatever ends the state, the next round sets it again. */
+void ig_stay_awake(const ig_idle_t *u, int on, int *held)
+{
+    if (!on && !*held) return;
+    void *idle = u->get(u->object, u->class);
+    if (!idle) return;
+    const int state = u->state(idle);
+    if (on && state != IG_BUSY && state < IG_SWITCHING_OFF) u->busy(idle);
+    if (!on && state == IG_BUSY && !(u->reason(idle) & 0xff)) u->leave(idle);
+    *held = on;
 }
 
 /* ------------------------------------------------------------- runtime ---- */
@@ -250,6 +274,38 @@ static void ig_sample_home(void)
     }
 }
 
+static volatile int g_idle_sym = -1;    /* as g_home_sym, for DJI's idle manager */
+static volatile int g_awake;
+
+/* UI thread, every round of its loop. The picture's file is there from a view's start to its end. */
+static void ig_hold_awake(void)
+{
+    static ig_idle_t u;
+    static long next;
+    static int held;
+    const long now = ig_now_ms();
+    if (!g_idle_sym || now < next) return;
+    next = now + IG_AWAKE_MS;
+    if (g_idle_sym < 0) {
+        u.object = dlsym(RTLD_DEFAULT, "DuPowerManagementgIdleManager");
+        u.class = dlsym(RTLD_DEFAULT, "__vmt_DuPowerManagementIdleManager");
+        u.get = (void *(*)(void *, void *))dlsym(RTLD_DEFAULT, "EwGetAutoObject");
+        u.state = (int (*)(void *))dlsym(RTLD_DEFAULT, "MxPowerManagementIdleManager_OnGetState");
+        u.reason = (int (*)(void *))dlsym(RTLD_DEFAULT, "MxPowerManagementIdleManager_Busy");
+        u.busy = (void (*)(void *))dlsym(RTLD_DEFAULT, "MxPowerManagementIdleManager_onBecomeBusy");
+        u.leave = (void (*)(void *))dlsym(RTLD_DEFAULT, "MxPowerManagementIdleManager_onLeaveBusy");
+        g_idle_sym = u.object && u.class && u.get && u.state && u.reason && u.busy && u.leave;
+        if (!g_idle_sym) {
+            ig_log("idle: UI symbols missing; DJI switches the goggles off while analog or HDZero is open");
+            return;
+        }
+    }
+    ig_stay_awake(&u, ig_exists(IG_FLAG_SHM) || ig_exists(IG_FLAG_VID), &held);
+    if (held == g_awake) return;
+    g_awake = held;
+    ig_log(held ? "idle: held awake" : "idle: DJI's own again");
+}
+
 /* For sdr-view's LEFT key: how long DJI's UI has been on its home screen, in ms; -1: it is not.
  * The time matters: LEFT at the top of DJI's menu closes it, and sdr-view reads that same press
  * from the kernel a little later, when the UI is already home. */
@@ -265,6 +321,7 @@ void EwBspKeyEventProcess(void *a, void *b, void *c, void *d)
 {
     __atomic_add_fetch(&g_key_calls, 1, __ATOMIC_RELAXED);
     ig_sample_home();
+    ig_hold_awake();
     if (ig_check_suppress()) {
         __atomic_add_fetch(&g_suppressed, 1, __ATOMIC_RELAXED);
         /* Drain InputAgent's key queue so presses made while AnalG3N menu is
@@ -330,9 +387,10 @@ static void ig_write_state(void)
     FILE *f = fopen(IG_STATE, "w");
     if (!f) return;
     fprintf(f, "key_calls=%lu touch_calls=%lu suppressed=%lu drained=%lu forwarded=%lu "
-               "key_real=%d touch_real=%d flag=%d home=%d home_sym=%d home_calls=%lu\n",
+               "key_real=%d touch_real=%d flag=%d home=%d home_sym=%d home_calls=%lu awake=%d idle_sym=%d\n",
             g_key_calls, g_touch_calls, g_suppressed, g_drained, g_forwarded,
-            g_key_missing ? 0 : 1, g_touch_missing ? 0 : 1, ig_flag_on(), g_home_since_ms != 0, g_home_sym, g_home_calls);
+            g_key_missing ? 0 : 1, g_touch_missing ? 0 : 1, ig_flag_on(), g_home_since_ms != 0, g_home_sym, g_home_calls,
+            g_awake, g_idle_sym);
     fclose(f);
 }
 
