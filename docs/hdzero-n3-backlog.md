@@ -110,6 +110,16 @@ the decoder found about 470 of them.
   ([n3-s2-ref.test.ts](../mods/hdzero/test/n3-s2-ref.test.ts)). It would
   take the work off the goggles' CPU and off USB.
 
+## Also wanted: music and films
+
+The Music mod runs on the Goggles 3 only. To do for the N3:
+
+- [ ] Sound: USB-C headphones first, then Bluetooth
+- [ ] Films: the video decoder and the display's video layer
+- [ ] Player and film list in the N3's menu
+- [ ] Films from a phone
+- [ ] Screen Cast ([draft](https://github.com/ArkanaDigital/TWGlass/pull/12))
+
 ## Done
 
 - **Decoder scheduling.** At nice -15 each sample thread waited for a CPU
