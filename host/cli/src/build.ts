@@ -416,7 +416,7 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, decoder
     ["mod_sdr_view.so", ["mods/mods/sdr-view/sdr_view.c"], n3MenuFlags(root)],
     ["mod_display_hook.so", ["mods/mods/display-hook/display_hook.c"], []],
     ["mod_input_guard.so", ["mods/mods/input-guard/input_guard.c"], []],
-    ["mod_switch_aircraft.so", ["mods/mods/switch-aircraft/switch_aircraft.c"], []],
+    ["mod_switch_aircraft.so", ["mods/mods/switch-aircraft/switch_aircraft.c"], [`-DTG_ROOT=${JSON.stringify(root)}`]],
     ["mod_sounds.so", ["mods/mods/sounds/sounds.c"], []],
     ["mod_background.so", ["mods/mods/background/background.c"], []],
     ["mod_cal_hide.so", ["mods/mods/cal-hide/cal_hide.c"], []],
