@@ -29,19 +29,6 @@ pidof dji_glasses >/dev/null || { log "no stock dji_glasses after 60s, abort"; e
 sleep 3
 [ -f $S/DISABLED ] && { log "DISABLED, stay stock"; exit 0; }
 
-# Screen Cast captures the N3 display through app_liveview; N3 boots with stream_source_type=0.
-if [ -x /vendor/tw-screensrc ]; then /vendor/tw-screensrc 1 >> $LOG 2>&1; fi
-
-# Screen Cast bridge listens on loopback for the PC's ADB forward. On by default; the
-# TWGlass Mods toggle writes $S/screencast.off when switched off.
-CAST=$S/screencast
-if [ -x /vendor/tw-screencast ] && [ ! -f $S/screencast.off ]; then
-    mkdir -p $CAST/run 2>/dev/null
-    printf 'port=47800\ndiscovery=0\n' > $CAST/sc.conf 2>/dev/null
-    TG_RUN_DIR=$CAST/run TG_CONFIG_FILE=$CAST/sc.conf setsid /vendor/tw-screencast --listen=127.0.0.1:47800 >> $CAST/out.txt 2>&1 < /dev/null &
-    log "screencast bridge started"
-fi
-
 if ! pidof s2_sdr_daemon >/dev/null; then
     # keep the last session's log (a flight's perf / conceal / slip history) across the reboot
     [ -s $S/sdr-daemon.log ] && mv -f $S/sdr-daemon.log $S/sdr-daemon.log.prev
@@ -60,6 +47,22 @@ LD_PRELOAD="${P}/vendor/libodji_loader.so" ODJI_MODS_DIR=/vendor ODJI_STATE_DIR=
     /system/bin/dji_glasses -g -f > $S/ui.log 2>&1 < /dev/null &
 UI=$!
 log "modded UI pid=$UI"
+
+# Screen Cast captures the N3 display through app_liveview; N3 boots with stream_source_type=0.
+# Turn it on after the modded UI has started: restarting dji_glasses reinitializes the media
+# pipeline, and a setting made before that restart left liveview sessions without frames.
+sleep 2
+if [ -x /vendor/tw-screensrc ]; then /vendor/tw-screensrc 1 >> $LOG 2>&1; fi
+
+# Screen Cast bridge listens on loopback for the PC's ADB forward. On by default; the
+# TWGlass Mods toggle writes $S/screencast.off when switched off.
+CAST=$S/screencast
+if [ -x /vendor/tw-screencast ] && [ ! -f $S/screencast.off ]; then
+    mkdir -p $CAST/run 2>/dev/null
+    printf 'port=47800\ndiscovery=0\n' > $CAST/sc.conf 2>/dev/null
+    TG_RUN_DIR=$CAST/run TG_CONFIG_FILE=$CAST/sc.conf setsid /vendor/tw-screencast --listen=127.0.0.1:47800 >> $CAST/out.txt 2>&1 < /dev/null &
+    log "screencast bridge started"
+fi
 
 # Keep root ADB on USB so a PC (Ark Race Monitor) can forward Screen Cast without host setup.
 # Same gadget switch as `tg adb --persist`, after setup_usb.sh and the UI have settled.

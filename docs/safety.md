@@ -1670,11 +1670,18 @@ ran.
   `/vendor/tw-screencast --listen=127.0.0.1:47800` by default unless
   `/data/local/tmp/odji/screencast.off` exists; **Mods → Screen Cast** in the N3 console
   writes that marker on off, removes it on on, and spawns `tw-screensrc` + the bridge or
-  `--stop`. The boot hook also re-arms root ADB over USB after 6 s when `sys.usb.config`
-  lacks `adb`, using the same `setprop` sequence as `tg adb --persist` (no file write).
-  `mods/screencast/mod.json` remains `zv902`. **Not yet validated on hardware:** the menu
-  toggle, boot auto-start/off marker, automatic ADB re-arm, and the fixed listener staying
-  up beyond the former 30-minute idle exit.
+  `--stop`. The display-source helper runs after the modded UI restart (setting it before the
+  restart left liveview sessions without frames on hardware). The boot hook also re-arms root
+  ADB over USB after 6 s when `sys.usb.config` lacks `adb`, using the same `setprop` sequence
+  as `tg adb --persist` (no file write). `mods/screencast/mod.json` remains `zv902`.
+  **Validated on hardware (2026-12-26):** fresh N3 Analog bundle install, boot-hook bridge
+  listening on `127.0.0.1:47800`, `ark-goggles` auto forward/discovery, H.264 1920x1080
+  recording through the loopback forward, and the physical **Mods → Screen Cast** toggle ON
+  (helper + bridge, 193 frames in 4 s) and OFF (`screencast.off`, bridge stopped). Setting
+  `tw-screensrc 1` before the modded-UI restart left liveview sessions without frames; moving
+  it after the restart fixed it. **Not yet validated:** auto-start/ADB re-arm across a full
+  power cycle, persistence of the OFF marker across reboot, and the fixed listener staying up
+  beyond the former 30-minute idle exit.
 
 ## TWGlass bench check · 2026-12-14
 
