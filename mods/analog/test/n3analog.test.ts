@@ -97,6 +97,7 @@ test("N3 Analog RAM install stages, verifies, tunes, returns to DJI and removes"
   assert.equal(readFileSync(join(fake.dir, cfg.config.slice(1)), "utf8"), cfg.defaultConfig);
   for (const flag of cfg.flags) assert.equal(existsSync(join(fake.dir, cfg.stateDir.slice(1), flag)), true);
   assert.equal(existsSync(join(fake.dir, cfg.stateDir.slice(1), "themes/brutal/theme.json")), true);
+  assert.equal(existsSync(join(fake.dir, cfg.stateDir.slice(1), "bg/bromo.jpg")), true);
   assert.equal(existsSync(join(fake.dir, cfg.stageDir.slice(1))), false);
   assert.match(readFileSync(join(fake.dir, "proc/mounts"), "utf8"), /\sro[,\s]/);
   assert.ok(progress.length > 0 && progress.every((s) => s >= 0));
@@ -374,6 +375,7 @@ function testManifest(): TestManifest {
       entry("state", "s2_ap_hook_cp.bin", "ap-hook"),
       entry("state", "s2_cp_hook_n3.bin", "cp-hook"),
       entry("theme", "themes/brutal/theme.json", "{}"),
+      entry("theme", "bg/bromo.jpg", "bromo-jpg"),
     ],
   };
 }

@@ -5,6 +5,13 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 ## Unreleased
 
+### Backgrounds on Goggles N3
+
+- N3 Analog bundle ships the G3 background presets (Bromo, Aurora, Stars, Contours) and shows
+  them in **Mods → Display → Home wallpaper / Screensaver**. Mount Bromo is the default home
+  wallpaper on N3 (existing stock default migrates once); custom JPEGs in
+  `/data/local/tmp/odji/bg/` appear in both pickers.
+
 ### Screen Cast on Goggles N3
 
 - `tg screencast --n3` streams the N3 screen through an ADB forward: it builds the arm64 bridge,
