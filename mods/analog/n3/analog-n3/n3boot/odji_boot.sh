@@ -62,6 +62,10 @@ if [ -x /vendor/tw-screencast ] && [ ! -f $S/screencast.off ]; then
     printf 'port=47800\ndiscovery=0\n' > $CAST/sc.conf 2>/dev/null
     TG_RUN_DIR=$CAST/run TG_CONFIG_FILE=$CAST/sc.conf setsid /vendor/tw-screencast --listen=127.0.0.1:47800 >> $CAST/out.txt 2>&1 < /dev/null &
     log "screencast bridge started"
+    if [ -x /vendor/tw-hi60 ]; then
+        setsid /vendor/tw-hi60 --listen=127.0.0.1:47802 >> $CAST/out.txt 2>&1 < /dev/null &
+        log "hi60 server started"
+    fi
 fi
 
 # Keep root ADB on USB so a PC (Ark Race Monitor) can forward Screen Cast without host setup.

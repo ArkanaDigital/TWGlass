@@ -475,6 +475,21 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, decoder
     outputs.set(name, { data, mode: 0o644, role: "vendor", remote: `${cfg.vendorDir}/${name}` });
   }
 
+  // N3 high-bitrate LCDC writeback feeder: the feed object is freestanding (raw syscalls and
+  // OMX method calls, like E420Z's n3lcdcfeed); the small adapter gives it the odji entry.
+  const hi60Dir = join(src, "mods/mods/hi60");
+  const hi60Out = join(tmp, "mod_hi60.so");
+  run(tc.cc, [tc.target, "-O2", "-std=gnu11", "-Wall", "-Wextra", "-fPIC", "-nostdlib", "-ffreestanding",
+    "-fno-builtin", "-fno-stack-protector", "-I", join(hi60Dir, "include"),
+    "-c", join(hi60Dir, "hi60_feed.c"), "-o", join(tmp, "hi60_feed.o")]);
+  run(tc.cc, [tc.target, "-O2", "-Wall", "-Wextra", "-fPIC", "-I", join(src, "mods"),
+    "-c", join(hi60Dir, "hi60_mod.c"), "-o", join(tmp, "hi60_mod.o")]);
+  run(tc.cc, [tc.target, "-shared", "-fPIC", "-Wl,-z,max-page-size=4096",
+    "-o", hi60Out, join(tmp, "hi60_feed.o"), join(tmp, "hi60_mod.o"), "-ldl"]);
+  checkElf(tc.readelf, hi60Out, "mod_hi60.so");
+  outputs.set("mod_hi60.so", { data: readFileSync(hi60Out), mode: 0o644, role: "vendor",
+    remote: `${cfg.vendorDir}/mod_hi60.so` });
+
   // Music on the N3: the G3 mod's program, songs, films and drawing, with N3 sound and display.
   const music = join(root, "mods/music");
   const musicBin = join(tmp, "tw-music");
@@ -503,6 +518,16 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, decoder
   const screensrcBin = buildN3ScreenSource(root, ndk, join(tmp, "tw-screensrc"));
   outputs.set("tw-screensrc", { data: readFileSync(screensrcBin), mode: 0o755, role: "vendor",
     remote: `${cfg.vendorDir}/tw-screensrc` });
+
+  // On-demand 60 Mbps LCDC writeback stream (OSD included) for Race Monitor.
+  const hi60Srv = join(tmp, "tw-hi60");
+  run(tc.cc, [tc.target, "-O2", "-std=gnu11", "-Wall", "-Wextra", "-fPIE", "-pie",
+    "-fstack-protector-strong", "-Wl,-z,max-page-size=4096", "-Wl,--build-id=none",
+    join(root, "mods/screencast/n3/hi60_server.c"), "-o", hi60Srv]);
+  run(tc.strip, ["--strip-all", hi60Srv]);
+  checkElf(tc.readelf, hi60Srv, "tw-hi60");
+  outputs.set("tw-hi60", { data: readFileSync(hi60Srv), mode: 0o755, role: "vendor",
+    remote: `${cfg.vendorDir}/tw-hi60` });
 
   // The companion mod in dji_glasses: shows the canvas and film frames, keeps the UI layer clear for a film.
   const viewOut = join(tmp, "mod_music_view.so");

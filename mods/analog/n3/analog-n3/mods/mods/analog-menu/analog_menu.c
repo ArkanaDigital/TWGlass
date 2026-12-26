@@ -3803,6 +3803,12 @@ static int am_screencast_run(int start)
                 _exit(127);
             }
             if (h > 0) waitpid(h, NULL, 0);
+            pid_t hi = fork();
+            if (hi == 0) {
+                char *srv[] = { "tw-hi60", "--listen=127.0.0.1:47802", NULL };
+                execve("/vendor/tw-hi60", srv, envp);
+                _exit(127);
+            }
             char *cast[] = { "tw-screencast", listen_arg, NULL };
             execve(AM_SCREENCAST_VENDOR, cast, envp);
         } else {
