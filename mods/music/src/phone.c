@@ -478,7 +478,7 @@ void phone_shows(film_link *l, const char *path) {
     p.link = l;
     p.here = here;
     here->size = p.size;
-    atomic_store(&here->near[1], INT32_MIN);    /* nowhere */
+    atomic_store(&here->near[1], pieces() - 1);     /* phones and most programs write a film's index at its end */
     for (int i = 0; i < PIECES; i++) let_go(i);
     if (strcmp(path, p.v.path)) atomic_store(&here->gone, 1);       /* another one was chosen just now */
     pthread_mutex_unlock(&p.mu);
