@@ -28,6 +28,9 @@ static void sv_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 #define MV_MAX_SURF 8
 
+static uint32_t *(*g_active_surface)(void);
+static int (*g_pre_push_fresh)(void);
+
 static struct {
     pthread_mutex_t mu;
     int run;
@@ -40,11 +43,11 @@ static struct {
     ino_t vid_ino;
     uint32_t *surf[MV_MAX_SURF];
     int nsurf;
-    uint32_t *backup;
+    uint32_t *backup[MV_MAX_SURF];  /* clean stock pixels under each surface's overlay */
+    int backup_have[MV_MAX_SURF];
     int backup_mode;                /* 1 rect, 2 full screen */
     int bx, by, bw, bh;
     int cur_active;                 /* what the surfaces show: 0 none, 1 card/bar, 2 film */
-    int restore_mode;               /* mode whose backup must be put back before the next paint */
     uint32_t cur_seq;
     long last_scan_ms;
     int have_api;
@@ -133,7 +136,7 @@ static void scan_surfs_locked(void) {
 static inline uint32_t over(uint32_t d, uint32_t s) {
     const unsigned a = s >> 24;
     if (!a) return d;
-    if (a == 255) return s | 0xff000000u;
+    if (a >= 200u) return s | 0xff000000u;     /* N3's bright UI wallpaper must not show through a sheet */
     const unsigned ia = 255 - a;
     const unsigned da = d >> 24;
     const unsigned r = (((s >> 16) & 255) * a + ((d >> 16) & 255) * ia + 127) / 255;
@@ -161,39 +164,64 @@ static void blend_canvas(uint32_t *dst, const uint32_t *canvas, int x0, int y0, 
     }
 }
 
-static void capture_backup_locked(int mode, int x, int y, int w, int h) {
-    free(g.backup);
-    g.backup = NULL;
-    g.backup_mode = 0;
-    if (!g.nsurf || !g.surf[0]) return;
-    if (mode == 1) {
-        if (w <= 0 || h <= 0) return;
-        g.backup = malloc((size_t)w * (size_t)h * 4);
-        if (!g.backup) return;
-        g.bx = x; g.by = y; g.bw = w; g.bh = h;
-        for (int j = 0; j < h; j++)
-            memcpy(g.backup + (size_t)j * (size_t)w, g.surf[0] + (size_t)(y + j) * MUSIC_PANEL_W + x, (size_t)w * 4);
-        g.backup_mode = 1;
-    } else if (mode == 2) {
-        g.backup = malloc((size_t)MUSIC_PANEL_W * MUSIC_PANEL_H * 4);
-        if (!g.backup) return;
-        memcpy(g.backup, g.surf[0], (size_t)MUSIC_PANEL_W * MUSIC_PANEL_H * 4);
-        g.backup_mode = 2;
-    }
+static int surf_index_locked(const uint32_t *p) {
+    for (int i = 0; i < g.nsurf; i++) if (g.surf[i] == p) return i;
+    return -1;
 }
 
-static void restore_backup_locked(void) {
-    if (!g.backup || !g.backup_mode) return;
-    for (int i = 0; i < g.nsurf; i++) {
-        uint32_t *d = g.surf[i];
-        if (!d) continue;
-        if (g.backup_mode == 2) {
-            memcpy(d, g.backup, (size_t)MUSIC_PANEL_W * MUSIC_PANEL_H * 4);
-        } else {
-            for (int j = 0; j < g.bh; j++)
-                memcpy(d + (size_t)(g.by + j) * MUSIC_PANEL_W + g.bx, g.backup + (size_t)j * (size_t)g.bw, (size_t)g.bw * 4);
-        }
+static void free_all_backups_locked(void) {
+    for (int i = 0; i < MV_MAX_SURF; i++) {
+        free(g.backup[i]);
+        g.backup[i] = NULL;
+        g.backup_have[i] = 0;
     }
+    g.backup_mode = 0;
+    g.bx = g.by = g.bw = g.bh = 0;
+}
+
+static void restore_one_locked(int i, int clear) {
+    if (i < 0 || i >= g.nsurf || !g.backup_have[i] || !g.backup[i] || !g.surf[i]) return;
+    uint32_t *d = g.surf[i];
+    if (g.backup_mode == 2) {
+        memcpy(d, g.backup[i], (size_t)MUSIC_PANEL_W * MUSIC_PANEL_H * 4);
+    } else if (g.backup_mode == 1) {
+        for (int j = 0; j < g.bh; j++)
+            memcpy(d + (size_t)(g.by + j) * MUSIC_PANEL_W + g.bx,
+                   g.backup[i] + (size_t)j * (size_t)g.bw, (size_t)g.bw * 4);
+    }
+    if (clear) g.backup_have[i] = 0;
+}
+
+static void restore_all_locked(void) {
+    for (int i = 0; i < g.nsurf; i++) restore_one_locked(i, 1);
+}
+
+static int capture_one_locked(int i) {
+    if (i < 0 || i >= g.nsurf || !g.surf[i]) return -1;
+    const size_t bytes = g.backup_mode == 2 ? (size_t)MUSIC_PANEL_W * MUSIC_PANEL_H * 4
+                                            : (size_t)g.bw * (size_t)g.bh * 4;
+    if (bytes && !g.backup[i]) {
+        g.backup[i] = malloc(bytes);
+        if (!g.backup[i]) { g.backup_have[i] = 0; return -1; }
+    }
+    uint32_t *src = g.surf[i];
+    if (g.backup_mode == 2) {
+        memcpy(g.backup[i], src, bytes);
+    } else if (g.backup_mode == 1) {
+        for (int j = 0; j < g.bh; j++)
+            memcpy(g.backup[i] + (size_t)j * (size_t)g.bw,
+                   src + (size_t)(g.by + j) * MUSIC_PANEL_W + g.bx, (size_t)g.bw * 4);
+    } else return -1;
+    g.backup_have[i] = 1;
+    return 0;
+}
+
+static void configure_mode_locked(int mode, int x, int y, int w, int h) {
+    if (g.backup_mode == mode && (mode == 2 || (g.bx == x && g.by == y && g.bw == w && g.bh == h))) return;
+    restore_all_locked();
+    free_all_backups_locked();
+    g.backup_mode = mode;
+    g.bx = x; g.by = y; g.bw = w; g.bh = h;
 }
 
 static void update_state_locked(void) {
@@ -206,63 +234,105 @@ static void update_state_locked(void) {
             seq = __atomic_load_n(&g.ui->seq, __ATOMIC_ACQUIRE);
         }
     }
-    if (active != g.cur_active) {
-        if (g.cur_active) g.restore_mode = g.cur_active;
-        g.cur_active = active;
-        g.cur_seq = seq;
-    } else if (active) {
-        g.cur_seq = seq;
-    }
+    if (active != g.cur_active) { g.cur_active = active; g.cur_seq = seq; }
+    else if (active) g.cur_seq = seq;
 }
 
-static void paint_locked(void) {
-    if (g.restore_mode) {
-        restore_backup_locked();
-        free(g.backup);
-        g.backup = NULL;
-        g.backup_mode = 0;
-        g.restore_mode = 0;
+static int ensure_mode_locked(void) {
+    if (g.cur_active <= 0 || !g.ui) return 0;
+    const int mode = g.cur_active;
+    const int x = g.ui->x, y = g.ui->y, w = g.ui->w, h = g.ui->h;
+    configure_mode_locked(mode, mode == 1 ? x : 0, mode == 1 ? y : 0,
+                          mode == 1 ? w : MUSIC_PANEL_W, mode == 1 ? h : MUSIC_PANEL_H);
+    return 1;
+}
+
+/* Paint the overlay on one stock surface, using its clean backup as the base. */
+static void paint_overlay_on_locked(uint32_t *surf) {
+    if (!surf || !g.ui || g.ui->magic != MUSIC_UI_MAGIC) return;
+    const int idx = surf_index_locked(surf);
+    if (idx < 0) return;
+    if (g.backup_have[idx]) {
+        restore_one_locked(idx, 0);
+    } else if (capture_one_locked(idx) < 0) {
+        return;
     }
-    if (!g.cur_active || !g.ui || g.ui->magic != MUSIC_UI_MAGIC || !g.nsurf) return;
-    const int active = g.cur_active;
     const uint32_t *canvas = g.ui->canvas;
-    if (active == 1) {
-        int x = g.ui->x, y = g.ui->y, w = g.ui->w, h = g.ui->h;
-        if (!g.backup_mode && g.surf[0]) capture_backup_locked(1, x, y, w, h);
-        for (int i = 0; i < g.nsurf; i++) {
-            uint32_t *d = g.surf[i];
-            if (!d) continue;
-            if (g.backup_mode == 1)
-                for (int j = 0; j < g.bh; j++)
-                    memcpy(d + (size_t)(g.by + j) * MUSIC_PANEL_W + g.bx, g.backup + (size_t)j * (size_t)g.bw, (size_t)g.bw * 4);
-            blend_canvas(d, canvas, x, y, x + w, y + h);
-        }
-    } else if (active == 2) {
-        if (!g.backup_mode && g.surf[0]) capture_backup_locked(2, 0, 0, MUSIC_PANEL_W, MUSIC_PANEL_H);
-        int top = (int)__atomic_load_n(&g.ui->ovl_top, __ATOMIC_ACQUIRE);
-        int bottom = (int)__atomic_load_n(&g.ui->ovl_bottom, __ATOMIC_ACQUIRE);
-        for (int i = 0; i < g.nsurf; i++) {
-            uint32_t *d = g.surf[i];
-            if (!d) continue;
-            memset(d, 0, (size_t)MUSIC_PANEL_W * MUSIC_PANEL_H * 4);
-            if (bottom > top) blend_canvas(d, canvas, 0, top, MUSIC_PANEL_W, bottom);
-        }
+    if (g.cur_active == 1) {
+        const int x = g.ui->x, y = g.ui->y, w = g.ui->w, h = g.ui->h;
+        blend_canvas(surf, canvas, x, y, x + w, y + h);
+    } else if (g.cur_active == 2) {
+        const int top = (int)__atomic_load_n(&g.ui->ovl_top, __ATOMIC_ACQUIRE);
+        const int bottom = (int)__atomic_load_n(&g.ui->ovl_bottom, __ATOMIC_ACQUIRE);
+        memset(surf, 0, (size_t)MUSIC_PANEL_W * MUSIC_PANEL_H * 4);
+        if (bottom > top) blend_canvas(surf, canvas, 0, top, MUSIC_PANEL_W, bottom);
     }
 }
 
 /* called by display-hook before forwarding a stock UI push */
+static void paint_pre_push_locked(void) {
+    if (!g.ui || g.ui->magic != MUSIC_UI_MAGIC || !g.nsurf) return;
+    update_state_locked();
+    uint32_t *target = g_active_surface ? g_active_surface() : NULL;
+    int ti = target ? surf_index_locked(target) : -1;
+    if (g.cur_active <= 0) {
+        const int fresh = g_pre_push_fresh ? g_pre_push_fresh() : 1;
+        if (fresh) {
+            for (int i = 0; i < g.nsurf; i++) if (i != ti) restore_one_locked(i, 1);
+            if (ti >= 0) g.backup_have[ti] = 0;   /* fresh stock frame: leave it untouched */
+        } else {
+            restore_all_locked();                 /* an older buffer with our overlay is put back */
+        }
+        return;
+    }
+    ensure_mode_locked();
+    if (ti < 0) {
+        target = g.surf[0];
+        ti = 0;
+    }
+    if (target) paint_overlay_on_locked(target);
+}
+
 static void music_pre_push(void) {
     pthread_mutex_lock(&g.mu);
-    update_state_locked();
-    paint_locked();
+    paint_pre_push_locked();
     pthread_mutex_unlock(&g.mu);
 }
 
-static void push_sync_cb(void *unused) {
+/* called by display-hook before Embedded Wizard draws into this surface */
+static void music_pre_draw(uint32_t *surf) {
+    pthread_mutex_lock(&g.mu);
+    const int i = surf_index_locked(surf);
+    restore_one_locked(i, 1);
+    pthread_mutex_unlock(&g.mu);
+}
+
+/* push_flip paints an off-screen buffer and atomically flips to it: no scanout tearing. */
+static void flip_cb(uint32_t *dst, int is_back, void *unused) {
+    (void)is_back; (void)unused;
+    pthread_mutex_lock(&g.mu);
+    update_state_locked();
+    if (g.cur_active > 0 && ensure_mode_locked()) {
+        paint_overlay_on_locked(dst);
+    } else {
+        restore_all_locked();
+    }
+    pthread_mutex_unlock(&g.mu);
+}
+
+static void sync_fallback_cb(void *unused) {
     (void)unused;
     pthread_mutex_lock(&g.mu);
     update_state_locked();
-    paint_locked();
+    if (g.cur_active > 0) {
+        if (ensure_mode_locked()) {
+            uint32_t *target = g_active_surface ? g_active_surface() : NULL;
+            if (!target && g.nsurf) target = g.surf[0];
+            paint_overlay_on_locked(target);
+        }
+    } else {
+        restore_all_locked();
+    }
     pthread_mutex_unlock(&g.mu);
 }
 
@@ -352,13 +422,21 @@ static void *worker(void *arg) {
     int plane_open = 0;
     long last_stat = 0;
     typedef int (*push_sync_fn)(void (*)(void *), void *);
+    typedef int (*push_flip_fn)(void (*)(uint32_t *, int, void *), void *);
     typedef void (*set_pre_fn)(void (*)(void));
     typedef int (*repush_fn)(void);
     push_sync_fn push_sync = (push_sync_fn)any_sym("odji_display_hook_push_sync");
+    push_flip_fn push_flip = (push_flip_fn)any_sym("odji_display_hook_push_flip");
     repush_fn repush = (repush_fn)any_sym("odji_display_hook_repush");
     set_pre_fn set_pre = (set_pre_fn)any_sym("odji_display_hook_set_music_pre_push");
+    typedef void (*set_draw_fn)(void (*)(uint32_t *));
+    set_draw_fn set_draw = (set_draw_fn)any_sym("odji_display_hook_set_music_pre_draw");
+    g_active_surface = (uint32_t *(*)(void))any_sym("odji_display_hook_get_active_surface");
+    g_pre_push_fresh = (int (*)(void))any_sym("odji_display_hook_pre_push_fresh");
     if (set_pre) { set_pre(music_pre_push); g.have_api = 1; }
     else sv_log("display hook not found");
+    if (set_draw) set_draw(music_pre_draw);
+    else sv_log("display pre-draw hook not found");
     int logged_active = -1;
     while (g.run) {
         const long now = now_ms();
@@ -394,8 +472,9 @@ static void *worker(void *arg) {
         pthread_mutex_unlock(&g.mu);
 
         if (need_sync) {
-            if (push_sync) push_sync(push_sync_cb, NULL);
-            else if (repush) { push_sync_cb(NULL); repush(); }
+            if (push_flip) push_flip(flip_cb, NULL);
+            else if (push_sync) push_sync(sync_fallback_cb, NULL);
+            else if (repush) { sync_fallback_cb(NULL); repush(); }
         }
         if (ui_film && vid_on && (vid_seq != seen_vid_seq || !seen_vid_active)) {
             pthread_mutex_lock(&g.mu);
@@ -438,8 +517,7 @@ static void mv_exit(void) {
     pthread_mutex_lock(&g.mu);
     unmap_ui_locked();
     unmap_vid_locked();
-    free(g.backup);
-    g.backup = NULL;
+    free_all_backups_locked();
     pthread_mutex_unlock(&g.mu);
 }
 

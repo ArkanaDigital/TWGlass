@@ -4,6 +4,9 @@
 
 #include "film_link.h"
 #include "phone.h"
+#include "screen.h"
 
 void phone_shows(film_link *l, const char *path) { (void)l; (void)path; }
 void phone_ended(const char *why) { (void)why; }
+
+int phone_screen(int (*turn)(void)) { (void)turn; return SCREEN_NONE; }

@@ -224,7 +224,7 @@ static void hdzero_start(void) {
     for (size_t i = 0; i < sizeof blocked / sizeof *blocked; ++i) {
         am_status_parse(blocked[i], &status);
         const int *rows = am_visible_rows(AM_CAT_MODS, &settings, &status, &n);
-        assert(rows[n-1] == R_OPEN_WARNINGS);
+        assert(rows[n-1] == R_MUSIC_FILMS);
     }
     am_status_parse(idle, &status);
     am_open_session(&ui, &settings, &status, TG_KEY_LEFT_CODE, ms);
@@ -274,6 +274,19 @@ static void confirmations(void) {
     assert(KEY(OK) == AM_RES_NONE && KEY(OK) == AM_RES_APPLY);
     assert(ui.scan_running && !ui.quick && !strcmp(ui.action, "search common"));
     assert(am_expire(&ui, ui.scan_start + 8000) && !ui.scan_running);
+}
+
+static void music_entries(void) {
+    focus(AM_CAT_MODS, R_MUSIC_PLAYER);
+    assert(KEY(OK) == AM_RES_MUSIC && !strcmp(ui.action, "show"));
+    focus(AM_CAT_MODS, R_MUSIC_SONGS);
+    assert(KEY(OK) == AM_RES_MUSIC && !strcmp(ui.action, "songs"));
+    focus(AM_CAT_MODS, R_MUSIC_FILMS);
+    assert(KEY(OK) == AM_RES_MUSIC && !strcmp(ui.action, "films"));
+    assert(am_row_meta(R_MUSIC_PLAYER, &settings, &status).kind == AM_RK_ACTION);
+    assert(!strcmp(am_row_meta(R_MUSIC_PLAYER, &settings, &status).label, "Music"));
+    assert(!strcmp(am_row_meta(R_MUSIC_SONGS, &settings, &status).label, "Songs"));
+    assert(!strcmp(am_row_meta(R_MUSIC_FILMS, &settings, &status).label, "Movies"));
 }
 
 static void snapshots(void) {
@@ -385,7 +398,7 @@ static void picture(void) {
 
 int main(void) {
     ms = am_now_ms();
-    navigation(0); navigation(1); channels(); shortcuts(); hdzero(); hdzero_start(); confirmations();
+    navigation(0); navigation(1); channels(); shortcuts(); hdzero(); hdzero_start(); music_entries(); confirmations();
     snapshots(); picture();
     focus(AM_CAT_HUD, R_HUD_SIZE);
     assert(KEY(RIGHT) == AM_RES_APPLY && settings.hud_size == G3H_SIZE_LARGE);

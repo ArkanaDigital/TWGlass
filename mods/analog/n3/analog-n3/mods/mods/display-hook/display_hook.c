@@ -95,6 +95,9 @@ static int g_flip_on_screen;
 static void (*g_pre_push)(void);
 static void (*g_sdr_pre_push)(void);
 static void (*g_music_pre_push)(void);
+static void (*g_pre_draw)(uint32_t *surf);
+static void (*g_music_pre_draw)(uint32_t *surf);
+static int g_pre_push_fresh;   /* 1: a newly drawn stock frame is being pushed, 0: an existing buffer is swapped in */
 static pthread_mutex_t g_push_mtx = PTHREAD_MUTEX_INITIALIZER;
 static void *g_last_handle;
 static int g_last_plane;
@@ -348,6 +351,24 @@ void odji_display_hook_set_music_pre_push(void (*cb)(void))
 }
 
 __attribute__((visibility("default")))
+void odji_display_hook_set_pre_draw(void (*cb)(uint32_t *surf))
+{
+    g_pre_draw = cb;
+}
+
+__attribute__((visibility("default")))
+void odji_display_hook_set_music_pre_draw(void (*cb)(uint32_t *surf))
+{
+    g_music_pre_draw = cb;
+}
+
+__attribute__((visibility("default")))
+int odji_display_hook_pre_push_fresh(void)
+{
+    return g_pre_push_fresh;
+}
+
+__attribute__((visibility("default")))
 uint32_t *odji_display_hook_get_active_surface(void)
 {
     return __atomic_load_n(&g_active_vaddr, __ATOMIC_ACQUIRE);
@@ -383,9 +404,11 @@ int duss_hal_display_push_frame(void *display_handle, int plane_id,
         dh_resolve_active_surface_locked(frame_buf);
 #endif
     }
+    g_pre_push_fresh = 1;
     if (g_pre_push) g_pre_push();
     if (g_sdr_pre_push) g_sdr_pre_push();
     if (g_music_pre_push) g_music_pre_push();
+    g_pre_push_fresh = 0;
     dh_mirror_capture_locked(DH_FLAG_LIVE_PUSH);
     g_flip_gen++;
     int rc = dh_forward(g_real, display_handle, plane_id, frame_buf, &g_pushes);
@@ -635,9 +658,11 @@ static void dh_ew_begin(const void *ew_fb)
             dh_buf_map_t *b = &g_buf_map[o];
             g_active_surf = b->surf_idx;
             __atomic_store_n(&g_active_vaddr, b->vaddr, __ATOMIC_RELEASE);
+            g_pre_push_fresh = 0;
             if (g_pre_push) g_pre_push();
             if (g_sdr_pre_push) g_sdr_pre_push();
             if (g_music_pre_push) g_music_pre_push();
+            g_pre_push_fresh = 0;
             g_last_buf = b->frame_buf;
             g_flip_on_screen = 1;
             g_switch_us = dh_now_us();
@@ -656,6 +681,9 @@ static void dh_ew_begin(const void *ew_fb)
         pthread_mutex_lock(&g_push_mtx);
     }
     if (waited) g_ew_waits++;
+    uint32_t *target_va = g_buf_map[t].vaddr;
+    if (g_pre_draw) g_pre_draw(target_va);
+    if (g_music_pre_draw) g_music_pre_draw(target_va);
     pthread_mutex_unlock(&g_push_mtx);
 }
 

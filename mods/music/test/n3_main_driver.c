@@ -29,3 +29,5 @@ int film_show(const char *path, int64_t at, int (*turn)(void), char why[128]) { 
 int film_main(int link, int64_t at, const char *path) { (void)link; (void)at; (void)path; return 1; }
 const char *film_shown(void) { return NULL; }
 int64_t film_left(const char *path, int *last) { (void)path; if (last) *last = 0; return 0; }
+int screen_show(int which, int place, int (*turn)(void)) { (void)which; (void)place; (void)turn; return SCREEN_NONE; }
+void films_in(const char *const *where, int n) { (void)where; (void)n; }
