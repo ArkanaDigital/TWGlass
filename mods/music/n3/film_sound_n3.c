@@ -140,15 +140,15 @@ static float sample(const void *frame, int fmt, int ch, int i, int channels) {
     if (!base) return 0;
     switch (fmt) {
     case SAMPLE_FLTP: return ((const float *)base)[i];
-    case SAMPLE_S16P: return (float)((const int16_t *)base)[i];
+    case SAMPLE_S16P: return ((const int16_t *)base)[i] / 32768.f;
     case SAMPLE_S32P: return (float)((const int32_t *)base)[i] / 2147483648.f;
     case SAMPLE_U8P: return ((const uint8_t *)base)[i] / 128.f - 1.f;
     case SAMPLE_DBLP: return (float)((const double *)base)[i];
     case SAMPLE_FLT: return ((const float *)base)[i * channels + ch];
-    case SAMPLE_S16: return (float)((const int16_t *)base)[i * channels + ch];
+    case SAMPLE_S16: return ((const int16_t *)base)[i * channels + ch] / 32768.f;
     case SAMPLE_S32: return (float)((const int32_t *)base)[i * channels + ch] / 2147483648.f;
     case SAMPLE_U8: return ((const uint8_t *)base)[i * channels + ch] / 128.f - 1.f;
-    default: return (float)((const int16_t *)base)[i * channels + ch];
+    default: return 0;
     }
 }
 
