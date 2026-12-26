@@ -69,6 +69,14 @@ Normally no host command is needed for Screen Cast itself:
   through `/data/local/tmp/odji/screencast.off`.
 - `ark-goggles` (Ark Race Monitor) finds the N3 over USB, installs the `adb forward tcp:47800
   tcp:47800` itself, and connects to the already-running bridge.
+- On N3 the app-liveview source type is global: the bridge runs `/vendor/tw-screensrc 1` when
+  a PC asks for the H.264 liveview (With OSD, 1920x1080) and `0` when it asks for the drone's
+  own picture (Camera only, clean NV12). The media server only feeds the matching channel, so
+  the switch is needed when changing picture type. G3 has no such helper and ignores it.
+- The N3 bundle also carries `/vendor/tw-hi60` and `mod_hi60.so`: an optional 60 Mbps direct
+  VENC/LCDC-writeback stream on 127.0.0.1:47802. It runs alongside Graph1 (the media server's
+  app-liveview encoder), which currently limits it to about 10-13 fps at 1080p; it is kept for
+  bench use and is not used by Ark Race Monitor yet.
 
 The host CLI remains useful for bench testing and recordings without the menu:
 

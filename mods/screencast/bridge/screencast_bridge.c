@@ -423,6 +423,48 @@ static void handle_pc(void) {
     if (poll(&pf, 1, 0) == 1 && rx_more(0) < 0) end_session("the PC is gone");
 }
 
+/* N3: app_liveview has one global source type (0 = the wireless decoder's clean picture, 1 = the
+ * LCDC display composition with OSD), and the media server only feeds the matching channel. The
+ * N3-only helper /vendor/tw-screensrc changes it in dji_services; G3 has no helper. */
+static void set_n3_source(int h264) {
+    static const char helper[] = "/vendor/tw-screensrc";
+    static const char state[] = "/data/local/tmp/odji/lv.source";
+    if (access(helper, X_OK) != 0) return;
+    char value[2] = { h264 ? '1' : '0', 0 };
+    char have[4] = "";
+    int fd = open(state, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        ssize_t n = read(fd, have, sizeof have - 1);
+        close(fd);
+        if (n > 0) have[n] = 0;
+    }
+    if (have[0] == value[0] && have[1] == '\n' || have[0] == value[0] && have[1] == 0) return;
+    pid_t pid = fork();
+    if (pid == 0) {
+        int dn = open("/dev/null", O_RDWR);
+        if (dn >= 0) {
+            dup2(dn, 0);
+            dup2(dn, 1);
+            dup2(dn, 2);
+            if (dn > 2) close(dn);
+        }
+        char *argv[] = { (char *)"tw-screensrc", value, NULL };
+        char *envp[] = { "PATH=/sbin:/system/sbin:/system/bin:/system/xbin", NULL };
+        execve(helper, argv, envp);
+        _exit(127);
+    }
+    if (pid > 0) {
+        for (int i = 0; i < 100; i++) {
+            int st;
+            pid_t r = waitpid(pid, &st, WNOHANG);
+            if (r == pid || r < 0) break;
+            usleep(20000);
+        }
+        /* Give the media server a moment to stop the old graph and feed the new source. */
+        usleep(400000);
+    }
+}
+
 /* The liveview source: the access units go out as they come, nothing is encoded here. */
 static void stream_h264(void) {
     unsigned long sent = 0, dropped = 0;
@@ -562,6 +604,7 @@ static void session(void) {
     g_w = TG_SCREEN_W / g_scale;
     g_h = TG_SCREEN_H / g_scale;
     if (!why[0]) {
+        set_n3_source(live);
         g_live_used = 1;       /* DJI's library may start binder threads even when the open fails */
         if (live) {
             liveview_open(why, sizeof why);

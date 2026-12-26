@@ -158,6 +158,13 @@ async function stopRuntime(dev: AnalogDevice, root: (command: string) => Promise
   if (settleMs > 0) await sleep(600);
 }
 
+/** Long-lived N3 services live outside the UI process; overwriting their /vendor files while
+ * they run fails with ETXTBSY (and the modded UI must be stopped before replacing its mods). */
+async function stopInstallTargets(root: (command: string) => Promise<RootReply>, waitMs = 800) {
+  await rceRun(root, "pkill -x tw-screencast >/dev/null 2>&1; pkill -x tw-hi60 >/dev/null 2>&1; pkill -x dji_glasses >/dev/null 2>&1; true").catch(() => {});
+  if (waitMs > 0) await sleep(waitMs);
+}
+
 async function bestEffort(dev: AnalogDevice, command: string) {
   for (let i = 0; i < 6; i++) {
     if (i) await sleep(400);
@@ -253,6 +260,7 @@ export async function installAnalog(dev: AnalogDevice, manifest: AnalogManifest,
   const log = opts.log ?? (() => {});
   await openFolders(dev, opts.root);
   await stopRuntime(dev, opts.root, opts.stopWaitMs ?? 5500);
+  await stopInstallTargets(opts.root, (opts.stopWaitMs ?? 5500) > 0 ? 800 : 0);
   await ensureDirs(dev);
   const wanted = manifest.entries.filter((e) => opts.mode === "permanent" || e.role !== "boot");
   const unique = [...new Set(wanted.map((e) => e.path))];

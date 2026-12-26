@@ -93,12 +93,40 @@ Satu N3 (`01.00.0900`, build `29024`, tanpa aircraft):
 - **Belum tervalidasi:** auto-start setelah power-cycle penuh, re-arm ADB otomatis setelah
   power-cycle, dan sakelar OFF bertahan setelah reboot.
 
+
+## Camera-only 60 fps & switch sumber otomatis (validated di perangkat, 2026-12-27)
+
+`stream_source_type` di N3 hanya menyalurkan satu sumber pada satu waktu:
+
+- `1` (bawaan boot hook): app_liveview mengambil komposisi layar LCDC (H.264 1920x1080
+  dengan OSD). Channel NV12 kamera bersih tidak terkirim.
+- `0`: media server menyalurkan gambar bersih wireless decoder (NV12 1440x1080, tanpa OSD)
+  lewat `zv900_liveview_lcdc_chn`/`zv900_liveview_pigeon_chn`; channel H.264 LCDC tidak terisi.
+
+Bridge `tw-screencast` sekarang menjalankan `/vendor/tw-screensrc 1` untuk permintaan H.264
+(**With OSD**) dan `/vendor/tw-screensrc 0` untuk permintaan NV12 (**Camera only**) sebelum
+membuka sumber, lalu menunggu sebentar agar media server berpindah pipeline. Di G3 helper itu
+tidak ada, jadi langkah ini dilewati.
+
+- **Tervalidasi (drone O4 menyala, belum arm):** Camera-only NV12 mengalir (360x270 karena
+  `--scale=4` loopback; `--fps=60` diterima bridge setelah batas `screencast_fps_max` naik ke
+  60); With OSD H.264 1920x1080 dengan OSD mengalir setelah sesi sebelumnya memakai Camera-only,
+  dan sebaliknya. Latensi frame pertama setelah pindah sumber sekitar 1-2 detik (With OSD)
+  dan 4-5 detik (Camera-only, setelah channel wlvdec lalu fallback pigeon).
+- **Belum tervalidasi:** 60 fps saat drone di-arm (sekarang 30 fps karena O4 belum arm).
+- **Jalur 60 Mbps (`tw-hi60` + `mod_hi60.so`, port 47802):** encoder VENC kedua berjalan di
+  samping Graph1 (app_liveview/recorder) dan baru mencapai ~10-13 fps 1920x1080 H.264 saat
+  Graph1 aktif; `stopRecord`/`stopBgRecord` tidak menghentikan Graph1. Disimpan sebagai jalur
+  bench/eksperimental, belum dipakai Race Monitor.
+
 ## Yang masih terbuka
 
-- **Dengan drone**: cek liveview + OSD DJI O4 langsung dari drone.
+- **Dengan drone**: cek liveview + OSD DJI O4 langsung dari drone dan 60 fps saat arm.
 - **HDZero**: cek frame dengan kamera HDZero terhubung (secara desain sama-sama lewat
   display capture, belum diuji dengan kamera).
-- **Kamera NV12 (`--source=drone`)**: belum diuji di N3.
+- **Kamera NV12 (`--source=drone`)**: tervalidasi dengan drone O4 menyala 2026-12-27 (30 fps,
+  belum arm); 60 fps saat arm belum divalidasi.
+- **Jalur 60 Mbps With OSD**: perlu cara menghentikan Graph1 agar encoder VENC kedua bisa 60 fps.
 - **`ark-goggles` eksternal**: receiver PC eksternal lewat forward otomatis maupun `--n3 --serve` belum diuji.
 - **UI N3**: tombol ada di console analog-n3; verifikasi tombol di layar N3 fisik masih terbuka.
 - `mods/screencast/mod.json` tetap hanya `zv902`: N3 tidak menjalankan runtime mod

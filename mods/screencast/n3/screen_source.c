@@ -12,6 +12,7 @@
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -86,6 +87,14 @@ int main(int argc, char **argv) {
     item.ival = value;
     int r = set_param(client, &item);
     fprintf(stderr, "tw-screensrc: stream_source_type=%d (%s)\n", value, r == 0 ? "ok" : "failed");
+    if (r == 0) {
+        int fd = open("/data/local/tmp/odji/lv.source", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) {
+            char c = value ? '1' : '0';
+            (void)!write(fd, &c, 1);
+            close(fd);
+        }
+    }
     dtor(client);
     dlclose(h);
     return r == 0 ? 0 : 1;
