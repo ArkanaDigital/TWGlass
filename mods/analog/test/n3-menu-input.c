@@ -305,6 +305,26 @@ static void screencast_entry(void) {
     g_cast_on = 0;
 }
 
+static void backgrounds(void) {
+    am_settings_t s;
+    am_settings_defaults(&s);
+    assert(!strcmp(s.home_bg, "bromo.jpg") && !strcmp(s.idle_bg, "stock") && s.bg_rev == 2);
+    am_settings_parse("home_bg=stock\nidle_bg=stock\nbg_rev=1\n", &s);
+    assert(!strcmp(s.home_bg, "bromo.jpg") && !strcmp(s.idle_bg, "stock") && s.bg_rev == 2);
+    am_settings_parse("home_bg=stock\nidle_bg=stock\nbg_rev=2\n", &s);
+    assert(!strcmp(s.home_bg, "stock") && !strcmp(s.idle_bg, "stock"));
+    am_settings_parse("home_bg=aurora.jpg\nidle_bg=stars.jpg\nbg_rev=2\n", &s);
+    assert(!strcmp(s.home_bg, "aurora.jpg") && !strcmp(s.idle_bg, "stars.jpg"));
+    char b[64];
+    am_bg_label("bromo.jpg", b, sizeof b); assert(!strcmp(b, "BROMO"));
+    am_bg_label("stock", b, sizeof b); assert(!strcmp(b, "STOCK DJI"));
+    am_bg_label("my_photo.jpg", b, sizeof b); assert(!strcmp(b, "my_photo.jpg"));
+    char rows[4][64] = { "stars.jpg", "custom.jpg", "contours.jpg", "bromo.jpg" };
+    qsort(rows, 4, sizeof rows[0], am_bg_cmp);
+    assert(!strcmp(rows[0], "bromo.jpg") && !strcmp(rows[1], "stars.jpg") &&
+           !strcmp(rows[2], "contours.jpg") && !strcmp(rows[3], "custom.jpg"));
+}
+
 static void snapshots(void) {
     focus(AM_CAT_SYSTEM, R_STARTUP);
     assert(KEY(OK) == AM_RES_NONE && !ui.dirty && !settings.startup);
@@ -415,7 +435,7 @@ static void picture(void) {
 int main(void) {
     ms = am_now_ms();
     navigation(0); navigation(1); channels(); shortcuts(); hdzero(); hdzero_start(); music_entries();
-    screencast_entry(); confirmations(); snapshots(); picture();
+    screencast_entry(); backgrounds(); confirmations(); snapshots(); picture();
     focus(AM_CAT_HUD, R_HUD_SIZE);
     assert(KEY(RIGHT) == AM_RES_APPLY && settings.hud_size == G3H_SIZE_LARGE);
     assert(!ui.backend_dirty && !strncmp(ui.action, "set-hud-cfg ", 12));

@@ -531,6 +531,15 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, decoder
     }
   }
 
+  // G3 background presets (Bromo, Aurora, Stars, Contours) for the N3 home wallpaper and
+  // screensaver picker. Reuse the same 1920x1080 JPEGs shipped with the G3 background mod.
+  const bgAssets = join(root, "mods/background/assets");
+  if (existsSync(bgAssets)) for (const f of readdirSync(bgAssets).sort()) {
+    if (!/\.(jpe?g)$/i.test(f)) continue;
+    const rel = `bg/${f}`;
+    outputs.set(rel, { data: readFileSync(join(bgAssets, f)), mode: 0o644, role: "theme", remote: `${cfg.stateDir}/${rel}` });
+  }
+
   const entries: N3AnalogEntry[] = [];
   for (const [key, item] of [...outputs.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     const localPath = item.pathName ?? key;

@@ -22,6 +22,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
+#include <strings.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>
@@ -68,7 +69,8 @@
 #define AM_BG_DIR       AM_DIR "/bg"
 #define AM_THEME_DIR    AM_DIR "/themes"
 #define AM_DEFAULT_THEME "twglass"
-#define AM_DEFAULT_BG   "stock"
+#define AM_DEFAULT_BG   "bromo.jpg"
+#define AM_BG_REV       2
 #define AM_VERSION      ANALG3N_VERSION   /* single source: mods/analg3n_version.h */
 
 /* Screen Cast paths come from contract/targets.json through n3MenuFlags() in host/cli/src/build.ts. */
@@ -727,7 +729,7 @@ void am_settings_defaults(am_settings_t *s)
     s->brightness = 0;
     snprintf(s->home_bg, sizeof s->home_bg, "%s", AM_DEFAULT_BG);
     snprintf(s->idle_bg, sizeof s->idle_bg, "stock");
-    s->bg_rev = 1;
+    s->bg_rev = AM_BG_REV;
 
     /* QoL defaults: 15 s O4 camera-cal auto-hide enabled out of the box! */
     s->night_stock_ui  = 0;
@@ -913,9 +915,10 @@ void am_settings_parse(const char *text, am_settings_t *s)
     s->sound_vol = (am_clampi(s->sound_vol, 0, 100) / 10) * 10;
     s->sound_pack = am_clampi(s->sound_pack, 0, 5);
     s->hide_cam_cal = am_clampi(s->hide_cam_cal, 0, 2);
-    if (s->bg_rev < 1 && (!s->home_bg[0] || !strcmp(s->home_bg, "stock")))
+    /* rev 2: Bromo replaces the old stock default; an explicit stock choice from rev 2 stays. */
+    if (s->bg_rev < AM_BG_REV && (!s->home_bg[0] || !strcmp(s->home_bg, "stock")))
         snprintf(s->home_bg, sizeof s->home_bg, "%s", AM_DEFAULT_BG);
-    s->bg_rev = 1;
+    s->bg_rev = AM_BG_REV;
     if (!s->home_bg[0]) snprintf(s->home_bg, sizeof s->home_bg, "%s", AM_DEFAULT_BG);
     if (!s->idle_bg[0]) snprintf(s->idle_bg, sizeof s->idle_bg, "stock");
     s->dvr_quality = s->dvr_quality >= 7 ? 8 : (s->dvr_quality >= 5 ? 6 : 4);
@@ -1259,6 +1262,40 @@ static int am_row_toggle_state(int id, const am_settings_t *s)
     }
 }
 
+static int am_bg_rank(const char *name)
+{
+    if (!strcmp(name, "stock")) return 5;
+    static const char *const order[] = { "bromo.jpg", "aurora.jpg", "stars.jpg", "contours.jpg" };
+    for (int i = 0; i < (int)(sizeof order / sizeof order[0]); i++)
+        if (!strcasecmp(name, order[i])) return i;
+    return 4;
+}
+
+static int am_bg_cmp(const void *a, const void *b)
+{
+    int ra = am_bg_rank((const char *)a), rb = am_bg_rank((const char *)b);
+    if (ra != rb) return ra - rb;
+    return strcmp((const char *)a, (const char *)b);
+}
+
+static void am_bg_label(const char *name, char *buf, size_t n)
+{
+    if (!name || !name[0] || !strcmp(name, "stock")) {
+        snprintf(buf, n, "STOCK DJI");
+        return;
+    }
+    static const struct { const char *file, *label; } known[] = {
+        { "bromo.jpg", "BROMO" }, { "aurora.jpg", "AURORA" },
+        { "stars.jpg", "STARS" }, { "contours.jpg", "CONTOURS" },
+    };
+    for (size_t i = 0; i < sizeof known / sizeof known[0]; i++)
+        if (!strcasecmp(name, known[i].file)) {
+            snprintf(buf, n, "%s", known[i].label);
+            return;
+        }
+    snprintf(buf, n, "%.63s", name);
+}
+
 static void am_row_value(int id, const am_settings_t *s, const am_status_t *st,
                          const am_ui_t *ui, char *buf, size_t n)
 {
@@ -1352,8 +1389,8 @@ static void am_row_value(int id, const am_settings_t *s, const am_status_t *st,
     case R_THEME:         snprintf(buf, n, "%s", s->theme[0] ? s->theme : AM_DEFAULT_THEME); return;
     case R_NIGHT_STOCK:   snprintf(buf, n, "%s", s->night_stock_ui ? "GREEN" : "STOCK"); return;
     case R_MENU_SIDE:     snprintf(buf, n, "%s", s->menu_side ? "RIGHT" : "LEFT"); return;
-    case R_HOME_BG:       snprintf(buf, n, "%s", !strcmp(s->home_bg, "stock") ? "STOCK DJI" : s->home_bg); return;
-    case R_IDLE_BG:       snprintf(buf, n, "%s", !strcmp(s->idle_bg, "stock") ? "STOCK DJI" : s->idle_bg); return;
+    case R_HOME_BG:       am_bg_label(s->home_bg, buf, n); return;
+    case R_IDLE_BG:       am_bg_label(s->idle_bg, buf, n); return;
     case R_BRIGHT:        snprintf(buf, n, "%+d", s->brightness); return;
 
     case R_HIDE_CAL:      snprintf(buf, n, "%s", AM_CAL_MODE_NAMES[am_clampi(s->hide_cam_cal, 0, 2)]); return;
@@ -1594,10 +1631,7 @@ static void am_pick_label(int row_id, int idx, const am_settings_t *s,
         return;
     case R_HOME_BG:
     case R_IDLE_BG:
-        if (idx <= 0 || idx >= g_bg_count || !strcmp(g_bg_names[idx], "stock"))
-            snprintf(buf, n, "STOCK DJI");
-        else
-            snprintf(buf, n, "%.63s", g_bg_names[idx]);
+        am_bg_label((idx >= 0 && idx < g_bg_count) ? g_bg_names[idx] : "stock", buf, n);
         return;
     case R_BRIGHT:
         snprintf(buf, n, "%+d ALPHA", AM_BRIGHT_OPTS[am_clampi(idx, 0, 6)]);
@@ -3560,23 +3594,24 @@ static void am_scan_themes(void)
 static int am_scan_backgrounds(void)
 {
     g_bg_count = 0;
-    snprintf(g_bg_names[g_bg_count++], sizeof g_bg_names[0], "stock");
     DIR *d = opendir(AM_BG_DIR);
-    if (!d) return 0;
-    struct dirent *e;
-    while ((e = readdir(d)) && g_bg_count < AM_MAX_BGS) {
-        if (e->d_name[0] == '.') continue;
-        if (!lc_ends_with_ci(e->d_name, ".jpg") && !lc_ends_with_ci(e->d_name, ".jpeg"))
-            continue;
-        snprintf(g_bg_names[g_bg_count++], sizeof g_bg_names[0], "%s", e->d_name);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d)) && g_bg_count < AM_MAX_BGS - 1) {
+            if (e->d_name[0] == '.') continue;
+            if (!lc_ends_with_ci(e->d_name, ".jpg") && !lc_ends_with_ci(e->d_name, ".jpeg"))
+                continue;
+            snprintf(g_bg_names[g_bg_count++], sizeof g_bg_names[0], "%s", e->d_name);
+        }
+        closedir(d);
     }
-    closedir(d);
-    if (g_bg_count > 2)
-        qsort(&g_bg_names[1], (size_t)(g_bg_count - 1), sizeof g_bg_names[0], am_cmp_name);
+    if (g_bg_count > 1)
+        qsort(g_bg_names, (size_t)g_bg_count, sizeof g_bg_names[0], am_bg_cmp);
+    snprintf(g_bg_names[g_bg_count++], sizeof g_bg_names[0], "stock");
     int healed = 0;
     if (strcmp(g_set.home_bg, "stock") != 0) {
         int found = 0, def_found = 0;
-        for (int i = 1; i < g_bg_count; i++) {
+        for (int i = 0; i < g_bg_count; i++) {
             if (!strcmp(g_bg_names[i], g_set.home_bg)) found = 1;
             if (!strcmp(g_bg_names[i], AM_DEFAULT_BG)) def_found = 1;
         }
@@ -3587,7 +3622,7 @@ static int am_scan_backgrounds(void)
     }
     if (strcmp(g_set.idle_bg, "stock") != 0) {
         int found = 0;
-        for (int i = 1; i < g_bg_count; i++)
+        for (int i = 0; i < g_bg_count; i++)
             if (!strcmp(g_bg_names[i], g_set.idle_bg)) found = 1;
         if (!found) {
             snprintf(g_set.idle_bg, sizeof g_set.idle_bg, "stock");
@@ -4289,6 +4324,8 @@ static int am_start(void)
     int migrate_conf = 0;
     if (am_read_file(AM_CONF_FILE, buf, sizeof buf) > 0) {
         if (!am_find_key(buf, "bg_rev") || !am_find_key(buf, "sat_rev")) migrate_conf = 1;
+        int bgrev = 0;
+        if (am_get_int(buf, "bg_rev", &bgrev) != 0 || bgrev < AM_BG_REV) migrate_conf = 1;
         am_settings_parse(buf, &g_set);
     }
     am_scan_themes();

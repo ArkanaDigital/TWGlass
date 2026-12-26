@@ -41,6 +41,11 @@ The screenshots below are cropped host renders at native resolution with simulat
 - **Mods → Screen Cast** switches the N3 Screen Cast bridge on or off. It is on by default at
   boot; PC receivers find the N3 over USB through ADB and receive the displayed screen
   (DJI liveview, Analog FPV or HDZero). No host command is needed to toggle it.
+- **Mods → Display → Home wallpaper / Screensaver** pick from the G3 presets **Bromo**,
+  **Aurora**, **Stars**, **Contours**, or stock DJI. **Bromo** is the default home wallpaper on
+  N3. Any 1920×1080 JPEG placed in `/data/local/tmp/odji/bg/` also appears in both pickers.
+  Home wallpaper applies at the next UI start; a new screensaver file is read as the slideshow
+  cycles.
 
 ![N3 quick bar](../../../docs/images/screenshots/n3-quick.png)
 ![N3 HUD preview and colour picker](../../../docs/images/screenshots/n3-hud.png)
@@ -64,7 +69,7 @@ The screenshots below are cropped host renders at native resolution with simulat
 | Low latency (beta) | G3's worker and queue controls depend on its sampling pipeline. No equivalent N3 latency switch or measured camera-to-eye parity. |
 | Search on open | Manual search only. N3 can report link even without video, so the console cannot reliably tell when an automatic scan would interrupt a picture. |
 | Temperature | Home and the rail show chip temperature, amber at 70 °C and red at 80 °C. Missing or expired data shows a dash. No separate panel temperatures, continuous video overlay alert or sound. |
-| Other mods | N3 has its own DVR, sounds, display, installed wallpapers, warnings, logs and telemetry. G3 recorder timing correction, PC Display, network and phone casting, album integration and web wallpaper upload are outside the N3 runtime. |
+| Other mods | N3 has its own DVR, sounds, display, G3 background presets (Bromo default), custom wallpaper/screensaver files in `/data/local/tmp/odji/bg/`, warnings, logs and telemetry. G3 recorder timing correction, PC Display, network and phone casting, album integration and web wallpaper upload are outside the N3 runtime. |
 | Shortcuts | Left opens the console and Up opens the quick bar as on G3. To use DJI's own menu, leave analog with Back and confirm Exit Analog with OK twice. |
 
 ## Host checks · 2026-12-17
