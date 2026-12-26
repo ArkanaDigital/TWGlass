@@ -7,9 +7,9 @@ import { join } from "node:path";
 import type { RootReply } from "../../core/src/blackbox.ts";
 import { device } from "../../core/src/contract.ts";
 import { shOk, sleep } from "../../core/src/device.ts";
-import { platform, rootTarget, targets, type Platform } from "../../core/src/targets.ts";
+import { platform, rootTarget, targets } from "../../core/src/targets.ts";
 import * as A from "../../../mods/analog/web/n3analog.ts";
-import { AdbDevice, adbDevices, connectDevice, usbModel } from "./adb.ts";
+import { AdbDevice, adbDevices, connectDevice, usbN3 } from "./adb.ts";
 import { buildN3Analog, findNdk, ndkMissing } from "./build.ts";
 import { shows } from "./commands.ts";
 import { commands, DEV, ROOT, type Args, type Out } from "./registry.ts";
@@ -31,14 +31,7 @@ async function n3Device(a: Args): Promise<AdbDevice | null> {
   }
 }
 
-/** The N3 among the DJI devices on USB. With a Goggles 3 beside it, an install once sent its root commands there. */
-export function usbN3<T extends { productName?: string | null }>(dji: T[]): T {
-  if (!dji.length) throw new Error("no DJI device on USB (another program may hold it)");
-  const model = (x: T) => (Object.keys(targets) as Platform[]).find((m) => usbModel(x, m));
-  const n3 = dji.filter((x) => model(x) === "zv300" || (dji.length === 1 && !model(x)));
-  if (n3.length !== 1) throw new Error("cannot tell which DJI device on USB is the N3: leave only the Goggles N3 connected");
-  return n3[0];
-}
+export { usbN3 };
 
 /** The N3's root command channel (its log-export handler over USB), as `tg adb` opens it. */
 async function openRoot(a: Args, out: Out) {

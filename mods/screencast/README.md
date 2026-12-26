@@ -1,6 +1,7 @@
 # Screen Cast
 
-The drone's video on a PC, over USB or the network (Wi-Fi, through the Network mod), from one of two sources:
+The drone's video on a PC, over USB or the network (Wi-Fi, through the Network mod), or on Goggles N3
+over its ADB forward, from one of two sources:
 
 - **liveview** (default): the stream the goggles already encode for the phone app: the drone's
   video composited with the OSD, H.264 1920x1080, taken from DJI's media data service and
@@ -52,6 +53,29 @@ when it reads too slowly the bridge drops what is queued and resumes at the next
 (under a second) instead of sending broken pictures.
 
 The PC sends its source and frame settings in HELO. The goggles store only the network listener settings below.
+
+## Goggles N3
+
+On Goggles N3 the mod runtime/control link is not installed; `tg screencast --n3` drives the same
+bridge binary directly through the N3 log-export handler (domain `dji_services`) and an ADB
+forward. It needs root ADB (`./tg adb`) and the Android NDK on the host.
+
+```sh
+./tg screencast --n3                    # play the liveview through ADB (starts and stops the bridge)
+./tg screencast --n3 --out=lv.h264      # record instead of playing
+./tg screencast --n3 --serve            # leave the bridge and 127.0.0.1:47800 forward for ark-goggles
+./tg screencast --n3 --stop             # stop the N3 bridge and remove the fixed forward
+```
+
+The host builds `screencast_bridge` for arm64, stages its scripts and config under
+`/data/local/tmp/tw-screencast`, copies the verified binary to `/vendor/tw-screencast` (only
+`/vendor` files are executable by `dji_services` under enforcing SELinux; `/vendor` is remounted
+read-only again), launches it with `--listen=127.0.0.1:47800`, and forwards the port over ADB.
+`--listen[=ADDR:PORT]` is the bridge's fixed-listener mode: no Network mod, no link probe and no
+discovery, same wire protocol. The N3 Analog bundle also carries `/vendor/tw-screencast`, so a
+normal N3 install/update keeps it current. See
+[the N3 notes](../../docs/backlog-n3-screencast.md) for what was verified on hardware and what is
+still open (liveview frames with an aircraft, NV12 camera source, boot auto-start).
 
 ## Stream health
 

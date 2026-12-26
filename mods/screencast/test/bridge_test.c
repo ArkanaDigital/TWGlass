@@ -250,7 +250,8 @@ static void interface_tests(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc > 1 && !strcmp(argv[1], "--serve")) return bridge_main(argc - 1, argv + 1);
+    if (argc > 1 && (!strcmp(argv[1], "--serve") || !strncmp(argv[1], "--listen", 8)))
+        return bridge_main(argc - 1, argv + 1);
     if (argc > 1 && !strcmp(argv[1], "--hold-usb")) return hold_usb();
     signal(SIGPIPE, SIG_IGN);
     int frames;

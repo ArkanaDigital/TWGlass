@@ -42,6 +42,15 @@ export function usbModel(x: { productName?: string | null }, model: Platform): b
   return bare(x.productName ?? "").startsWith(bare(targets[model].name));
 }
 
+/** The N3 among the DJI devices on USB. With a Goggles 3 beside it, an install once sent its root commands there. */
+export function usbN3<T extends { productName?: string | null }>(dji: T[]): T {
+  if (!dji.length) throw new Error("no DJI device on USB (another program may hold it)");
+  const model = (x: T) => (Object.keys(targets) as Platform[]).find((m) => usbModel(x, m));
+  const n3 = dji.filter((x) => model(x) === "zv300" || (dji.length === 1 && !model(x)));
+  if (n3.length !== 1) throw new Error("cannot tell which DJI device on USB is the N3: leave only the Goggles N3 connected");
+  return n3[0];
+}
+
 export class AdbDevice implements Device {
   readonly label: string;
   readonly serial: string | undefined;

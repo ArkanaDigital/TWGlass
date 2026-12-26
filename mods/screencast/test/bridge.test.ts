@@ -317,6 +317,40 @@ test("a connection that never says HELO does not keep a viewer out; a second vie
   }
 });
 
+test("--listen serves a fixed address without the network mod and turns discovery off", { timeout: 20000 }, async () => {
+  const [port] = await freePorts(1);
+  const g = goggles();
+  writeFileSync(join(g.dir, "screencast.conf"), `port=1\ndiscovery=1\ndiscovery_port=1\n`);
+  const bridge = spawn(BIN, ["--serve", `--listen=127.0.0.1:${port}`], { env: { ...g.env, TG_NETWORK_BIN: "/nonexistent" }, stdio: "ignore" });
+  const exited = once(bridge, "exit");
+  try {
+    await g.until("startup", () => existsSync(g.ready));
+    assert.match(g.logText(), /mode listen/);
+    assert.match(g.logText(), new RegExp(`listening on 127\\.0\\.0\\.1 TCP ${port}`));
+    assert.doesNotMatch(g.logText(), /discovery on UDP|network mod/);
+    const viewer = connect(port, loop);
+    try {
+      await once(viewer, "connect");
+      const reader = new Reader(9);
+      const info = new Promise<void>((ok, fail) => {
+        viewer.on("data", (b: Buffer) => { for (const m of reader.push(new Uint8Array(b))) if (m.type === "info") ok(); });
+        viewer.on("close", () => fail(new Error(`closed without INFO: ${g.logText()}`)));
+      });
+      viewer.write(hello(9, { format: "h264" }));
+      await info;
+      await g.until("casting", () => g.logText().includes("casting the liveview stream"));
+    } finally { viewer.destroy(); }
+    const stop = g.stop();
+    assert.equal((await once(stop, "exit", { signal: AbortSignal.timeout(10000) }))[0], 0);
+    assert.equal((await exited)[0], 0);
+    assert.ok(!existsSync(g.ready));
+    assert.equal(g.status(), "");
+  } finally {
+    if (bridge.exitCode === null && bridge.signalCode === null) bridge.kill();
+    await exited;
+  }
+});
+
 test("a request that names the network fails without a link and never falls back to USB", { timeout: 20000 }, async () => {
   const g = goggles();
   g.save(47800, null);
