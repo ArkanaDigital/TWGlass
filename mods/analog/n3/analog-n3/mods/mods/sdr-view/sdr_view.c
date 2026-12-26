@@ -105,6 +105,7 @@ static sdr_scale_cache_t *sv_scl_cache(const sv_scaler_t *s)
 #define SV_SHM_PATH     "/tmp/odji-sdr-shm.bin"
 #define SV_POPUP_PATH   "/tmp/odji-rf-popup.txt"
 #define SV_ANALOG_ON    SV_DIR "/analog-on"
+#define SV_MUSIC_ON     SV_DIR "/music-on"
 #define SV_DISABLE_FLAG SV_DIR "/sdr-view-off"
 #define SV_LOG_PATH     SV_DIR "/sdr-view.log"
 
@@ -2133,7 +2134,8 @@ static void *sv_worker_main(void *arg)
             sv_ensure_evfds(evfds, 3);
             sv_resolve_menu_api();
         }
-        int menu_open = sv_file_exists(SV_ANALOG_ON);
+        /* Music's screens take these keys as well: LEFT in a film goes back 10 s. */
+        int menu_open = sv_file_exists(SV_ANALOG_ON) || sv_file_exists(SV_MUSIC_ON);
         if (was_menu_open && !menu_open) {
             menu_closed_ms = now;
         }
