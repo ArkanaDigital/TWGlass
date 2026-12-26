@@ -12,6 +12,7 @@ import { md5Hex, patchGpsDefaultSoWith } from "./n3gps.ts";
 
 const profile = targets.zv300;
 const cfg = profile.analog.n3Analog;
+const cast = profile.screencast;
 
 export interface AnalogEntry {
   id: string;
@@ -198,7 +199,7 @@ function parentDir(path: string) {
 /** Android's own label for /data/local/tmp (shell_data_file, met on some units) gives this root shell (su) nothing
  *  there under the N3's enforcing policy. The log-export handler's domain may change the label. */
 async function openFolders(dev: AnalogDevice, root: (command: string) => Promise<RootReply>) {
-  const r = await dev.sh(`ls -d ${shq(cfg.stateDir)} ${shq(cfg.sharedDir)} 2>&1`);
+  const r = await dev.sh(`ls -d ${shq(cfg.stateDir)} ${shq(cfg.sharedDir)} ${shq(cast.stateDir)} 2>&1`);
   if (!/permission denied/i.test(r.out)) return;
   const label = "u:object_r:system_data_file:s0";
   await rceRun(root, `chcon -R ${label} ${cfg.stateDir} ${cfg.sharedDir}; chcon ${label} ${parentDir(cfg.stateDir)}`);
@@ -206,7 +207,8 @@ async function openFolders(dev: AnalogDevice, root: (command: string) => Promise
 
 async function ensureDirs(dev: AnalogDevice) {
   await shOk(dev, `umask 022; mkdir -p ${shq(cfg.stageDir)} ${shq(cfg.backupDir)} ${shq(cfg.stateDir)} ` +
-    `${shq(cfg.stateDir + "/themes")} ${shq(cfg.stateDir + "/bg")} ${shq(cfg.sharedDir)}; chmod 777 ${shq(cfg.sharedDir)}`);
+    `${shq(cfg.stateDir + "/themes")} ${shq(cfg.stateDir + "/bg")} ${shq(cast.stateDir + "/run")} ` +
+    `${shq(cfg.sharedDir)}; chmod 777 ${shq(cfg.sharedDir)}`);
 }
 
 async function prepareGps(dev: AnalogDevice, opts: InstallAnalogOptions) {

@@ -14,14 +14,14 @@ test("N3 Screen Cast scripts use dji_services-safe paths and a short log-export 
   const { go, stop, conf } = n3ScreencastScripts();
   assert.equal(n3Screencast.vendor, "/vendor/tw-screencast");
   assert.equal(n3Screencast.screensrc, "/vendor/tw-screensrc");
-  assert.equal(n3Screencast.stateDir, "/data/local/tmp/tw-screencast");
+  assert.equal(n3Screencast.stateDir, "/data/local/tmp/odji/screencast");
   assert.match(go, /\/vendor\/tw-screencast --listen=127\.0\.0\.1:47800/);
   assert.match(go, /setsid .* >"\$D\/out\.txt" 2>&1 <\/dev\/null &/);
   assert.match(go, /TG_RUN_DIR="\$D\/run" TG_CONFIG_FILE="\$D\/sc\.conf"/);
   assert.match(stop, /\/vendor\/tw-screencast --stop/);
   assert.equal(conf, "port=47800\ndiscovery=0\n");
   const target = rootTarget("zv300")!;
-  const command = `${target.dedup_prefix ?? "foo;"}sh /data/local/tmp/tw-screencast/go.sh`;
+  const command = `${target.dedup_prefix ?? "foo;"}sh /data/local/tmp/odji/screencast/go.sh`;
   assert.ok(new TextEncoder().encode(command).length <= (target.string_max ?? 254));
 });
 

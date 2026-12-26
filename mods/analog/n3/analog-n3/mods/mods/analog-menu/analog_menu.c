@@ -71,6 +71,31 @@
 #define AM_DEFAULT_BG   "stock"
 #define AM_VERSION      ANALG3N_VERSION   /* single source: mods/analg3n_version.h */
 
+/* Screen Cast paths come from contract/targets.json through n3MenuFlags() in host/cli/src/build.ts. */
+#ifndef AM_SCREENCAST_DIR
+#define AM_SCREENCAST_DIR "/data/local/tmp/odji/screencast"
+#endif
+#ifndef AM_SCREENCAST_VENDOR
+#define AM_SCREENCAST_VENDOR "/vendor/tw-screencast"
+#endif
+#ifndef AM_SCREENCAST_SCREENSRC
+#define AM_SCREENCAST_SCREENSRC "/vendor/tw-screensrc"
+#endif
+#ifndef AM_SCREENCAST_PORT
+#define AM_SCREENCAST_PORT 47800
+#endif
+#ifndef AM_SCREENCAST_CONFIG
+#define AM_SCREENCAST_CONFIG "sc.conf"
+#endif
+#ifndef AM_SCREENCAST_OUT
+#define AM_SCREENCAST_OUT "out.txt"
+#endif
+#define AM_SCREENCAST_RUN       AM_SCREENCAST_DIR "/run"
+#define AM_SCREENCAST_LOCK      AM_SCREENCAST_RUN "/bridge.lock"
+#define AM_SCREENCAST_CONF      AM_SCREENCAST_DIR "/" AM_SCREENCAST_CONFIG
+#define AM_SCREENCAST_LOG       AM_SCREENCAST_DIR "/" AM_SCREENCAST_OUT
+#define AM_SCREENCAST_OFF       AM_DIR "/screencast.off"
+
 /* Cascade geometry matching the TWGlass Goggles 3 right-side console on 1920x1080. */
 #define AM_EDGE_MGN  128
 #define AM_TOP_Y     90
@@ -211,7 +236,8 @@ enum {
     AM_RES_EXIT_HDZERO= 8, /* stop the live stream without touching Analog settings */
     AM_RES_START_HDZERO=9, /* ask the installed receiver to start on its last channel */
     AM_RES_HDZERO     = 10, /* pass ui->action to the running HDZero receiver */
-    AM_RES_MUSIC      = 11 /* open one of the Music program's screens */
+    AM_RES_MUSIC      = 11, /* open one of the Music program's screens */
+    AM_RES_SCREENCAST = 12  /* start or stop the Screen Cast bridge */
 };
 
 typedef struct {
@@ -1034,7 +1060,7 @@ enum {
     R_CLEAN_LOGS, R_STATS, R_DIAG, R_SD_SAFE_INFO, R_ABOUT, R_QUICK, R_SIGNAL, R_FPS, R_TEMP,
     R_BANDWIDTH, R_PRESET, R_CLICK, R_HOLD, R_TEMPORAL,
     R_OPEN_ANALOG, R_OPEN_HUD, R_OPEN_AUDIO, R_OPEN_DISPLAY, R_OPEN_WARNINGS, R_START_HDZERO,
-    R_MUSIC_PLAYER, R_MUSIC_SONGS, R_MUSIC_FILMS
+    R_MUSIC_PLAYER, R_MUSIC_SONGS, R_MUSIC_FILMS, R_SCREENCAST
 };
 
 /* Row kinds:
@@ -1077,7 +1103,7 @@ static const int AM_CAT_ROWS[AM_CAT_COUNT][25] = {
     { R_DJI_WARNS, R_HIDE_CAL, -1 },
     { R_QUICK, R_SIGNAL, R_FPS, R_TEMP, R_DVR_REC, R_MODE, -1 },
     { R_OPEN_ANALOG, R_OPEN_HUD, R_OPEN_AUDIO, R_OPEN_DISPLAY, R_OPEN_WARNINGS,
-      R_MUSIC_PLAYER, R_MUSIC_SONGS, R_MUSIC_FILMS, R_START_HDZERO, -1 },
+      R_MUSIC_PLAYER, R_MUSIC_SONGS, R_MUSIC_FILMS, R_SCREENCAST, R_START_HDZERO, -1 },
     { R_STATS, R_DIAG, R_CLEAN_LOGS, -1 },
     { R_STARTUP, R_MENU_SIDE, R_THEME, R_SD_SAFE_INFO, R_ABOUT, -1 }
 };
@@ -1133,6 +1159,7 @@ static am_row_meta_t am_row_meta(int id, const am_settings_t *s, const am_status
     case R_MUSIC_PLAYER:  return (am_row_meta_t){ "Music", AM_RK_ACTION, 0 };
     case R_MUSIC_SONGS:   return (am_row_meta_t){ "Songs", AM_RK_ACTION, 0 };
     case R_MUSIC_FILMS:   return (am_row_meta_t){ "Movies", AM_RK_ACTION, 0 };
+    case R_SCREENCAST:    return (am_row_meta_t){ "Screen Cast", AM_RK_TOGGLE, 0 };
     case R_SIGNAL:        return (am_row_meta_t){ "Signal", AM_RK_INFO, 0 };
     case R_TEMP:          return (am_row_meta_t){ "Chip temperature", AM_RK_INFO, 0 };
     case R_FPS:           return (am_row_meta_t){ "Frame rate", AM_RK_INFO, 0 };
@@ -1199,6 +1226,23 @@ static void am_fmt_bytes(uint64_t bytes, char *out, size_t n)
         snprintf(out, n, "%lu MB", (unsigned long)((bytes + 524288ULL) / (1024ULL * 1024ULL)));
 }
 
+static int g_cast_on;
+
+/* The bridge holds a write lock on bridge.lock for its lifetime; F_GETLK sees another
+ * process's lock without taking it. A stale file is not a running bridge. */
+static int am_screencast_running(void)
+{
+    int fd = open(AM_SCREENCAST_LOCK, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return 0;
+    struct flock lk;
+    memset(&lk, 0, sizeof lk);
+    lk.l_type = F_WRLCK;
+    lk.l_whence = SEEK_SET;
+    int held = fcntl(fd, F_GETLK, &lk) == 0 && lk.l_type != F_UNLCK;
+    close(fd);
+    return held;
+}
+
 static int am_row_toggle_state(int id, const am_settings_t *s)
 {
     switch (id) {
@@ -1210,6 +1254,7 @@ static int am_row_toggle_state(int id, const am_settings_t *s)
     case R_ODJI_BEEPS:  return s->odji_menu_beeps;
     case R_NIGHT_STOCK: return s->night_stock_ui;
     case R_MENU_SIDE:   return s->menu_side;
+    case R_SCREENCAST:  return g_cast_on;
     default:            return 0;
     }
 }
@@ -1248,6 +1293,7 @@ static void am_row_value(int id, const am_settings_t *s, const am_status_t *st,
         return;
     case R_QUICK:         snprintf(buf, n, "%s%d", TG_CHANNEL_BANDS[s->band], s->channel + 1); return;
     case R_MODE:          snprintf(buf, n, "%s", s->mode ? "DJI O4" : "Start"); return;
+    case R_SCREENCAST:    snprintf(buf, n, "%s", g_cast_on ? "ON" : "OFF"); return;
     case R_DVR_REC:       snprintf(buf, n, "%s", (st && st->recording) ? "STOP REC" : "RECORD"); return;
     case R_BAND:          snprintf(buf, n, "%s (%s)", TG_CHANNEL_BANDS[s->band], AM_BAND_FULL[s->band]); return;
     case R_CHANNEL:       snprintf(buf, n, "CH %d (%dM)", s->channel + 1, s->freq_mhz); return;
@@ -2198,13 +2244,22 @@ static int am_draw_rows(uint32_t *fb, int stride, const am_theme_t *t, const am_
                 "Volume, feedback and sound pack", "Theme, opacity and wallpapers",
                 "DJI tones and calibration notice",
                 "Edge player and USB-C sound", "MP3 files on card or USB drive",
-                "MP4 and MKV films on card or USB drive", "540p60 Narrow, on the last channel"
+                "MP4 and MKV films on card or USB drive",
+                "Capture the screen to a PC over USB", "540p60 Narrow, on the last channel"
             };
-            am_label(fb,stride,left,cy-17,m.label,3,label,sub.w-115);
+            int cast = id == R_SCREENCAST;
+            int textw = sub.w - (cast ? 190 : 115);
+            am_label(fb,stride,left,cy-17,m.label,3,label,textw);
             const char *hint = id == R_START_HDZERO && ui->confirm_until ?
                                "DJI video and control will stop" : subtitle[i];
-            am_label(fb,stride,left,cy+19,hint,2,solid ? data : t->quiet,sub.w-115);
-            if (id != R_START_HDZERO) am_center(fb,stride,right-8,cy,s->menu_side ? "‹" : "›",3,label);
+            am_label(fb,stride,left,cy+19,hint,2,solid ? data : t->quiet,textw);
+            if (cast) {
+                int on = am_row_toggle_state(id, s);
+                am_round_blend_rect(fb, stride, right-72, cy-20, 72, 40, 20, on ? 0xff16c7ae : 0xff435065, 255);
+                am_round_blend_rect(fb, stride, right-(on ? 36 : 68), cy-16, 32, 32, 16, 0xffffffff, 255);
+            } else if (id != R_START_HDZERO) {
+                am_center(fb,stride,right-8,cy,s->menu_side ? "‹" : "›",3,label);
+            }
             continue;
         }
         if (id == R_QUICK) {
@@ -3039,6 +3094,11 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
                     ui->dirty = 1;
                     am_toast(ui, s->menu_side ? "DOCKED TO RIGHT EDGE" : "DOCKED TO LEFT EDGE");
                     return AM_RES_APPLY;
+                case R_SCREENCAST:
+                    g_cast_on = !g_cast_on;
+                    snprintf(ui->action, sizeof ui->action, "%s", g_cast_on ? "start" : "stop");
+                    am_toast(ui, g_cast_on ? "SCREEN CAST: ON" : "SCREEN CAST: OFF");
+                    return AM_RES_SCREENCAST;
                 }
                 return AM_RES_NONE;
             }
@@ -3637,6 +3697,103 @@ static void am_launch_music(const char *word)
     waitpid(pid, NULL, 0);
 }
 
+/* Screen Cast: launch or stop /vendor/tw-screencast detached from dji_glasses, without the
+ * mods loader. Starting runs tw-screensrc first (the N3 boots with stream_source_type=0) and
+ * leaves the bridge listening on loopback for the PC's ADB forward. */
+static void am_cast_env(char **envp, char *run, size_t rn, char *conf, size_t cn)
+{
+    extern char **environ;
+    int n = 0;
+    for (char **e = environ; e && *e && n < 250; ++e) {
+        if (!strncmp(*e, "LD_PRELOAD=", 11) || !strncmp(*e, "ODJI_MODS_DIR=", 14) ||
+            !strncmp(*e, "ODJI_STATE_DIR=", 15) || !strncmp(*e, "TG_RUN_DIR=", 11) ||
+            !strncmp(*e, "TG_CONFIG_FILE=", 15) || !strncmp(*e, "TG_LAUNCHED_BY=", 15))
+            continue;
+        envp[n++] = *e;
+    }
+    snprintf(run, rn, "TG_RUN_DIR=%s", AM_SCREENCAST_RUN);
+    snprintf(conf, cn, "TG_CONFIG_FILE=%s", AM_SCREENCAST_CONF);
+    envp[n++] = run;
+    envp[n++] = conf;
+    envp[n] = NULL;
+}
+
+static void am_screencast_prepare(void)
+{
+    if (mkdir(AM_SCREENCAST_DIR, 0755) < 0 && errno != EEXIST) {}
+    if (mkdir(AM_SCREENCAST_RUN, 0755) < 0 && errno != EEXIST) {}
+    if (access(AM_SCREENCAST_CONF, F_OK) != 0) {
+        FILE *f = fopen(AM_SCREENCAST_CONF, "w");
+        if (f) {
+            fprintf(f, "port=%d\ndiscovery=0\n", AM_SCREENCAST_PORT);
+            fclose(f);
+        }
+    }
+}
+
+static int am_screencast_run(int start)
+{
+    am_screencast_prepare();
+    char *envp[256], run[300], conf[300], listen_arg[64];
+    am_cast_env(envp, run, sizeof run, conf, sizeof conf);
+    snprintf(listen_arg, sizeof listen_arg, "--listen=127.0.0.1:%d", AM_SCREENCAST_PORT);
+    const int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+    const pid_t pid = fork();
+    if (pid < 0) {
+        if (null >= 0) close(null);
+        am_log("screencast %s: fork failed: %s", start ? "start" : "stop", strerror(errno));
+        return -1;
+    }
+    if (pid == 0) {
+        const pid_t inner = fork();
+        if (inner != 0) _exit(inner < 0 ? 1 : 0);
+        setsid();
+        if (null >= 0) dup2(null, 0);
+        int out = open(AM_SCREENCAST_LOG, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+        if (out >= 0) {
+            dup2(out, 1);
+            dup2(out, 2);
+            if (out > 2) close(out);
+        } else if (null >= 0) {
+            dup2(null, 1);
+            dup2(null, 2);
+        }
+        if (null > 2) close(null);
+        for (int fd = 3; fd < 1024; ++fd) close(fd);
+        if (start) {
+            pid_t h = fork();
+            if (h == 0) {
+                char *src[] = { "tw-screensrc", "1", NULL };
+                execve(AM_SCREENCAST_SCREENSRC, src, envp);
+                _exit(127);
+            }
+            if (h > 0) waitpid(h, NULL, 0);
+            char *cast[] = { "tw-screencast", listen_arg, NULL };
+            execve(AM_SCREENCAST_VENDOR, cast, envp);
+        } else {
+            char *cast[] = { "tw-screencast", "--stop", NULL };
+            execve(AM_SCREENCAST_VENDOR, cast, envp);
+        }
+        _exit(127);
+    }
+    if (null >= 0) close(null);
+    waitpid(pid, NULL, 0);
+    return 0;
+}
+
+static int am_screencast_start(void)
+{
+    unlink(AM_SCREENCAST_OFF);
+    return am_screencast_run(1);
+}
+
+static int am_screencast_stop(void)
+{
+    int fd = open(AM_SCREENCAST_OFF, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd >= 0) close(fd);
+    return am_screencast_run(0);
+}
+
 static void am_handle_result(int r)
 {
     /* A web start/stop can race the one-second status refresh. Never send
@@ -3670,6 +3827,17 @@ static void am_handle_result(int r)
     if (g_ui.tick_kind && g_sound_tick && !(r == AM_RES_APPLY && g_ui.preview_vol > 0)) {
         int k = g_ui.tick_kind - 1; /* 0 move, 1 confirm, 2 back */
         g_sound_tick(k);
+    }
+    if (r == AM_RES_SCREENCAST) {
+        int start = !strcmp(g_ui.action, "start");
+        int rc = start ? am_screencast_start() : am_screencast_stop();
+        if (rc < 0) {
+            g_cast_on = !start;
+            am_toast(&g_ui, start ? "SCREEN CAST FAILED" : "SCREEN CAST STILL ON");
+        }
+        am_log("screencast -> %s rc=%d", g_ui.action, rc);
+        g_last_status = am_now_ms(); /* let the bridge acquire/leave its lock before the next probe */
+        return;
     }
     if (r == AM_RES_CLOSE || r == AM_RES_EXIT_HDZERO || r == AM_RES_START_HDZERO) {
         unlink(AM_FLAG_ON);
@@ -3925,6 +4093,7 @@ static void *am_worker(void *arg)
 {
     (void)arg;
     am_log("AnalG3N cascade worker start");
+    g_cast_on = am_screencast_running();
     int was_on = 0, fd0 = -1, fd2 = -1, fd3 = -1;
     while (g_run) {
         long ms = am_now_ms();
@@ -3972,17 +4141,21 @@ static void *am_worker(void *arg)
             am_status_t next_st = g_st;
             pthread_mutex_unlock(&g_state_mtx);
             am_read_status(&next_st);
+            int next_cast = am_screencast_running();
             pthread_mutex_lock(&g_state_mtx);
             if (am_can_start_hdzero(&g_set, &next_st) != am_can_start_hdzero(&g_set, &g_st) ||
                 next_st.link != g_st.link || next_st.armed != g_st.armed ||
                 next_st.recording != g_st.recording || next_st.signal_db != g_st.signal_db ||
                 next_st.hdz_mhz != g_st.hdz_mhz || next_st.hdz_search != g_st.hdz_search ||
                 next_st.temp_c != g_st.temp_c || strcmp(next_st.scan_mask, g_st.scan_mask) != 0 ||
+                next_cast != g_cast_on ||
                 (g_ui.cat == AM_CAT_HOME && (next_st.fps != g_st.fps || next_st.has_perf != g_st.has_perf)) ||
                 (g_ui.stats && (next_st.frames != g_st.frames || next_st.fps != g_st.fps ||
                                 next_st.dec_us != g_st.dec_us || next_st.uptime_s != g_st.uptime_s ||
-                                next_st.has_perf != g_st.has_perf)))
+                                next_st.has_perf != g_st.has_perf))) {
+                g_cast_on = next_cast;
                 g_menu_rev++;
+            }
             // Refresh stats even when they are not currently visible. Keep the
             // independent log scan result if it completed during the file read.
             next_st.log_scanned = g_st.log_scanned;

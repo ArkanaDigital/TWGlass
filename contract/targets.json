@@ -9,10 +9,10 @@
     "incremental": "29024",
     "adb": { "readyMs": 4000, "retryMs": 200 },
     "screencast": {
-      "$comment": "Screen Cast on the N3: the same bridge binary is copied to /vendor/tw-screencast (only dji_services may execute it under enforcing SELinux) and launched there through the log-export handler. It listens on 127.0.0.1:port without the Network mod; the host forwards the port over ADB. State and launch scripts live in stateDir.",
+      "$comment": "Screen Cast on the N3: the same bridge binary is copied to /vendor/tw-screencast (only dji_services may execute it under enforcing SELinux) and launched there by the log-export handler, the boot hook (on by default; off marker) or the TWGlass menu. It listens on 127.0.0.1:port without the Network mod; the host forwards the port over ADB. State and launch scripts live in stateDir under the N3 analog state folder so dji_services can create and lock its run files.",
       "vendor": "/vendor/tw-screencast",
       "screensrc": "/vendor/tw-screensrc",
-      "stateDir": "/data/local/tmp/tw-screencast",
+      "stateDir": "/data/local/tmp/odji/screencast",
       "port": 47800,
       "launch": "go.sh",
       "stop": "stop.sh",

@@ -224,7 +224,7 @@ static void hdzero_start(void) {
     for (size_t i = 0; i < sizeof blocked / sizeof *blocked; ++i) {
         am_status_parse(blocked[i], &status);
         const int *rows = am_visible_rows(AM_CAT_MODS, &settings, &status, &n);
-        assert(rows[n-1] == R_MUSIC_FILMS);
+        assert(rows[n-1] == R_SCREENCAST);
     }
     am_status_parse(idle, &status);
     am_open_session(&ui, &settings, &status, TG_KEY_LEFT_CODE, ms);
@@ -287,6 +287,22 @@ static void music_entries(void) {
     assert(!strcmp(am_row_meta(R_MUSIC_PLAYER, &settings, &status).label, "Music"));
     assert(!strcmp(am_row_meta(R_MUSIC_SONGS, &settings, &status).label, "Songs"));
     assert(!strcmp(am_row_meta(R_MUSIC_FILMS, &settings, &status).label, "Movies"));
+}
+
+static void screencast_entry(void) {
+    g_cast_on = 0;
+    focus(AM_CAT_MODS, R_SCREENCAST);
+    am_row_meta_t m = am_row_meta(R_SCREENCAST, &settings, &status);
+    assert(m.kind == AM_RK_TOGGLE && !strcmp(m.label, "Screen Cast"));
+    assert(KEY(OK) == AM_RES_SCREENCAST && g_cast_on && !strcmp(ui.action, "start"));
+    assert(strstr(ui.toast, "ON"));
+    assert(g_cast_on && am_row_toggle_state(R_SCREENCAST, &settings));
+    assert(KEY(OK) == AM_RES_SCREENCAST && !g_cast_on && !strcmp(ui.action, "stop"));
+    assert(strstr(ui.toast, "OFF"));
+    assert(!g_cast_on && !am_row_toggle_state(R_SCREENCAST, &settings));
+    focus(AM_CAT_MODS, R_SCREENCAST);
+    assert(KEY(RIGHT) == AM_RES_SCREENCAST && g_cast_on && !strcmp(ui.action, "start"));
+    g_cast_on = 0;
 }
 
 static void snapshots(void) {
@@ -398,8 +414,8 @@ static void picture(void) {
 
 int main(void) {
     ms = am_now_ms();
-    navigation(0); navigation(1); channels(); shortcuts(); hdzero(); hdzero_start(); music_entries(); confirmations();
-    snapshots(); picture();
+    navigation(0); navigation(1); channels(); shortcuts(); hdzero(); hdzero_start(); music_entries();
+    screencast_entry(); confirmations(); snapshots(); picture();
     focus(AM_CAT_HUD, R_HUD_SIZE);
     assert(KEY(RIGHT) == AM_RES_APPLY && settings.hud_size == G3H_SIZE_LARGE);
     assert(!ui.backend_dirty && !strncmp(ui.action, "set-hud-cfg ", 12));

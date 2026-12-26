@@ -311,10 +311,17 @@ export interface N3AnalogEntry {
 // The N3 console uses the same pre-rendered type as G3, without a font service on the goggles.
 export function n3MenuFlags(root: string) {
   const { confirmMs, quickIdleMs } = targets.zv300.analog.menu;
+  const cast = targets.zv300.screencast;
   return ["-I", join(root, "device/sdk"), "-I", join(root, "device/lib/ui"), "-I", join(root, "mods/analog"),
     "-I", join(root, "mods/analog/n3/analog-n3/mods/mods/sdr-view"),
     `-DAM_FONTS=${JSON.stringify(join(root, "device/lib/ui/font"))}`,
-    `-DAM_CONFIRM_MS=${confirmMs}`, `-DAM_QUICK_IDLE_MS=${quickIdleMs}`];
+    `-DAM_CONFIRM_MS=${confirmMs}`, `-DAM_QUICK_IDLE_MS=${quickIdleMs}`,
+    `-DAM_SCREENCAST_DIR=${JSON.stringify(cast.stateDir)}`,
+    `-DAM_SCREENCAST_VENDOR=${JSON.stringify(cast.vendor)}`,
+    `-DAM_SCREENCAST_SCREENSRC=${JSON.stringify(cast.screensrc)}`,
+    `-DAM_SCREENCAST_PORT=${cast.port}`,
+    `-DAM_SCREENCAST_CONFIG=${JSON.stringify(cast.config)}`,
+    `-DAM_SCREENCAST_OUT=${JSON.stringify(cast.out)}`];
 }
 
 export interface N3AnalogManifest {
