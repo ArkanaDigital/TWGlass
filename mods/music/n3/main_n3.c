@@ -181,8 +181,8 @@ static void status_command(void) {
 }
 
 static int list_command(const char *kind) {
-    const char *folders[3] = { TG_MUSIC_FOLDER_SD, TG_MUSIC_FOLDER_INTERNAL, TG_MUSIC_DRIVE };
     const int films = !strcmp(kind, "films");
+    const char *folders[3] = { films ? TG_MUSIC_FILMS_SD : TG_MUSIC_FOLDER_SD, films ? TG_MUSIC_FILMS_INTERNAL : TG_MUSIC_FOLDER_INTERNAL, TG_MUSIC_DRIVE };
     songs_t s = { .n = 0 };
     const int n = songs_scan(&s, folders, 3, films ? FILM_ENDINGS : SONG_ENDINGS);
     for (int i = 0; i < n; i++) {
