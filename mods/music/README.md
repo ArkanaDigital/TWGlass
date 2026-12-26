@@ -144,8 +144,8 @@ goes for these films too.
 - Whoever is in the same Wi-Fi can open the page, stop your film or send another, and the password of the goggles' own
   Wi-Fi is the same on all of them until you change it. The page is there only while the card is open or a phone's film
   runs. Choose a password of yours where strangers are near.
-- The copies belong to the goggles' address. In another Wi-Fi, a device with the same address could read them if you open
-  its page in the same browser.
+- Other devices use the address `192.168.4.1` too, the settings of many radios for one. In their Wi-Fi the browser shows
+  their page, and the app waits for the goggles. Such a page could read the copies, as they belong to that address.
 
 ## Before you fly with it
 
