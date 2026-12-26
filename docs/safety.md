@@ -1628,35 +1628,45 @@ measured:
 
 **Screen Cast on the N3, 2026-12-26.** One N3 (`01.00.0900`, build `29024`), no aircraft,
 root ADB enabled for the session, with the N3 Analog receiver and modded UI running. The
-host path (`tg screencast --n3`) builds `screencast_bridge` with the NDK, stages it under
-`/data/local/tmp/tw-screencast/`, copies the verified binary to `/vendor/tw-screencast`
-through the log-export handler (remount `/vendor` rw, `cp`, remount ro) and launches it with
-`--listen=127.0.0.1:47800` in `u:r:dji_services:s0`. Launching the same binary from
+host path (`tg screencast --n3`) builds `screencast_bridge` and `tw-screensrc` with the
+NDK, stages them under `/data/local/tmp/tw-screencast/`, copies the verified binaries to
+`/vendor/tw-screencast` and `/vendor/tw-screensrc` through the log-export handler (remount
+`/vendor` rw, `cp`, remount ro), runs `tw-screensrc 1` in `u:r:dji_services:s0`, and
+launches the bridge with `--listen=127.0.0.1:47800`. Launching the same binary from
 `/data/local/tmp` failed with `Permission denied` under enforcing SELinux; from `/vendor` it
 ran.
 
-- **Listener and PC connection.** The bridge logged `mode listen` and
-  `listening on 127.0.0.1 TCP 47800`; after `adb forward tcp:47800 tcp:47800` the PC
-  connected and the bridge logged `casting the liveview stream, H.264 1920x1080`. The DJI
-  libraries loaded and `mdc_connect` / `mdc_service_get_channel` succeeded; there was no
-  SELinux denial. `tg screencast --n3 --serve` left the bridge and forward running for an
-  external receiver; `tg screencast --n3 --stop` stopped it and removed the forward.
-- **No frames without an aircraft.** The PC ended with `no frame within 4 s`. On Goggles 3
-  the liveview pipeline encodes the idle screen continuously; on the N3
-  `app_liveview_pipe.json` (`zv900_liveview_lcdc_chn` → encoder → `zv900_app_liveview_chn`)
-  is only started when `dji_sys`'s `app_liveview_sm_controller` turns on (an aircraft link /
-  DJI Fly or equivalent), so subscribing succeeds while no access units arrive. The factory
-  props `test.applv.enable` / `test.applv.func.on` made `dji_sys` open its own receiver
-  (`mdc create receiver succeed`) but brought no frames to the bridge; both were set back to 0.
-  **Not yet validated:** liveview video + OSD with an aircraft or an active liveview state,
-  the `ark-goggles` receiver, and the NV12 camera source (`--source=drone`).
-- **Writes.** Only `/vendor/tw-screencast` (flat `vendor_file`) and state/scripts/log under
-  `/data/local/tmp/tw-screencast/` (`go.sh`, `stop.sh`, `sc.conf`, `run/`) were written;
-  `/vendor` was read-only again and the installed SHA-256 matched the staged binary.
-  `/system` was not touched. The N3 Analog bundle build (`buildN3Analog`) now also includes
-  `tw-screencast` in its manifest so a normal N3 install/update carries it.
-- **Not permanent.** No boot-hook integration was added; the bridge runs only when started
-  from the host and stops after a `--n3` cast. `mods/screencast/mod.json` remains `zv902`.
+- **Why there were no frames at first.** The N3 media server boots with
+  `stream_source_type=0`, so `app_liveview_pipe.json` gets no LCDC display source and
+  `zv900_app_liveview_chn` sends no access units even though `mdc_connect` /
+  `mdc_service_get_channel` / `create_receiver` succeed. `tw-screensrc` calls
+  `libmediabinder.so`'s `MediaBinderClient::setParameter("stream_source_type=1")` (through
+  dlopen/dlsym; layout in `mods/screencast/n3/screen_source.c`), which starts the LCDC
+  display capture. The factory `test.applv.*` props only made `dji_sys` open its own
+  receiver; they were set back to 0.
+- **Listener and frames.** The bridge logged `mode listen` and
+  `listening on 127.0.0.1 TCP 47800`; after `adb forward` the PC connected and got H.264
+  1920x1080. With `stream_source_type=1`, a 5 s session sent 301 frames at about 13 Mbit/s
+  with 0 dropped (no aircraft, DJI O4 idle screen); a 7 s recording decoded 229 frames with
+  ffprobe. The capture is the LCDC composition, so it follows the goggles display.
+- **Analog mode.** With the N3 Analog receiver streaming R1 with no VTX
+  (`die=Sparrow2-Analog-RX`), `tg screencast --n3` recorded 164 frames in about 3 s from
+  `stream_source_type=0` after the helper turned it on. `/vendor/tw-screensrc` was also
+  added to `/vendor/odji_boot.sh` and its `/data/local/tmp/odji/odji_boot.sh` copy after the
+  `DISABLED` check, so the display source is on by default at boot (both files were updated
+  on the test unit; `/vendor/odji_boot.sh` is boot-critical and was kept identical to the
+  repository copy). **Not yet validated:** a drone/aircraft live picture, HDZero with a
+  camera, the external `ark-goggles` receiver, and the NV12 camera source
+  (`--source=drone`).
+- **Writes.** `/vendor/tw-screencast` and `/vendor/tw-screensrc` (flat `vendor_file`),
+  `/vendor/odji_boot.sh` (boot hook line above), and state/scripts/log under
+  `/data/local/tmp/tw-screencast/`; `/vendor` was read-only again and SHA-256 of both
+  installed binaries matched the staged ones. `/system` was not touched. The N3 Analog
+  bundle build (`buildN3Analog`) now includes both binaries in its manifest, and its boot
+  script calls the helper automatically.
+- **Not permanent bridge.** The bridge still runs only when started from the host (`--n3`
+  or `--n3 --serve`); the boot hook only turns on the display source. `mods/screencast/mod.json`
+  remains `zv902`.
 
 ## TWGlass bench check · 2026-12-14
 
@@ -1729,7 +1739,7 @@ menu.
 
 | # | Invariant | Enforced by |
 |---|---|---|
-| I1 | We write only `/vendor/tinkerglass/**` (including the fixed `boot.rc`), `/data/tinkerglass/**` (and the removal of `/data/vendor/tinkerglass/**`, where versions up to 0.3.0 kept it), the boot-trigger files in `/cache/upgrade_test/`, and — only on a Goggles 2, only when `tg adb` or the site's root ADB button is asked — the single marker file `/data/enable_uvc` that its boot reads for the USB mode (plus the network name it writes and immediately puts back). On Goggles 3 the trigger is exactly the two files `tgd` writes. On the N3, `tg adb --persist` writes a third file there (`persist.sh`) and its own log under `/data/local/tmp/`; `tg adb --remove` deletes all four. The G2 web installer writes its own staged and verified executable under `/data/local/tmp/twglass-g2-*` and its native Pigeon bundle under `/data/local/tmp/twglass-g2-pigeon-*`; the native radio flow also writes transient state, canvas and logs under `/data/local/tmp/odji/`, pushes patched plaintext Pigeon images only under `/data/local/tmp`, and loads them into the LK `modem-*` staging partitions (`modem-share_info`, `modem-rta7_nvram`, `modem-rf_nvram`, `modem-amt`, `modem-package`, `modem-normal`; never `modem-pub_key`, `efuse`, `bootloader*`, `flyctrl*`, `m7fw*` or `cmpu_kdr`); stock `dji_sdrs_agent` restages `/vendor` on restore or power-cycle. The separate G2 Pigeon receiver in panel mode writes only the canvas in `/data/local/tmp/odji/` and, in launcher mode, the status file, its temporary copy and the stop command there. The optional N3 Analog receiver (installed only from the N3 page, firmware `01.00.0900`) writes its runtime files as flat entries in `/vendor` (`s2_sdr_daemon`, `s2_usb3_ctl`, `die_probe`, `libodji_loader.so`, `mod_*.so`, `tw-music`, `tw-screencast`) plus state under `/data/local/tmp/odji/` and `/data/local/tmp/o/`, staging/backup under `/data/dji/n3analog-*`, and — only for boot auto-start — `/vendor/b.so`, `/vendor/odji_boot.sh` and the MD5-gated 14-byte patch of `/vendor/lib64/gps.default.so` (stock backup kept on device and downloaded; **Remove** restores it). The N3 Screen Cast CLI also writes `/vendor/tw-screencast` (verified copy through the log-export handler, `/vendor` returned read-only) and its scripts/state under `/data/local/tmp/tw-screencast/`. `/system` is never written, and no vendor flash image, OTP or efuse write is used (the G2 native path only stages the listed volatile LK `modem-*` partitions). One bounded exception: the network mod creates `/data/misc/wifi/wifi_board_config.ini`, the file the Wi-Fi driver reads at load, only when it is missing (DJI's `dji_network` has not created it yet), as a copy of the stock `/vendor/firmware/wifi_board_ww.ini` (what `dji_network` copies there itself); an existing file is never replaced or changed. | `tgd commit` writes only below the version dir plus `boot.rc`; index paths are validated; `boot.c` writes only the trigger pair; `host/core/src/persist.ts`; `host/core/src/g2root.ts` (the marker path from the contract, the name read back); `mods/analog/web/n3analog.ts`, `n3gps.ts` (contract paths and MD5 gate, stage, remount, verify, kill switch, restore); `mods/network` `board_ini()` (create-if-missing with `link()`, never over an existing file, never the directory); tests |
+| I1 | We write only `/vendor/tinkerglass/**` (including the fixed `boot.rc`), `/data/tinkerglass/**` (and the removal of `/data/vendor/tinkerglass/**`, where versions up to 0.3.0 kept it), the boot-trigger files in `/cache/upgrade_test/`, and — only on a Goggles 2, only when `tg adb` or the site's root ADB button is asked — the single marker file `/data/enable_uvc` that its boot reads for the USB mode (plus the network name it writes and immediately puts back). On Goggles 3 the trigger is exactly the two files `tgd` writes. On the N3, `tg adb --persist` writes a third file there (`persist.sh`) and its own log under `/data/local/tmp/`; `tg adb --remove` deletes all four. The G2 web installer writes its own staged and verified executable under `/data/local/tmp/twglass-g2-*` and its native Pigeon bundle under `/data/local/tmp/twglass-g2-pigeon-*`; the native radio flow also writes transient state, canvas and logs under `/data/local/tmp/odji/`, pushes patched plaintext Pigeon images only under `/data/local/tmp`, and loads them into the LK `modem-*` staging partitions (`modem-share_info`, `modem-rta7_nvram`, `modem-rf_nvram`, `modem-amt`, `modem-package`, `modem-normal`; never `modem-pub_key`, `efuse`, `bootloader*`, `flyctrl*`, `m7fw*` or `cmpu_kdr`); stock `dji_sdrs_agent` restages `/vendor` on restore or power-cycle. The separate G2 Pigeon receiver in panel mode writes only the canvas in `/data/local/tmp/odji/` and, in launcher mode, the status file, its temporary copy and the stop command there. The optional N3 Analog receiver (installed only from the N3 page, firmware `01.00.0900`) writes its runtime files as flat entries in `/vendor` (`s2_sdr_daemon`, `s2_usb3_ctl`, `die_probe`, `libodji_loader.so`, `mod_*.so`, `tw-music`, `tw-screencast`, `tw-screensrc`) plus state under `/data/local/tmp/odji/` and `/data/local/tmp/o/`, staging/backup under `/data/dji/n3analog-*`, and — only for boot auto-start — `/vendor/b.so`, `/vendor/odji_boot.sh` and the MD5-gated 14-byte patch of `/vendor/lib64/gps.default.so` (stock backup kept on device and downloaded; **Remove** restores it). The N3 Screen Cast CLI also writes `/vendor/tw-screencast` and `/vendor/tw-screensrc` (verified copies through the log-export handler, `/vendor` returned read-only) and its scripts/state under `/data/local/tmp/tw-screencast/`; the boot hook calls `tw-screensrc 1` to start the LCDC display source. `/system` is never written, and no vendor flash image, OTP or efuse write is used (the G2 native path only stages the listed volatile LK `modem-*` partitions). One bounded exception: the network mod creates `/data/misc/wifi/wifi_board_config.ini`, the file the Wi-Fi driver reads at load, only when it is missing (DJI's `dji_network` has not created it yet), as a copy of the stock `/vendor/firmware/wifi_board_ww.ini` (what `dji_network` copies there itself); an existing file is never replaced or changed. | `tgd commit` writes only below the version dir plus `boot.rc`; index paths are validated; `boot.c` writes only the trigger pair; `host/core/src/persist.ts`; `host/core/src/g2root.ts` (the marker path from the contract, the name read back); `mods/analog/web/n3analog.ts`, `n3gps.ts` (contract paths and MD5 gate, stage, remount, verify, kill switch, restore); `mods/network` `board_ini()` (create-if-missing with `link()`, never over an existing file, never the directory); tests |
 | I2 | No code of ours runs in `init`, `dji_sys`, `dji_network`, `adbd`, `dji_upgrade`. | the loader does nothing outside `dji_glasses`; only `tgd` sets `LD_PRELOAD`, only for `dji_glasses`; apps get none; `core.display`'s `read`/`ioctl` interposers are inactive in any process where it was not initialised (`dji_glasses`' children may inherit `LD_PRELOAD`); the boot trigger is one fixed command line that runs in `start_dji_system`'s domain and only calls `setprop` |
 | I3 | Every failure of our code ends with the stock `dji_glasses` running. | `tgd` supervisor; tests |
 | I4 | Missing or unreadable state means "not armed" / "paused". | `tgd boot`; tests |
@@ -1983,7 +1993,7 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | N3: no sleep while Analog or HDZero is open | host-tested (`mods/analog/test/n3-awake.test.ts`); DJI's idle manager held busy and given back: **validated on hardware** (2026-12-25, over USB); two minutes without USB: **not yet validated** |
 | N3: the ANALOG and HDZERO rows in Switch Aircraft | host-tested (`n3-switch-aircraft.test.ts`) and **validated on hardware** with keys over USB (2026-12-25) |
 | N3: an armed aircraft | the N3 reports none (the daemon's field is a constant zero), so HDZero stays a bench feature and Analog asks you to check |
-| N3 Screen Cast: bridge in `/vendor/tw-screencast`, fixed listener `127.0.0.1:47800` in `dji_services`, ADB forward and PC connect | host-tested (`host/cli/test/n3-screencast.test.ts`, C bridge tests when Linux `cc` is present) and device-tested on one N3 (`01.00.0900`, build `29024`, 2026-12-26, no aircraft): build/deploy/launch/listen/PC connect/casting liveview open and stop passed, `/vendor` back read-only, no SELinux denial; **not yet validated:** frames with an aircraft, external `ark-goggles`, NV12 camera source, boot auto-start |
+| N3 Screen Cast: `/vendor/tw-screencast` + `/vendor/tw-screensrc`, `stream_source_type=1` LCDC display capture, fixed listener `127.0.0.1:47800` in `dji_services`, ADB forward and PC connect | host-tested (`host/cli/test/n3-screencast.test.ts`, C bridge tests when Linux `cc` is present) and device-tested on one N3 (`01.00.0900`, build `29024`, 2026-12-26, no aircraft): build/deploy/launch/listen/PC connect and stop passed; 301 frames in 5 s at ~13 Mbit/s H.264 1920x1080 in DJI O4 and 164 frames in ~3 s in Analog mode with the helper turning `stream_source_type` from 0 to 1; boot hook calls the helper; `/vendor` back read-only, no SELinux denial; **not yet validated:** aircraft live picture, HDZero with camera, external `ark-goggles`, NV12 camera source |
 | N3 Music: USB-C sound path, storage list, films (decoder, video layer, MP3/AAC sound) and program lifecycle | host-tested (`mods/music/test/n3.test.ts`: contract mapping, settings file, socket handover/switch-off, film request handover, N3 source compile checks); device-tested on one N3 (`01.00.0900`, 2026-12-26): `tw-music list` found the test MP3; `usb_out` returned `-1` with no headset; the `headphone` bench output opened at 48 kHz stereo and accepted frames. Films: 640 × 360 H.264 with MP3 (16 s) and AAC (12 s) played; `tg dev snap` showed the picture and running timecode; the view mod took and returned video plane 4; AAC decoded through the N3's `libavcodec.so` and MP3 through dr_mp3. The owner opens films from the N3's menu and listens with a USB-C headset. **Not yet validated:** HD or 60 fps films and long ones on N3, A/V sync by ear, a headset plugged in or out while something plays. **Bluetooth is absent** on this N3 firmware (no bluetoothd, libsbc, HCI adapter or ttyBT0); no wlan0 was present for Wi-Fi |
 | N3: the menu, Music's cards and films laid over DJI's screen by display-hook alone, without a lock between them, and all memory given back when they close | host-tested (`mods/analog/test/n3-sheets.test.ts`, `n3-menu.test.ts`, `mods/music/test/n3.test.ts`, also under ASan and UBSan), with [the faults of the first version](#n3-analog-receiver) put back in to see that the tests notice them; looked at on one N3 through display-hook's mirror (2026-12-26); **not yet validated:** the panels themselves, memory and processor load, a transmitter |
 | CLI: two goggles with the same ADB serial number on one computer | host-tested (`host/cli/test/adb.test.ts`) |

@@ -7,11 +7,14 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 ### Screen Cast on Goggles N3
 
-- `tg screencast --n3` streams the N3 liveview through an ADB forward: it builds the arm64 bridge,
-  installs `/vendor/tw-screencast`, launches it in `dji_services` through the N3 log-export handler,
-  and listens on `127.0.0.1:47800` without the Network mod. `--n3 --serve` leaves it for
-  `ark-goggles`; `--n3 --stop` ends it. Liveview frames with an aircraft and the NV12 camera source
-  are not yet verified on hardware ([notes](docs/backlog-n3-screencast.md)).
+- `tg screencast --n3` streams the N3 screen through an ADB forward: it builds the arm64 bridge,
+  installs `/vendor/tw-screencast` and `/vendor/tw-screensrc`, turns on the media server's LCDC
+  display source (`stream_source_type=1`) in `dji_services`, launches the bridge through the N3
+  log-export handler, and listens on `127.0.0.1:47800` without the Network mod. The capture follows
+  the goggles display, so it covers DJI liveview, Analog FPV and HDZero. `--n3 --serve` leaves it
+  for `ark-goggles`; `--n3 --stop` ends it. The boot hook calls the source helper too. Aircraft and
+  HDZero screen-cast tests and the NV12 camera source are not yet verified on hardware
+  ([notes](docs/backlog-n3-screencast.md)).
 
 ### Music 0.5.0
 

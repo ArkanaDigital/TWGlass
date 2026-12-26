@@ -11,6 +11,7 @@
     "screencast": {
       "$comment": "Screen Cast on the N3: the same bridge binary is copied to /vendor/tw-screencast (only dji_services may execute it under enforcing SELinux) and launched there through the log-export handler. It listens on 127.0.0.1:port without the Network mod; the host forwards the port over ADB. State and launch scripts live in stateDir.",
       "vendor": "/vendor/tw-screencast",
+      "screensrc": "/vendor/tw-screensrc",
       "stateDir": "/data/local/tmp/tw-screencast",
       "port": 47800,
       "launch": "go.sh",

@@ -67,15 +67,19 @@ forward. It needs root ADB (`./tg adb`) and the Android NDK on the host.
 ./tg screencast --n3 --stop             # stop the N3 bridge and remove the fixed forward
 ```
 
-The host builds `screencast_bridge` for arm64, stages its scripts and config under
-`/data/local/tmp/tw-screencast`, copies the verified binary to `/vendor/tw-screencast` (only
-`/vendor` files are executable by `dji_services` under enforcing SELinux; `/vendor` is remounted
-read-only again), launches it with `--listen=127.0.0.1:47800`, and forwards the port over ADB.
-`--listen[=ADDR:PORT]` is the bridge's fixed-listener mode: no Network mod, no link probe and no
-discovery, same wire protocol. The N3 Analog bundle also carries `/vendor/tw-screencast`, so a
-normal N3 install/update keeps it current. See
+The host builds `screencast_bridge` and `tw-screensrc` for arm64, stages scripts/config under
+`/data/local/tmp/tw-screencast`, copies the verified binaries to `/vendor/tw-screencast` and
+`/vendor/tw-screensrc` (only `/vendor` files are executable by `dji_services` under enforcing
+SELinux; `/vendor` is remounted read-only again), then sets `stream_source_type=1` through
+`libmediabinder.so` before launching the bridge with `--listen=127.0.0.1:47800`. Without that
+setting the N3 media server has no LCDC display source and `zv900_app_liveview_chn` sends no frames.
+The capture is the goggles' LCDC composition, so it follows whatever is on screen: DJI O4/drone
+liveview, Analog FPV, or HDZero. `tw-screensrc` is also called from the N3 boot hook
+(`/vendor/odji_boot.sh`, after its `DISABLED` check). `--listen[=ADDR:PORT]` is the bridge's
+fixed-listener mode: no Network mod, no link probe and no discovery, same wire protocol. The N3
+Analog bundle carries both binaries, so a normal N3 install/update keeps them current. See
 [the N3 notes](../../docs/backlog-n3-screencast.md) for what was verified on hardware and what is
-still open (liveview frames with an aircraft, NV12 camera source, boot auto-start).
+still open (aircraft/HDZero tests with a live source, NV12 camera source, external `ark-goggles`).
 
 ## Stream health
 
