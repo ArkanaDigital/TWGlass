@@ -343,6 +343,21 @@ export function buildN3Screencast(root: string, ndk: string, dst?: string): stri
   return bin;
 }
 
+/** Turn on the N3 media server's display capture (stream_source_type=1) through libmediabinder.
+ *  Without it zv900_app_liveview_chn has no frames even when a plane is visible on the goggles. */
+export function buildN3ScreenSource(root: string, ndk: string, dst?: string): string {
+  const tc = toolchain(ndk);
+  const bin = dst ?? join(root, "out/n3-screencast/tw-screensrc");
+  mkdirSync(dirname(bin), { recursive: true });
+  run(tc.cc, [tc.target, "-O2", "-g0", "-std=gnu11", "-Wall", "-Wextra",
+    "-fPIE", "-pie", "-fstack-protector-strong", "-D_FORTIFY_SOURCE=2",
+    "-Wl,-z,max-page-size=4096", "-Wl,--build-id=none", "-Wl,-z,relro,-z,now",
+    join(root, "mods/screencast/n3/screen_source.c"), "-ldl", "-o", bin]);
+  run(tc.strip, ["--strip-all", bin]);
+  checkElf(tc.readelf, bin, basename(bin));
+  return bin;
+}
+
 const sha256Of = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
 
 /** Build the N3 Analog (analog-n3) runtime for the N3 web installer. Nothing here enters a G3
@@ -478,6 +493,9 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, decoder
   const screencastBin = buildN3Screencast(root, ndk, join(tmp, "tw-screencast"));
   outputs.set("tw-screencast", { data: readFileSync(screencastBin), mode: 0o755, role: "vendor",
     remote: `${cfg.vendorDir}/tw-screencast` });
+  const screensrcBin = buildN3ScreenSource(root, ndk, join(tmp, "tw-screensrc"));
+  outputs.set("tw-screensrc", { data: readFileSync(screensrcBin), mode: 0o755, role: "vendor",
+    remote: `${cfg.vendorDir}/tw-screensrc` });
 
   // The companion mod in dji_glasses: shows the canvas and film frames, keeps the UI layer clear for a film.
   const viewOut = join(tmp, "mod_music_view.so");

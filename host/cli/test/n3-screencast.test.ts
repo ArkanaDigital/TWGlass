@@ -6,13 +6,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { n3ScreencastScripts, n3Screencast } from "../src/n3screencast.ts";
-import { buildN3Screencast, findNdk } from "../src/build.ts";
+import { buildN3ScreenSource, buildN3Screencast, findNdk } from "../src/build.ts";
 import { rootTarget } from "../../core/src/targets.ts";
 import { commands } from "../src/registry.ts";
 
 test("N3 Screen Cast scripts use dji_services-safe paths and a short log-export command", () => {
   const { go, stop, conf } = n3ScreencastScripts();
   assert.equal(n3Screencast.vendor, "/vendor/tw-screencast");
+  assert.equal(n3Screencast.screensrc, "/vendor/tw-screensrc");
   assert.equal(n3Screencast.stateDir, "/data/local/tmp/tw-screencast");
   assert.match(go, /\/vendor\/tw-screencast --listen=127\.0\.0\.1:47800/);
   assert.match(go, /setsid .* >"\$D\/out\.txt" 2>&1 <\/dev\/null &/);
@@ -33,6 +34,10 @@ test("the N3 bridge builds as an arm64 Android executable when the NDK is presen
   const data = readFileSync(bin);
   assert.deepEqual([...data.subarray(0, 4)], [0x7f, 0x45, 0x4c, 0x46]);
   assert.ok(data.length > 10000);
+  const src = buildN3ScreenSource(process.cwd(), ndk, join(dir, "tw-screensrc"));
+  const srcData = readFileSync(src);
+  assert.deepEqual([...srcData.subarray(0, 4)], [0x7f, 0x45, 0x4c, 0x46]);
+  assert.ok(srcData.length > 1000);
 });
 
 test("tg screencast --n3 rejects direct-network flags before touching a device", async () => {

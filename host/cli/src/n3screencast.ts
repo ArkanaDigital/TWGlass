@@ -10,7 +10,7 @@ import { device } from "../../core/src/contract.ts";
 import { rootTarget, targets } from "../../core/src/targets.ts";
 import { N3Root } from "../../core/src/usb.ts";
 import { usbN3, type AdbDevice } from "./adb.ts";
-import { buildN3Screencast, findNdk, ndkMissing } from "./build.ts";
+import { buildN3Screencast, buildN3ScreenSource, findNdk, ndkMissing } from "./build.ts";
 import { ROOT } from "./registry.ts";
 
 export const n3Screencast = targets.zv300.screencast;
@@ -47,8 +47,8 @@ export async function withN3Root<T>(f: (run: (command: string) => Promise<RootRe
   });
   const usb = new usbMod.WebUSB({ allowAllDevices: true });
   let dji = (await usb.getDevices()).filter((x: { vendorId: number }) => x.vendorId === device.usb.vid);
-  for (let i = 1; i < 20 && !dji.length; i++) {
-    await sleep(150);
+  for (let i = 1; i < 30 && !dji.length; i++) {
+    await sleep(200);
     dji = (await usb.getDevices()).filter((x: { vendorId: number }) => x.vendorId === device.usb.vid);
   }
   const root = await N3Root.open(usbN3(dji), target, { verify: false, log });
@@ -86,50 +86,67 @@ async function shaOnDevice(dev: AdbDevice, path: string): Promise<string> {
   return r.code === 0 ? (r.out.match(/^([0-9a-f]{64})\b/)?.[1] ?? "") : "";
 }
 
-/** Build the bridge and install its scripts/config; copy the executable to /vendor only when it changed. */
-export async function deployN3Screencast(dev: AdbDevice, log: (s: string) => void = () => {}): Promise<{ sha: string; vendorUpdated: boolean }> {
+/** Build the bridge and the stream-source helper and install their scripts/config; copy the
+ *  executables to /vendor only when either changed. The helper turns on the N3 display capture. */
+async function deployWithRun(dev: AdbDevice, run: (command: string) => Promise<RootReply>,
+  log: (s: string) => void): Promise<{ sha: string; vendorUpdated: boolean }> {
   const ndk = findNdk();
   if (!ndk) throw new Error(ndkMissing());
-  log("building the N3 Screen Cast bridge…");
-  const binPath = buildN3Screencast(ROOT, ndk);
-  const binary = new Uint8Array(readFileSync(binPath));
-  const sha = sha256(binary), s = n3ScreencastScripts();
-  const d = n3Screencast.stateDir, staged = `${d}/screencast_bridge`;
-  const vendorUpdated = (await shaOnDevice(dev, n3Screencast.vendor)) !== sha;
-  await withN3Root(async (run) => {
-    await ensureStateDir(dev, run);
-    await dev.push(staged, binary, 0o755);
-    await dev.push(`${d}/${n3Screencast.launch}`, new TextEncoder().encode(s.go), 0o755);
-    await dev.push(`${d}/${n3Screencast.stop}`, new TextEncoder().encode(s.stop), 0o755);
-    await dev.push(`${d}/${n3Screencast.config}`, new TextEncoder().encode(s.conf), 0o644);
-    if (await shaOnDevice(dev, staged) !== sha) throw new Error("The staged N3 Screen Cast bridge checksum did not verify.");
-    if (vendorUpdated) {
-      if (await bridgeRunning(dev)) {
-        log("stopping the running N3 Screen Cast bridge before replacing its binary…");
-        await rceRun(run, `sh ${shq(`${d}/${n3Screencast.stop}`)}`, { silentOk: true });
-        const end = Date.now() + 10000;
-        while ((await bridgeRunning(dev)) && Date.now() < end) await sleep(200);
-        if (await bridgeRunning(dev)) throw new Error("the running N3 Screen Cast bridge did not stop before the update");
-      }
-      log("copying /vendor/tw-screencast (dji_services cannot execute /data files)…");
-      await dev.sh("mount -o remount,rw /vendor");
-      try {
+  log("building the N3 Screen Cast bridge and source helper…");
+  const binary = new Uint8Array(readFileSync(buildN3Screencast(ROOT, ndk)));
+  const screensrc = new Uint8Array(readFileSync(buildN3ScreenSource(ROOT, ndk)));
+  const sha = sha256(binary), shaSrc = sha256(screensrc), s = n3ScreencastScripts();
+  const d = n3Screencast.stateDir, staged = `${d}/screencast_bridge`, stagedSrc = `${d}/tw-screensrc`;
+  const needBridge = (await shaOnDevice(dev, n3Screencast.vendor)) !== sha;
+  const needSrc = (await shaOnDevice(dev, n3Screencast.screensrc)) !== shaSrc;
+  const vendorUpdated = needBridge || needSrc;
+  await ensureStateDir(dev, run);
+  await dev.push(staged, binary, 0o755);
+  await dev.push(stagedSrc, screensrc, 0o755);
+  await dev.push(`${d}/${n3Screencast.launch}`, new TextEncoder().encode(s.go), 0o755);
+  await dev.push(`${d}/${n3Screencast.stop}`, new TextEncoder().encode(s.stop), 0o755);
+  await dev.push(`${d}/${n3Screencast.config}`, new TextEncoder().encode(s.conf), 0o644);
+  if (await shaOnDevice(dev, staged) !== sha) throw new Error("The staged N3 Screen Cast bridge checksum did not verify.");
+  if (await shaOnDevice(dev, stagedSrc) !== shaSrc) throw new Error("The staged N3 stream source helper checksum did not verify.");
+  if (vendorUpdated) {
+    if (await bridgeRunning(dev)) {
+      log("stopping the running N3 Screen Cast bridge before replacing its binary…");
+      await rceRun(run, `sh ${shq(`${d}/${n3Screencast.stop}`)}`, { silentOk: true });
+      const end = Date.now() + 10000;
+      while ((await bridgeRunning(dev)) && Date.now() < end) await sleep(200);
+      if (await bridgeRunning(dev)) throw new Error("the running N3 Screen Cast bridge did not stop before the update");
+    }
+    log("copying /vendor/tw-screencast and /vendor/tw-screensrc (dji_services cannot execute /data files)…");
+    await dev.sh("mount -o remount,rw /vendor");
+    try {
+      if (needBridge) {
         await rceRun(run, `cp ${shq(staged)} ${shq(n3Screencast.vendor)} && chmod 755 ${shq(n3Screencast.vendor)}`, { retrySilent: true });
         if (await shaOnDevice(dev, n3Screencast.vendor) !== sha)
           throw new Error("The installed /vendor/tw-screencast checksum did not verify.");
-      } finally {
-        for (let i = 0; i < 3; i++) {
-          const r = await dev.sh("mount -o remount,ro /vendor");
-          if (r.code === 0) break;
-          await sleep(250);
-        }
       }
-      const ro = await dev.sh("grep ' /vendor ' /proc/mounts");
-      if (ro.out.trim() && !/\sro[,\s]/.test(ro.out))
-        throw new Error("Could not confirm /vendor is read-only after installing Screen Cast.");
+      if (needSrc) {
+        await rceRun(run, `cp ${shq(stagedSrc)} ${shq(n3Screencast.screensrc)} && chmod 755 ${shq(n3Screencast.screensrc)}`, { retrySilent: true });
+        if (await shaOnDevice(dev, n3Screencast.screensrc) !== shaSrc)
+          throw new Error("The installed /vendor/tw-screensrc checksum did not verify.");
+      }
+    } finally {
+      for (let i = 0; i < 3; i++) {
+        const r = await dev.sh("mount -o remount,ro /vendor");
+        if (r.code === 0) break;
+        await sleep(250);
+      }
     }
-  });
+    const ro = await dev.sh("grep ' /vendor ' /proc/mounts");
+    if (ro.out.trim() && !/\sro[,\s]/.test(ro.out))
+      throw new Error("Could not confirm /vendor is read-only after installing Screen Cast.");
+  }
   return { sha, vendorUpdated };
+}
+
+export async function deployN3Screencast(dev: AdbDevice, log: (s: string) => void = () => {}): Promise<{ sha: string; vendorUpdated: boolean }> {
+  let result: { sha: string; vendorUpdated: boolean } = { sha: "", vendorUpdated: false };
+  await withN3Root(async (run) => { result = await deployWithRun(dev, run, log); });
+  return result;
 }
 
 const lockPath = () => `${n3Screencast.stateDir}/run/bridge.lock`;
@@ -141,10 +158,16 @@ async function bridgeRunning(dev: AdbDevice): Promise<boolean> {
 
 /** Launch the bridge through the log-export handler and wait until it listens on 127.0.0.1:port. */
 export async function startN3Screencast(dev: AdbDevice, log: (s: string) => void = () => {}): Promise<void> {
-  await deployN3Screencast(dev, log);
   const logPath = `${n3Screencast.stateDir}/${n3Screencast.log}`;
   const outPath = `${n3Screencast.stateDir}/${n3Screencast.out}`;
-  await withN3Root((run) => rceRun(run, `rm -f ${shq(logPath)}; sh ${shq(n3Screencast.stateDir + "/" + n3Screencast.launch)}`, { silentOk: true }));
+  // One USB claim for deploy, display-source enable and launch: closing and re-claiming the DUML
+  // interface in quick succession occasionally leaves macOS enumerating no DJI device for a moment.
+  await withN3Root(async (run) => {
+    await deployWithRun(dev, run, log);
+    // The N3 boots with stream_source_type=0; without this the liveview channel never sends.
+    await rceRun(run, `${n3Screencast.screensrc} 1`, { retrySilent: true });
+    await rceRun(run, `rm -f ${shq(logPath)}; sh ${shq(n3Screencast.stateDir + "/" + n3Screencast.launch)}`, { silentOk: true });
+  });
   const end = Date.now() + 15000;
   let text = "";
   while (Date.now() < end) {

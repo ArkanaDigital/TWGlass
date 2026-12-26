@@ -29,6 +29,9 @@ pidof dji_glasses >/dev/null || { log "no stock dji_glasses after 60s, abort"; e
 sleep 3
 [ -f $S/DISABLED ] && { log "DISABLED, stay stock"; exit 0; }
 
+# Screen Cast captures the N3 display through app_liveview; N3 boots with stream_source_type=0.
+if [ -x /vendor/tw-screensrc ]; then /vendor/tw-screensrc 1 >> $LOG 2>&1; fi
+
 if ! pidof s2_sdr_daemon >/dev/null; then
     # keep the last session's log (a flight's perf / conceal / slip history) across the reboot
     [ -s $S/sdr-daemon.log ] && mv -f $S/sdr-daemon.log $S/sdr-daemon.log.prev
