@@ -119,8 +119,8 @@ The Music mod was written for the Goggles 3. For the N3:
   or `/dev/ttyBT0` was found on the unit; the N3 program reports it unavailable.
 - [x] Films: the video decoder and the display's video layer (device-tested 2026-12-26: H.264 pictures on plane 4, MP3 and AAC sound; see [safety](safety.md#n3-analog-receiver))
 - [x] Player, songs and film list in the N3's menu (opened there by the owner, 2026-12-26)
-- [ ] The new way of drawing them on the goggles: only tested on a PC so far. What to look at and to
-  measure is listed in [safety](safety.md#n3-analog-receiver) under "Not yet on the goggles"
+- [ ] The new way of drawing them on the goggles: looked at through the mirror on 2026-12-26. What is
+  still to look at and to measure is listed in [safety](safety.md#n3-analog-receiver) under "Not yet on the goggles"
 - [ ] A long film in 1920 × 1080, and one at 60 pictures/s
 - [ ] Films from a phone: the N3 has no Wi-Fi (no `wlan0`), so not the way the Goggles 3 do it
 - [ ] Screen Cast ([draft](https://github.com/ArkanaDigital/TWGlass/pull/12))
