@@ -45,8 +45,15 @@ terpasang):
   (`libmdcclient.so`, `libmdcbuffer.so`, `libduml_hal.so`) berhasil dimuat dan
   `mdc_connect` / `mdc_service_get_channel` berhasil di domain `dji_services`
   (tidak ada penolakan SELinux).
-- Tanpa aircraft tidak ada frame yang dikirim (`no frame within 4 s` di PC), jadi uji
-  gambar dengan drone terhubung masih terbuka.
+- Tanpa aircraft tidak ada frame yang dikirim (`no frame within 4 s` di PC). Berbeda dari
+  Goggles 3 yang pipeline liveview-nya terus meng-encode layar idle, di N3 pipeline
+  `app_liveview_pipe.json` (`zv900_liveview_lcdc_chn` -> encoder -> `zv900_app_liveview_chn`)
+  tidak berjalan sampai state machine `app_liveview_sm_controller` di `dji_sys` dinyalakan
+  (misalnya oleh tautan aircraft / DJI Fly). Channel-nya ada dan subscribe berhasil, tetapi
+  belum ada access unit yang dikirim. Prop pabrik `test.applv.enable`/`test.applv.func.on`
+  hanya membuat `dji_sys` membuka receiver-nya sendiri; bridge tetap tidak mendapat frame
+  (prop sudah dikembalikan ke 0). Uji gambar dengan drone terhubung / liveview aktif masih
+  terbuka.
 - `/vendor` kembali read-only dan SHA-256 `/vendor/tw-screencast` sama dengan biner
   yang di-stage. `/system` tidak disentuh.
 
