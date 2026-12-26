@@ -1527,8 +1527,8 @@ measured:
   paces the audio by itself). `tw-music play` then wrote `playing=1 output=usb song=0 songs=1
   title=Tone length=1.04`, with the position advancing from 0.62 s; `tw-music stop` ended the
   process, wrote `ended` to `/data/local/tmp/odji/music/music.log` and removed
-  `/tmp/tw-music-status`. **Not yet validated:** a physical USB-C headset on the N3, whether the
-  internal `headphone` path is audible (the agent cannot hear it), and hot-plugging.
+  `/tmp/tw-music-status`. The owner has since listened with a USB-C headset (2026-12-26). **Not yet
+  validated:** whether the internal `headphone` path is audible, and hot-plugging.
 - **Bluetooth is absent on this N3 firmware.** Firmware `01.00.0900` has no
   `/system/bin/bluetoothd-main` or `bluetoothd`, no `libsbc.so`, no `sprdbt_tty.ko`, no
   `/dev/ttyBT0`, no `/sys/class/bluetooth` and no `hci0`; `/system/lib/modules/bluetooth.ko` and
@@ -1540,15 +1540,12 @@ measured:
 - **Films: decoder and display layer.** For films the N3 build adds `/dev/ion` to the decoder's
   `duss_hal_initialize` device list (`duss_hal_attach_ion_mem` / `detach_ion_mem`) and opens
   `/dev/ion`; this firmware has no `/dev/ion0` node, and without that entry the decoder memory
-  request failed. The companion `mod_music_view.so` inside `dji_glasses` maps the Music program's
-  two RAM files: the 1920 × 1080 ARGB UI canvas (`/tmp/tw-music-ui.bin`, 8,294,460 bytes) and
-  the 1920 × 1080 NV12 film frame (`/tmp/tw-music-video.bin`, stride 2048, 3,317,804 bytes).
-  It draws the canvas over the stock UI layer, clears that layer for a film (leaving only the
-  bar/subtitle rows), pushes film frames to display video plane 4 through
-  `video_plane.h`, and puts the stock UI layer back when the film closes. `display_hook.c` gained
-  `odji_display_hook_set_music_pre_push`; `input_guard.c` treats
-  `/data/local/tmp/odji/music-on` as active (suppresses stock keys while Music is open and keeps
-  the screen awake).
+  request failed. Each screen of the Music program is a RAM file of its own
+  (`/tmp/tw-music-ui.bin`, `music_shm.h`) with the finished rows of its canvas and, for a film,
+  the 1920 × 1080 NV12 picture. `mod_music_view.so` inside `dji_glasses` lays the canvas over
+  DJI's screen through display-hook, and pushes the film's pictures to display video plane 4
+  (`video_plane.h`) below it. `input_guard.c` treats `/data/local/tmp/odji/music-on` as active
+  (suppresses stock keys while Music is open and keeps the screen awake).
 - **Films: device test and sound.** On one N3 (`01.00.0900`, build `29024`, no aircraft), two
   test films copied to `/mnt/media_rw/emulated/Movies` played from `/vendor/tw-music filmfile`:
   a 16 s 640 × 360 24 fps H.264 + MP3 file and a 12 s 640 × 360 24 fps H.264 + AAC mono 48 kHz
@@ -1565,9 +1562,59 @@ measured:
   decoded their sound tracks (AAC 1024 frames per AAC frame; MP3 1152), while status showed
   `playing=1 output=usb` with the bench `TG_MUSIC_DEVICE=headphone` output; the agent cannot
   hear whether the sound was audible and no A/V sync measurement was made. The test files were
-  removed afterwards. **Not yet validated:** 1920 × 1080 or 60 fps films on the N3, long films,
-  stereo/multichannel AAC, headset output by ear, and starting a film from the N3 menu (the
-  menu entry is the next checklist step).
+  removed afterwards. **Not yet validated:** 1920 × 1080 or 60 fps films on the N3, long films
+  and stereo/multichannel AAC. The owner has since played films from the N3's menu with a USB-C
+  headset.
+- **Faults of the first version on the display.** On the goggles the menu left traces of itself
+  after it had closed and old background at its edge, the film list and the player were full of
+  noise, and once a film stopped together with DJI's whole UI.
+  - *The stop.* The view held its lock while it pushed a film's picture, which waits for
+    display-hook's lock, and took its own lock again in the callbacks display-hook calls with
+    its lock held. DJI's UI thread and the view then waited for each other for good. With that
+    version's own source on a PC it happened in 6 of 6 runs, within the film's first pictures
+    and while DJI's UI was still drawing (its moving idle screen does). On the goggles it was
+    not reproduced in 14 films opened one after the other.
+  - *Traces and noise.* Every add-on painted into the buffer that was on the display, DJI's
+    pixels first and the card over them, so the time between was seen too. Each kept a copy of
+    DJI's pixels of its own and put it back without knowing of the other's. A flip showed the
+    second buffer, which holds DJI's picture before the last one. And both buffers are cached
+    memory (`dfb_alloc_buffer` in `libewplatform_unity.so` asks for flags `0x1f`, `0x10` of them
+    means cached): what was painted after DJI's UI had written its cache back
+    (`ds_send_gfx_buffer` calls `duss_hal_mem_sync` with `0x16` before its push) stayed in the
+    cache for a while. `tg dev snap` shows what the processor sees, so the last of these is not
+    in its pictures.
+  - *Now* display-hook alone owns what lies over DJI's screen (the sheets in `api.h`). It keeps
+    DJI's own pixels where a sheet lies, writes each row once and finished, writes the cache
+    back, and takes the sheets off a buffer before DJI's UI draws there. An add-on says which
+    rows have changed; none holds a lock while it calls display-hook that its callbacks need.
+- **Found while reading the rest of it**, and corrected:
+  - LEFT in a film (10 s back) and UP held in the film list also opened the TWGlass menu, unseen
+    below them and with the same keys: `sdr-view` reads the keys from the kernel and did not know
+    of Music's screens.
+  - `music-on` lies on `/data`. After a power cut in a film, or when the program died before the
+    view had seen its screen, it stayed, and DJI's UI got no keys. The boot script takes it away
+    now, and so does the view.
+  - A film stayed on the screen when Analog or HDZero was started meanwhile. It ends now.
+  - Before the processor reads a decoded picture its old copy has to leave the cache. On the N3
+    `duss_hal_mem_sync` does that for `9`; the `2` in `film_decoder.c` writes the cache back
+    instead. Films looked right all the same, 20 pictures are far more than the cache holds. The
+    N3 asks for `9` now. Goggles 3 keep `2` until somebody has read their library.
+- **Memory and processor.** Measured with the first version: 52 MB of 460 MB available with
+  everything closed, 38 MB during a film; with the film list open and nothing moving, the view
+  took 28 % of one core and pushed 28 pictures a second. The decoder's pictures are not part of
+  this, they come from the 462 MB carve-out. By calculation the first version took 28 MB from
+  its first film on and kept them until the UI was started again. Now it is 25 MB during a film
+  (17 MB are DJI's own two buffers), 26 MB with the film list and 6 MB with the player open, all
+  given back when they close, and a card that stands still causes no work. A film is read at
+  most 16 MB ahead instead of 48 MB.
+- **Not yet on the goggles.** The version with sheets has only run on a PC: 240 random steps of
+  DJI's drawing, cards, menu and flips against a model of the display (`n3-sheets.c`), and the
+  Music program beside DJI's drawing in two processes, with films, refused films and the
+  program killed in the middle (`n3_screen.c`). To do there: look at the menu, the film list,
+  the player and a film; memory and processor again; what writing the cache back costs; a film
+  with a USB-C headset, paused, closed and opened again; Analog and HDZero, which use the same
+  display-hook, also started while a film is on; and what DJI's live view does when an aircraft
+  links during a film, which has the video layer then.
 - **Install.** A normal `./tg install --serial=device:e3t_zv300` built the N3 bundle including
   `tw-music`, verified its SHA-256 and mode `0755`, wrote `/vendor/tw-music`, returned `/vendor`
   to read-only and restarted the receiver and modded UI. The test left the device in DJI O4 with
@@ -1870,7 +1917,7 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Music mod 0.4.0, films a phone stored lying or upside down (`film_picture.c`) | host-tested (`mods/music/test/films.test.ts`): each way it can be held, from the file to the panel. **Validated on hardware** (2026-12-26, Goggles 3, RAM session): 1920×1080 at 60/s and 3840×2160 at 30/s, both held upright, and 1920×1080 at 60/s upside down stand right in `tg dev snap`; of 300, 150 and 300 pictures in 5 s none, none and one came late, by 1 ms. The decoder shrinks 3840×2160 to 1080×608 by itself. To turn a picture costs up to 3.5 ms of one core on top of 3.5 ms |
 | Music mod in flight: Bluetooth at 2.4 GHz beside the O4 receiver, processor load beside the video, the player over the live picture, the SD card while DJI records on it, DJI's phone link after the mod used the chip | **not yet validated**; the mod's README says to try it close by first |
 | Music mod 0.2.0, films: DJI's hardware decoder through `libduml_hal.so`/`libduml_vcodec.so` (`film_decoder.c`), in a process of its own that ends with the film | **measured on hardware** (2026-12-25, one Goggles 3 01.00.1600, a test program): 1080p H.264 with B-frames 273 to 337 pictures/s, H.265 374, 10-bit H.265 347 (it comes out with 8 bits), 3840×2160 H.265 99, or 104 shrunk to 1920×1080 by the decoder; the pictures are bit for bit ffmpeg's. The smallest that gave a picture were 48×48 in H.264 and 176×144 in H.265; 160×120 in H.265 and smaller gave none and are refused. It takes at most 20 picture buffers, and they come from the 430 MB carve-out, not from the 460 MB the system runs in. Closing the decoder is not safe on this firmware, hence the process |
-| Music mod 0.2.0, films: reader (MP4, MOV, MKV), subtitles, sound, scaling, clock, film screen, list | host-tested (`mods/music/test/films.test.ts`) against ffmpeg's own reading of the same files, with 900 damaged copies in each run and 200,000 more by hand under ASan and UBSan, and with 360 random sequences of keys. **Validated on hardware** (2026-12-25 and 26, Goggles 3, RAM session, permissive, AirPods Pro connected, no aircraft): 1920×1080 at 24/s with B-frames and AAC 23.8 to 24.2 pictures/s, 31 % of one core; 1920×1080 at 60/s, 24 Mbit/s, 59.97 to 60.08/s, 44 %; 3840×1608 10-bit H.265 23.9 to 24.1/s, 23 %; 1280×534 at 24/s with MP3 sound, 32 %. The film's process took 14 to 36 MB, and 79 to 92 MB stayed available. After a film's first 5 s at most 1 picture in 120 came later than its time, by up to 4 ms. Pause, the end after ten minutes of it, jumps, the fast search, whole, wide and stretched picture, subtitles from a file, the headphones and their charge on the bar, going on where a film was left, and the end of a film, also after a pause in its last second, looked right in `tg dev snap`. A film's process that was stopped by SIGSTOP was ended after 10 s, and the list came back. **Not yet validated:** by ear, whether the sound fits the picture; headphones taken away during a film; the goggles staying on without USB power (`awake.c` logged its work); films from the internal storage; an aircraft that connects during a film |
+| Music mod 0.2.0, films: reader (MP4, MOV, MKV), subtitles, sound, scaling, clock, film screen, list | host-tested (`mods/music/test/films.test.ts`) against ffmpeg's own reading of the same files, with 900 damaged copies in each run and 200,000 more by hand under ASan and UBSan, and with 360 random sequences of keys. **Validated on hardware** (2026-12-25 and 26, Goggles 3, RAM session, permissive, AirPods Pro connected, no aircraft): 1920×1080 at 24/s with B-frames and AAC 23.8 to 24.2 pictures/s, 31 % of one core; 1920×1080 at 60/s, 24 Mbit/s, 59.97 to 60.08/s, 44 %; 3840×1608 10-bit H.265 23.9 to 24.1/s, 23 %; 1280×534 at 24/s with MP3 sound, 32 %. The film's process took 14 to 36 MB, and 79 to 92 MB stayed available. After a film's first 5 s at most 1 picture in 120 came later than its time, by up to 4 ms. Pause, the end after ten minutes of it, jumps, the fast search, whole, wide and stretched picture, subtitles from a file, the headphones and their charge on the bar, going on where a film was left, and the end of a film, also after a pause in its last second, looked right in `tg dev snap`. A film's process that was stopped by SIGSTOP was ended after 10 s, and the list came back. The installed version, started at boot, played a real film from the SD card (2026-12-26, "Tears of Steel", 1920×800 H.264 at 24/s with MP3, 12 min 14 s, Indonesian and English subtitles from files): in 21.5 s its bar went from 1:11 to 1:33, the subtitles stood in their scenes, and the owner, who watched it with AirPods Pro, found the sound good. **Not yet validated:** headphones taken away during a film; the goggles staying on without USB power (`awake.c` logged its work); films from the internal storage; an aircraft that connects during a film |
 | Settings applied through `run/reload.req` from the web app | host-tested; **not yet validated** on hardware |
 | Launch requests (`device/sdk/tg_request.h`: one file each, claimed by rename) from the console, tgd, core.link and `tg dev open`; apps the console starts after a change that needs a reload (`run/launch.after-*`, handed to the new UI once it runs) | host-tested (`device/core/menu/test`, `device/core/settings/test`, `device/core/link/test`, `device/runtime/tgd/test`); **validated on hardware** for `tg dev open pcdisplay` and the console's Apps toggles (Screen Cast, Network), in a permissive session (2026-12-07); **not yet validated** from core.link, for apps started after a reload, or under enforcing (SELinux: core.menu renames files in `run/menu/` it did not create) |
 | tinkerglass console (core.settings opened with `tg dev open core.settings`): Home with status pills and LIVE footer, Apps, Settings, a mod's setting toggled live and confirmed by `tg config` | **validated on hardware** (2026-12-07, permissive session); the setting changed back afterwards. A reload-requiring change, Logs and the physical-key route More > tinkerglass **not yet validated** |
@@ -1900,7 +1947,8 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | N3: no sleep while Analog or HDZero is open | host-tested (`mods/analog/test/n3-awake.test.ts`); DJI's idle manager held busy and given back: **validated on hardware** (2026-12-25, over USB); two minutes without USB: **not yet validated** |
 | N3: the ANALOG and HDZERO rows in Switch Aircraft | host-tested (`n3-switch-aircraft.test.ts`) and **validated on hardware** with keys over USB (2026-12-25) |
 | N3: an armed aircraft | the N3 reports none (the daemon's field is a constant zero), so HDZero stays a bench feature and Analog asks you to check |
-| N3 Music: USB-C sound path, storage list, films (decoder, video layer, MP3/AAC sound) and program lifecycle | host-tested (`mods/music/test/n3.test.ts`: contract mapping, shared canvas/video frame layout, settings file, socket handover/switch-off, film request handover, N3 source compile checks); device-tested on one N3 (`01.00.0900`, 2026-12-26): `tw-music list` found the test MP3; `usb_out` returned `-1` with no headset; the `headphone` bench output opened at 48 kHz stereo and accepted frames. Films: 640 × 360 H.264 with MP3 (16 s) and AAC (12 s) played; `tg dev snap` showed the picture and running timecode; the view mod took and returned video plane 4; AAC decoded through the N3's `libavcodec.so` and MP3 through dr_mp3. **Not yet validated:** a physical USB-C headset, audibility, A/V sync by ear, HD or 60 fps films on N3, and the N3 film menu entry. **Bluetooth is absent** on this N3 firmware (no bluetoothd, libsbc, HCI adapter or ttyBT0); no wlan0 was present for Wi-Fi |
+| N3 Music: USB-C sound path, storage list, films (decoder, video layer, MP3/AAC sound) and program lifecycle | host-tested (`mods/music/test/n3.test.ts`: contract mapping, settings file, socket handover/switch-off, film request handover, N3 source compile checks); device-tested on one N3 (`01.00.0900`, 2026-12-26): `tw-music list` found the test MP3; `usb_out` returned `-1` with no headset; the `headphone` bench output opened at 48 kHz stereo and accepted frames. Films: 640 × 360 H.264 with MP3 (16 s) and AAC (12 s) played; `tg dev snap` showed the picture and running timecode; the view mod took and returned video plane 4; AAC decoded through the N3's `libavcodec.so` and MP3 through dr_mp3. The owner opens films from the N3's menu and listens with a USB-C headset. **Not yet validated:** HD or 60 fps films and long ones on N3, A/V sync by ear, a headset plugged in or out while something plays. **Bluetooth is absent** on this N3 firmware (no bluetoothd, libsbc, HCI adapter or ttyBT0); no wlan0 was present for Wi-Fi |
+| N3: the menu, Music's cards and films laid over DJI's screen by display-hook alone, without a lock between them, and all memory given back when they close | host-tested (`mods/analog/test/n3-sheets.test.ts`, `n3-menu.test.ts`, `mods/music/test/n3.test.ts`, also under ASan and UBSan), with [the faults of the first version](#n3-analog-receiver) put back in to see that the tests notice them; **not yet validated** on hardware |
 | CLI: two goggles with the same ADB serial number on one computer | host-tested (`host/cli/test/adb.test.ts`) |
 | HDZero: frames decoded in strips while they arrive, on the CPU and DSP engines | host-tested (`mods/hdzero/test/strips_test.c`, `scale_test.c`); CPU engine **validated on hardware** in Narrow (2026-12-24, one 540p60 camera); Wide and the DSP engine: **not yet validated** |
 | HDZero: each symbol levelled, a shorter channel average, symbols between the picture's told apart in fades, a gain that follows a take-off | host-tested (`mods/hdzero/test/strength_test.c`, `pilots_test.c`, `agc_test.c`) and [in simulation](#hdzero-cpu-reception-an-aircraft-in-flight); with a camera on the air: **not yet validated** |

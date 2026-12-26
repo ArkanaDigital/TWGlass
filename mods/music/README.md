@@ -8,11 +8,14 @@ Status: beta, Goggles 3 with 01.00.1600. Tried on the bench with one pair of gog
 **not flown with yet**, and no other make tried. What was measured and what is still open is in
 [docs/safety.md](../../docs/safety.md#validated-vs-not-yet-validated).
 
-On Goggles N3 (`01.00.0900`) the same program and film code run as `/vendor/tw-music`, started by
-the N3 bundle with a companion view mod for the N3's UI/video layers; the N3 has no Bluetooth
-daemon or adapter, so only the USB-C output is being brought up there. Films play from local
-storage with MP3 or AAC sound (the N3 has no `libAACdec.so`; AAC uses its system `libavcodec.so`).
-See [safety](../../docs/safety.md#n3-analog-receiver).
+On Goggles N3 (`01.00.0900`) the same program runs as `/vendor/tw-music`, part of the N3 bundle: the player, the
+songs and the films from the goggles' own storage, with the keys and the choices below. What differs there:
+
+- Headphones go into the USB-C socket. The N3 has neither Bluetooth nor Wi-Fi, so films from a phone are missing as well.
+- **Music**, **Songs** and **Movies** are rows of the TWGlass menu (stick left on the home screen, then Mods).
+- Its screens lie over DJI's through the N3's display-hook, and a film's pictures on the display's video layer below
+  them ([music_view.c](n3/music_view.c), [ui_n3.c](n3/ui_n3.c)). How that behaves on the goggles is
+  [not looked at yet](../../docs/safety.md#n3-analog-receiver); the version before it left traces and could stop.
 
 ## Music
 
