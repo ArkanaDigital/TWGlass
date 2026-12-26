@@ -1641,10 +1641,15 @@ ran.
   libraries loaded and `mdc_connect` / `mdc_service_get_channel` succeeded; there was no
   SELinux denial. `tg screencast --n3 --serve` left the bridge and forward running for an
   external receiver; `tg screencast --n3 --stop` stopped it and removed the forward.
-- **No frames without an aircraft.** The PC ended with `no frame within 4 s`; the liveview
-  source opened but no access unit arrived with no aircraft linked. **Not yet validated:**
-  liveview video + OSD with an aircraft, the `ark-goggles` receiver, and the NV12 camera
-  source (`--source=drone`).
+- **No frames without an aircraft.** The PC ended with `no frame within 4 s`. On Goggles 3
+  the liveview pipeline encodes the idle screen continuously; on the N3
+  `app_liveview_pipe.json` (`zv900_liveview_lcdc_chn` → encoder → `zv900_app_liveview_chn`)
+  is only started when `dji_sys`'s `app_liveview_sm_controller` turns on (an aircraft link /
+  DJI Fly or equivalent), so subscribing succeeds while no access units arrive. The factory
+  props `test.applv.enable` / `test.applv.func.on` made `dji_sys` open its own receiver
+  (`mdc create receiver succeed`) but brought no frames to the bridge; both were set back to 0.
+  **Not yet validated:** liveview video + OSD with an aircraft or an active liveview state,
+  the `ark-goggles` receiver, and the NV12 camera source (`--source=drone`).
 - **Writes.** Only `/vendor/tw-screencast` (flat `vendor_file`) and state/scripts/log under
   `/data/local/tmp/tw-screencast/` (`go.sh`, `stop.sh`, `sc.conf`, `run/`) were written;
   `/vendor` was read-only again and the installed SHA-256 matched the staged binary.
