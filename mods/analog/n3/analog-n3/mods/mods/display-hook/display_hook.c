@@ -31,6 +31,7 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <time.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -94,10 +95,6 @@ static volatile unsigned long g_stock_pushes, g_stock_front_hits;
 static int g_flip_on_screen;
 static void (*g_pre_push)(void);
 static void (*g_sdr_pre_push)(void);
-static void (*g_music_pre_push)(void);
-static void (*g_pre_draw)(uint32_t *surf);
-static void (*g_music_pre_draw)(uint32_t *surf);
-static int g_pre_push_fresh;   /* 1: a newly drawn stock frame is being pushed, 0: an existing buffer is swapped in */
 static pthread_mutex_t g_push_mtx = PTHREAD_MUTEX_INITIALIZER;
 static void *g_last_handle;
 static int g_last_plane;
@@ -235,6 +232,7 @@ static int dh_scan_maps_locked(void)
     if (g_active_surf >= g_nsurf) g_active_surf = 0;
     return g_nsurf;
 }
+#endif
 
 /* Map the HAL frame_buf passed to duss_hal_display_push_frame directly to its exact
  * single 1920x1080 mapped DMA-BUF surface pointer via dmabuf inode match (cached O(1)
@@ -252,6 +250,7 @@ static void dh_resolve_active_surface_locked(void *frame_buf)
     /* Unknown until resolved: a stale pointer would make pre-push paint the other buffer
      * and push this one unpainted. NULL makes sdr-view paint every surface instead. */
     __atomic_store_n(&g_active_vaddr, NULL, __ATOMIC_RELEASE);
+#ifndef ODJI_DISPLAY_HOOK_TEST
     if (!g_mem_get_size)
         g_mem_get_size = (dh_mem_get_size_fn)dlsym(RTLD_DEFAULT, "duss_hal_mem_get_size");
     if (!g_mem_get_fd)
@@ -289,8 +288,8 @@ static void dh_resolve_active_surface_locked(void *frame_buf)
             }
         }
     }
-}
 #endif
+}
 
 /* Pick the surface that changed since last grab (handles double-buffered UI cleanly). */
 #ifndef ODJI_DISPLAY_HOOK_TEST
@@ -345,30 +344,6 @@ void odji_display_hook_set_sdr_pre_push(void (*cb)(void))
 }
 
 __attribute__((visibility("default")))
-void odji_display_hook_set_music_pre_push(void (*cb)(void))
-{
-    g_music_pre_push = cb;
-}
-
-__attribute__((visibility("default")))
-void odji_display_hook_set_pre_draw(void (*cb)(uint32_t *surf))
-{
-    g_pre_draw = cb;
-}
-
-__attribute__((visibility("default")))
-void odji_display_hook_set_music_pre_draw(void (*cb)(uint32_t *surf))
-{
-    g_music_pre_draw = cb;
-}
-
-__attribute__((visibility("default")))
-int odji_display_hook_pre_push_fresh(void)
-{
-    return g_pre_push_fresh;
-}
-
-__attribute__((visibility("default")))
 uint32_t *odji_display_hook_get_active_surface(void)
 {
     return __atomic_load_n(&g_active_vaddr, __ATOMIC_ACQUIRE);
@@ -381,6 +356,151 @@ int dh_forward(dh_push_fn real, void *h, int plane, void *buf,
     if (count) (*count)++;
     if (!real) return 0;
     return real(h, plane, buf);
+}
+
+/* ---- Sheets over the stock UI (api.h), all under g_push_mtx ---------------
+ *
+ * DJI's UI draws only what has changed into the buffer it showed before the last one. So it must
+ * find its own pixels there, and what lies below a sheet is saved only while no sheet covers it. */
+typedef struct {
+    uint32_t *fb;                               /* the buffer; NULL: this entry is free */
+    uint32_t *px;                               /* its own pixels, where sheets cover them: */
+    uint16_t  x0[DH_FRAME_H], x1[DH_FRAME_H];
+} dh_below_t;
+static dh_below_t   g_below[4];
+static odji_sheet_t g_sheets[ODJI_SHEETS];
+
+static int dh_sheets_on(void)
+{
+    int on = 0;
+    for (int i = 0; i < ODJI_SHEETS; i++) on |= g_sheets[i].row != NULL;
+    return on;
+}
+
+static int dh_covered_locked(void)
+{
+    int all = 0;
+    for (int i = 0; i < ODJI_SHEETS; i++) all |= g_sheets[i].row && g_sheets[i].w == DH_FRAME_W && g_sheets[i].h == DH_FRAME_H;
+    return all;
+}
+
+static dh_below_t *dh_below_locked(uint32_t *fb, int make)
+{
+    dh_below_t *spare = NULL;
+    for (size_t i = 0; fb && i < sizeof g_below / sizeof g_below[0]; i++) {
+        if (g_below[i].fb == fb) return &g_below[i];
+        if (!g_below[i].fb) spare = &g_below[i];
+    }
+    if (!make || !spare) return NULL;
+    void *px = mmap(NULL, DH_FRAME_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (px == MAP_FAILED) return NULL;
+    spare->px = px;
+    spare->fb = fb;
+    return spare;
+}
+
+/* A row of the buffer on display is written once, finished: anything else would be seen. */
+static void dh_row_locked(dh_below_t *b, int y)
+{
+    uint32_t line[DH_FRAME_W], *fb = b->fb + (size_t)y * DH_FRAME_W, *own = b->px + (size_t)y * DH_FRAME_W;
+    const int s0 = b->x0[y], s1 = b->x1[y];
+    int x0 = s0 < s1 ? s0 : DH_FRAME_W, x1 = s0 < s1 ? s1 : 0, on = 0;
+    for (int i = 0; i < ODJI_SHEETS; i++) {
+        const odji_sheet_t *s = &g_sheets[i];
+        if (!s->row || y < s->y || y >= s->y + s->h) continue;
+        if (s->x < x0) x0 = s->x;
+        if (s->x + s->w > x1) x1 = s->x + s->w;
+        on = 1;
+    }
+    if (x0 >= x1) return;
+    if (s0 >= s1) memcpy(own + x0, fb + x0, (size_t)(x1 - x0) * 4u);
+    else {
+        memcpy(own + x0, fb + x0, (size_t)(s0 - x0) * 4u);
+        memcpy(own + s1, fb + s1, (size_t)(x1 - s1) * 4u);
+    }
+    memcpy(line + x0, own + x0, (size_t)(x1 - x0) * 4u);
+    for (int i = 0; i < ODJI_SHEETS; i++)
+        if (g_sheets[i].row && y >= g_sheets[i].y && y < g_sheets[i].y + g_sheets[i].h) g_sheets[i].row(line, y);
+    memcpy(fb + x0, line + x0, (size_t)(x1 - x0) * 4u);
+    b->x0[y] = (uint16_t)(on ? x0 : 0);
+    b->x1[y] = (uint16_t)(on ? x1 : 0);
+}
+
+static void dh_dress_locked(uint32_t *fb, const uint8_t *changed)
+{
+    dh_below_t *b = dh_below_locked(fb, dh_sheets_on());
+    for (int y = 0; b && y < DH_FRAME_H; y++)
+        if (!changed || changed[y]) dh_row_locked(b, y);
+}
+
+/* For whoever draws into this buffer next. */
+static void dh_bare_locked(uint32_t *fb)
+{
+    dh_below_t *b = dh_below_locked(fb, 0);
+    for (int y = 0; b && y < DH_FRAME_H; y++) {
+        const size_t at = (size_t)y * DH_FRAME_W + b->x0[y];
+        if (b->x0[y] < b->x1[y]) memcpy(fb + at, b->px + at, (size_t)(b->x1[y] - b->x0[y]) * 4u);
+        b->x0[y] = b->x1[y] = 0;
+    }
+}
+
+/* These buffers are cached. DJI's UI writes its drawing back to memory before it pushes a buffer
+ * (ds_send_gfx_buffer, the same flags), but we paint after that: without this the display shows
+ * short dashes of what was there before, most of them where a sheet moves. */
+#define DH_MEM_TO_DISPLAY 0x16u
+static int (*g_mem_sync)(void *mem, uint32_t flags);
+static void dh_write_back_locked(void *frame_buf)
+{
+    if (!g_mem_sync) g_mem_sync = (int (*)(void *, uint32_t))dlsym(RTLD_DEFAULT, "duss_hal_mem_sync");
+    for (int k = 0; g_mem_sync && k < g_buf_map_cnt; k++)
+        if (g_buf_map[k].frame_buf == frame_buf) g_mem_sync(*(void **)((char *)frame_buf + 0x20), DH_MEM_TO_DISPLAY);
+}
+
+/* What the add-ons have to add to a buffer of DJI's UI before it goes to the display. */
+static void dh_finish_locked(void *frame_buf)
+{
+    uint32_t *fb = __atomic_load_n(&g_active_vaddr, __ATOMIC_ACQUIRE);
+    dh_bare_locked(fb);
+    if (g_pre_push) g_pre_push();
+    if (g_sdr_pre_push) g_sdr_pre_push();
+    dh_dress_locked(fb, NULL);
+    dh_write_back_locked(frame_buf);
+}
+
+/* The buffer on display, once more. */
+static int dh_push_again_locked(void)
+{
+    if (!g_real)
+        g_real = (dh_push_fn)dlsym(RTLD_NEXT, "duss_hal_display_push_frame");
+    if (!g_have_args || !g_real) return -1;
+    dh_write_back_locked(g_last_buf);
+    dh_mirror_capture_locked(DH_FLAG_LIVE_PUSH);
+    g_pushes++;
+    g_flip_gen++;
+    return g_real(g_last_handle, g_last_plane, g_last_buf);
+}
+
+__attribute__((visibility("default")))
+int odji_display_hook_sheet(int which, const odji_sheet_t *sheet, const uint8_t *changed)
+{
+    const odji_sheet_t now = sheet ? *sheet : (odji_sheet_t){ 0 };
+    if (which < 0 || which >= ODJI_SHEETS || now.x < 0 || now.y < 0 || now.w < 0 || now.h < 0 ||
+        now.x + now.w > DH_FRAME_W || now.y + now.h > DH_FRAME_H) return -1;
+    pthread_mutex_lock(&g_push_mtx);
+    const odji_sheet_t was = g_sheets[which];
+    const int same = was.x == now.x && was.y == now.y && was.w == now.w && was.h == now.h && was.row == now.row;
+    g_sheets[which] = now;
+    dh_dress_locked(__atomic_load_n(&g_active_vaddr, __ATOMIC_ACQUIRE), same ? changed : NULL);
+    for (size_t i = 0; !dh_sheets_on() && i < sizeof g_below / sizeof g_below[0]; i++) {
+        if (!g_below[i].fb) continue;
+        dh_bare_locked(g_below[i].fb);
+        munmap(g_below[i].px, DH_FRAME_BYTES);
+        g_below[i].fb = NULL;
+    }
+    const int rc = dh_push_again_locked();
+    pthread_mutex_unlock(&g_push_mtx);
+    if (rc == 0) odji_health_frame();
+    return rc;
 }
 
 __attribute__((visibility("default")))
@@ -400,15 +520,9 @@ int duss_hal_display_push_frame(void *display_handle, int plane_id,
         g_last_plane = plane_id;
         g_last_buf = frame_buf;
         g_have_args = 1;
-#ifndef ODJI_DISPLAY_HOOK_TEST
         dh_resolve_active_surface_locked(frame_buf);
-#endif
     }
-    g_pre_push_fresh = 1;
-    if (g_pre_push) g_pre_push();
-    if (g_sdr_pre_push) g_sdr_pre_push();
-    if (g_music_pre_push) g_music_pre_push();
-    g_pre_push_fresh = 0;
+    dh_finish_locked(frame_buf);
     dh_mirror_capture_locked(DH_FLAG_LIVE_PUSH);
     g_flip_gen++;
     int rc = dh_forward(g_real, display_handle, plane_id, frame_buf, &g_pushes);
@@ -421,16 +535,7 @@ __attribute__((visibility("default")))
 int odji_display_hook_repush(void)
 {
     pthread_mutex_lock(&g_push_mtx);
-    if (!g_real)
-        g_real = (dh_push_fn)dlsym(RTLD_NEXT, "duss_hal_display_push_frame");
-    if (!g_have_args || !g_real) {
-        pthread_mutex_unlock(&g_push_mtx);
-        return -1;
-    }
-    dh_mirror_capture_locked(DH_FLAG_LIVE_PUSH);
-    g_pushes++;
-    g_flip_gen++;
-    int rc = g_real(g_last_handle, g_last_plane, g_last_buf);
+    int rc = dh_push_again_locked();
     pthread_mutex_unlock(&g_push_mtx);
     if (rc == 0) odji_health_frame();
     return rc;
@@ -440,17 +545,10 @@ __attribute__((visibility("default")))
 int odji_display_hook_push_sync(void (*blit_cb)(void *ctx), void *ctx)
 {
     pthread_mutex_lock(&g_push_mtx);
+    for (size_t i = 0; i < sizeof g_below / sizeof g_below[0]; i++) dh_bare_locked(g_below[i].fb);
     if (blit_cb) blit_cb(ctx);
-    if (!g_real)
-        g_real = (dh_push_fn)dlsym(RTLD_NEXT, "duss_hal_display_push_frame");
-    if (!g_have_args || !g_real) {
-        pthread_mutex_unlock(&g_push_mtx);
-        return -1;
-    }
-    dh_mirror_capture_locked(DH_FLAG_LIVE_PUSH);
-    g_pushes++;
-    g_flip_gen++;
-    int rc = g_real(g_last_handle, g_last_plane, g_last_buf);
+    dh_dress_locked(__atomic_load_n(&g_active_vaddr, __ATOMIC_ACQUIRE), NULL);
+    int rc = dh_push_again_locked();
     pthread_mutex_unlock(&g_push_mtx);
     if (rc == 0) odji_health_frame();
     return rc;
@@ -513,6 +611,7 @@ int odji_display_hook_stage_back(void (*cb)(uint32_t *dst_surf, uint32_t flip_ge
         pthread_mutex_unlock(&g_push_mtx);
         return -1;
     }
+    dh_bare_locked(dst_va);
     if (cb) cb(dst_va, g_flip_gen, ctx);
     pthread_mutex_unlock(&g_push_mtx);
     return 0;
@@ -538,7 +637,10 @@ int odji_display_hook_push_flip(void (*blit_cb)(uint32_t *dst_surf, int is_backb
     void *push_buf = NULL;
     int dst_idx = 0, is_back = 0;
     uint32_t *dst_va = dh_pick_back_locked(now, &push_buf, &dst_idx, &is_back);
+    dh_bare_locked(dst_va);
     if (blit_cb) blit_cb(dst_va, is_back, ctx);
+    dh_dress_locked(dst_va, NULL);
+    dh_write_back_locked(push_buf);
     if (is_back) {
         uint64_t refresh_us = __atomic_load_n(&g_analog_is_ntsc, __ATOMIC_RELAXED) ? 17000ULL : 10500ULL;
         if (g_switch_us && now - g_switch_us < refresh_us) g_fast_flips++;
@@ -622,10 +724,11 @@ static void dh_ew_begin(const void *ew_fb)
             if ((const void *)g_buf_map[k].vaddr == ew_fb) t = k;
             else if (g_buf_map[k].vaddr) o = k;
         }
-        /* Nobody sees what EW draws under running video. But each draw costs it 36 ms on a core
-         * (N3, 2026-12-25: ten a second) and takes the video's back buffer for longer than that. */
+        /* Nobody sees what EW draws under running video or a sheet over all of it. But each draw
+         * costs it 36 ms on a core (N3, 2026-12-25: ten a second) and takes the video's back buffer
+         * for longer than that. */
         uint64_t now = dh_now_us();
-        if (t < 0 || now - g_flip_us >= DH_EW_HOLD_US || now - g_ew_begin_us >= DH_EW_COVERED_US) break;
+        if (t < 0 || (now - g_flip_us >= DH_EW_HOLD_US && !dh_covered_locked()) || now - g_ew_begin_us >= DH_EW_COVERED_US) break;
         pthread_mutex_unlock(&g_push_mtx);
         usleep(8000);
         pthread_mutex_lock(&g_push_mtx);
@@ -646,7 +749,7 @@ static void dh_ew_begin(const void *ew_fb)
         uint64_t now = dh_now_us();
         /* Our pushes moved the screen (or keep doing so): EW's free-queue handshake can't
          * be trusted. Pure stock operation is left alone. */
-        int ours = g_flip_on_screen || now - g_flip_us < DH_EW_VIDEO_LIVE_US;
+        int ours = g_flip_on_screen || dh_sheets_on() || now - g_flip_us < DH_EW_VIDEO_LIVE_US;
         if (!ours) break;
         if (now - t0 >= DH_EW_MAX_WAIT_US) {
             g_ew_late++;
@@ -658,11 +761,7 @@ static void dh_ew_begin(const void *ew_fb)
             dh_buf_map_t *b = &g_buf_map[o];
             g_active_surf = b->surf_idx;
             __atomic_store_n(&g_active_vaddr, b->vaddr, __ATOMIC_RELEASE);
-            g_pre_push_fresh = 0;
-            if (g_pre_push) g_pre_push();
-            if (g_sdr_pre_push) g_sdr_pre_push();
-            if (g_music_pre_push) g_music_pre_push();
-            g_pre_push_fresh = 0;
+            dh_finish_locked(b->frame_buf);
             g_last_buf = b->frame_buf;
             g_flip_on_screen = 1;
             g_switch_us = dh_now_us();
@@ -681,9 +780,7 @@ static void dh_ew_begin(const void *ew_fb)
         pthread_mutex_lock(&g_push_mtx);
     }
     if (waited) g_ew_waits++;
-    uint32_t *target_va = g_buf_map[t].vaddr;
-    if (g_pre_draw) g_pre_draw(target_va);
-    if (g_music_pre_draw) g_music_pre_draw(target_va);
+    dh_bare_locked(g_buf_map[t].vaddr);
     pthread_mutex_unlock(&g_push_mtx);
 }
 

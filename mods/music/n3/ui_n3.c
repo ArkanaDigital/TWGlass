@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* N3 platform part of tg_ui for the Music program: the same font atlases and drawing code as
- * Goggles 3, with the canvas in a RAM file that mod_music_view shows, and buttons read straight
- * from the goggles' input devices while input-guard holds the stock UI back. */
+ * Goggles 3, with its finished rows in a RAM file that mod_music_view shows, and buttons read
+ * straight from the goggles' input devices while input-guard holds the stock UI back. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
@@ -9,6 +9,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -86,51 +87,98 @@ static int ensure_fonts(void) {
            put_font("mono.tgf", n3f_mono, (size_t)(n3f_mono_end - n3f_mono)) ? -1 : 0;
 }
 
-/* ---- shared files ------------------------------------------------------------------------------- */
+/* ---- the screen that mod_music_view shows ------------------------------------------------------- */
 
-static music_ui_shm *g_ui_map;
-static int g_ui_fd = -1;
-static music_video_shm *g_vid_map;
-static int g_vid_fd = -1;
+#define CANVAS_BYTES ((size_t)TG_UI_W * TG_UI_H * 4)
+#define ANSWERS_MS 2000     /* the view, on a film */
+#define TAKES_MS 40         /* the view, a picture */
+#define OPENING TG_N3_UI_SHM ".new"
+#ifndef LIVE_FILES
+#define LIVE_FILES "/tmp/odji-sdr-shm.bin", "/tmp/odji-sdr-canvas.bin"      /* there while sdr-view shows analog or HDZero */
+#endif
 
-static void *map_file(const char *path, size_t size, int *out_fd) {
-    const int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-    if (fd < 0) return NULL;
-    struct stat st;
-    if (fstat(fd, &st) < 0 || ((size_t)st.st_size < size && ftruncate(fd, (off_t)size) < 0)) { close(fd); return NULL; }
-    void *m = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (m == MAP_FAILED) { close(fd); return NULL; }
-    *out_fd = fd;
-    return m;
-}
+static music_shm *g_shm;    /* of the screen that is open */
+static int g_fd = -1;
+static ino_t g_ino;
+static int g_top, g_bottom; /* the rows over a film's picture */
 
-static void unmap_files(void) {
-    if (g_ui_map) { munmap(g_ui_map, sizeof *g_ui_map); g_ui_map = NULL; }
-    if (g_ui_fd >= 0) { close(g_ui_fd); g_ui_fd = -1; }
-    if (g_vid_map) { munmap(g_vid_map, sizeof *g_vid_map); g_vid_map = NULL; }
-    if (g_vid_fd >= 0) { close(g_vid_fd); g_vid_fd = -1; }
-}
-
-static int map_shm(void) {
-    if (!g_ui_map) {
-        g_ui_map = map_file(TG_N3_UI_SHM, sizeof *g_ui_map, &g_ui_fd);
-        if (!g_ui_map) return -1;
-        if (g_ui_map->magic != MUSIC_UI_MAGIC || g_ui_map->version != MUSIC_SHM_VERSION) {
-            memset(g_ui_map, 0, sizeof *g_ui_map);
-            g_ui_map->magic = MUSIC_UI_MAGIC;
-            g_ui_map->version = MUSIC_SHM_VERSION;
-        }
-    }
-    if (!g_vid_map) {
-        g_vid_map = map_file(TG_N3_VIDEO_SHM, sizeof *g_vid_map, &g_vid_fd);
-        if (!g_vid_map) return -1;
-        if (g_vid_map->magic != MUSIC_VIDEO_MAGIC || g_vid_map->version != MUSIC_SHM_VERSION) {
-            memset(g_vid_map, 0, sizeof *g_vid_map);
-            g_vid_map->magic = MUSIC_VIDEO_MAGIC;
-            g_vid_map->version = MUSIC_SHM_VERSION;
-        }
-    }
+/* A film covers the whole screen and has the layer that this needs. */
+static int live_video(void) {
+    static const char *const files[] = { LIVE_FILES };
+    for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) if (!access(files[i], F_OK)) return 1;
     return 0;
+}
+
+/* Takes the memory first: writing to a RAM disk that is full would end the program. */
+static int room(const void *at, size_t n) {
+    return fallocate(g_fd, 0, (const char *)at - (const char *)g_shm, (off_t)n);
+}
+
+static void close_shm(void) {
+    struct stat st;
+    if (g_shm) {
+        music_set(&g_shm->closed, 1);
+        music_wake(&g_shm->changes);
+        if (!stat(TG_N3_UI_SHM, &st) && st.st_ino == g_ino) unlink(TG_N3_UI_SHM);
+        munmap(g_shm, sizeof *g_shm);
+    }
+    if (g_fd >= 0) close(g_fd);
+    g_shm = NULL;
+    g_fd = -1;
+}
+
+/* A new file for each screen, complete before it gets its name. Its memory goes back with the screen. */
+static int open_shm(int film, int x, int y, int w, int h) {
+    struct stat st;
+    g_fd = open(OPENING, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (g_fd < 0) return -1;
+    void *m = ftruncate(g_fd, sizeof *g_shm) || fstat(g_fd, &st) ? MAP_FAILED :
+              mmap(NULL, sizeof *g_shm, PROT_READ | PROT_WRITE, MAP_SHARED, g_fd, 0);
+    if (m != MAP_FAILED) {
+        g_shm = m;
+        g_ino = st.st_ino;
+        g_top = g_bottom = 0;
+        if (!room(g_shm, offsetof(music_shm, canvas)) && (!film || !room(g_shm->pixels, sizeof g_shm->pixels))) {
+            g_shm->magic = MUSIC_UI_MAGIC;
+            g_shm->version = MUSIC_SHM_VERSION;
+            g_shm->owner = getpid();
+            g_shm->film = (uint32_t)film;
+            g_shm->x = x; g_shm->y = y; g_shm->w = w; g_shm->h = h;
+            if (!rename(OPENING, TG_N3_UI_SHM)) return 0;
+        }
+    }
+    unlink(OPENING);
+    close_shm();
+    return -1;
+}
+
+/* A film's pictures need a layer of the display that live video may have. The view knows. */
+static int view_agrees(void) {
+    const int64_t end = tgc_mono_ms() + ANSWERS_MS;
+    for (;;) {
+        const uint32_t seen = music_get(&g_shm->answers), state = music_get(&g_shm->state);
+        const int64_t left = end - tgc_mono_ms();
+        if (state != MUSIC_ASKED || left <= 0) return state == MUSIC_SHOWN;
+        music_wait(&g_shm->answers, seen, (int)left);
+    }
+}
+
+/* Hands over which of the canvas' rows from..to have changed. Outside top..bottom they are clear.
+ * The view reads them at any time, so nothing half drawn may be seen there. */
+static int hand_over(const tg_ui *ui, int from, int to, int top, int bottom) {
+    static const uint32_t clear[TG_UI_W];
+    const size_t n = (size_t)g_shm->w * 4;
+    int any = 0;
+    for (int y = from; y < to; y++) {
+        const uint32_t *src = y < top || y >= bottom ? clear : ui->px + (size_t)y * TG_UI_W + g_shm->x;
+        uint32_t *dst = g_shm->canvas + (size_t)(y - g_shm->y) * (size_t)g_shm->w;
+        if (g_shm->row[y] ? !memcmp(dst, src, n) : !src[0] && !memcmp(src, src + 1, n - 4)) continue;
+        if (!g_shm->row[y] && room(dst, n)) continue;
+        memcpy(dst, src, n);
+        music_set(&g_shm->row[y], g_shm->changes + 1);
+        any = 1;
+    }
+    return any;
 }
 
 static void flag_on(void) {
@@ -176,6 +224,7 @@ int tg_ui_key(tg_ui *ui, int timeout_ms) {
     while (!g_stop) {
         const int64_t now = tgc_mono_ms();
         if (ui->back_down_ms && now - ui->back_down_ms >= 1500) { ui->back_down_ms = 0; return TG_UI_EXIT; }
+        if (!ui->popup && live_video()) return TG_UI_EXIT;
         if (end >= 0 && now >= end) return TG_UI_NONE;
         for (int i = 0; i < 2; i++) key_open_one(ui, i);
         struct pollfd pf[2] = { { ui->key_fd[0], POLLIN, 0 }, { ui->key_fd[1], POLLIN, 0 } };
@@ -213,101 +262,87 @@ void tg_ui_key_sound(tg_ui *ui, int k) { (void)ui; (void)k; }
 
 /* ---- open, present, close ----------------------------------------------------------------------- */
 
-static tg_ui *open_at(const char *app, int mode, int x, int y, int w, int h) {
-    tg_ui *ui = calloc(1, sizeof *ui);
+static tg_ui *open_at(const char *app, int film, int x, int y, int w, int h) {
+    tg_ui *ui = film && live_video() ? NULL : calloc(1, sizeof *ui);
     if (!ui) return NULL;
     ui->key_fd[0] = ui->key_fd[1] = -1;
     ui->lease_fd = ui->sound_fd = ui->popup_fd = ui->popup_lock = -1;
     snprintf(ui->app, sizeof ui->app, "%s", app ? app : "music");
     ui->pop_x = x; ui->pop_y = y; ui->pop_w = w; ui->pop_h = h;
-    ui->popup = mode == 1;          /* draw.c uses the opening rect for a popup; films cover the screen */
+    ui->popup = !film;              /* draw.c uses the opening rect for a popup; films cover the screen */
     ui->opened_ms = tgc_mono_ms();
     signal(SIGTERM, on_stop);
     signal(SIGINT, on_stop);
     signal(SIGHUP, SIG_IGN);
     if (ensure_fonts() < 0 || ui_fonts_load(ui, TG_N3_FONTS) < 0) { free(ui); return NULL; }
-    if (map_shm() < 0) { ui_fonts_free(ui); free(ui); return NULL; }
-    ui->px = g_ui_map->canvas;
-    memset(ui->px, 0, (size_t)TG_UI_W * TG_UI_H * 4);
-    g_ui_map->x = x; g_ui_map->y = y; g_ui_map->w = w; g_ui_map->h = h;
-    g_ui_map->ovl_top = g_ui_map->ovl_bottom = 0;
-    g_ui_map->film = 0;
-    g_ui_map->active = (uint32_t)mode;
-    __atomic_thread_fence(__ATOMIC_RELEASE);
-    __atomic_fetch_add(&g_ui_map->seq, 1, __ATOMIC_RELEASE);
+    /* What is drawn here is handed over when it is finished. Only the rows that are drawn take memory. */
+    ui->px = mmap(NULL, CANVAS_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (ui->px == MAP_FAILED || open_shm(film, x, y, w, h) < 0) {
+        ui_log(ui, 'E', "no memory for the screen");
+        if (ui->px != MAP_FAILED) munmap(ui->px, CANVAS_BYTES);
+        ui_fonts_free(ui);
+        free(ui);
+        return NULL;
+    }
     flag_on();
     keys_open(ui);
-    ui_log(ui, 'I', "opened %s, mode %d at %d,%d %dx%d", ui->app, mode, x, y, w, h);
+    if (film && !view_agrees()) {
+        ui_log(ui, 'W', "%s", music_get(&g_shm->state) == MUSIC_REFUSED ? "live video has the screen" : "the view does not answer");
+        tg_ui_close(ui);
+        return NULL;
+    }
+    ui_log(ui, 'I', "opened %s, %s at %d,%d %dx%d", ui->app, film ? "a film" : "a card", x, y, w, h);
     return ui;
 }
 
-tg_ui *tg_ui_open(const char *app) {
-    tg_ui *ui = open_at(app, 2, 0, 0, TG_UI_W, TG_UI_H);
-    if (ui) ui->popup = 0;
-    return ui;
-}
+tg_ui *tg_ui_open(const char *app) { return open_at(app, 1, 0, 0, TG_UI_W, TG_UI_H); }
 
 tg_ui *tg_ui_open_popup_at(const char *app, int x, int y, int w, int h) {
     if (w <= 0 || h <= 0 || x < 0 || y < 0 || x > TG_UI_W - w || y > TG_UI_H - h) return NULL;
-    return open_at(app, 1, x, y, w, h);
+    return open_at(app, 0, x, y, w, h);
 }
 
 int tg_ui_present(tg_ui *ui) {
-    (void)ui;
-    if (!g_ui_map || !g_ui_map->active) return -1;
-    __atomic_thread_fence(__ATOMIC_RELEASE);
-    __atomic_fetch_add(&g_ui_map->seq, 1, __ATOMIC_RELEASE);
+    if (!g_shm) return -1;
+    const int top = g_shm->y, bottom = top + g_shm->h;
+    if (hand_over(ui, top, bottom, top, bottom)) music_wake(&g_shm->changes);
     return 0;
 }
 
-/* video frame rows for mod_music_view's video layer; canvas overlay rows are top..bottom */
+/* The picture has a layer of its own here: without `draw` it stays as it is. */
 int tg_ui_present_over(tg_ui *ui, tg_ui_picture draw, void *user, int top, int bottom, int64_t at) {
-    if (!g_ui_map || !g_vid_map || !ui) return -1;
+    if (!g_shm) return -1;
     if (top < 0) top = 0;
     if (bottom > TG_UI_H) bottom = TG_UI_H;
-    g_ui_map->ovl_top = (uint32_t)top;
-    g_ui_map->ovl_bottom = (uint32_t)bottom;
-    g_ui_map->film = 1;
+    if (bottom <= top) top = bottom = g_top;
     if (draw) {
-        uint8_t *luma = g_vid_map->data, *chroma = luma + MUSIC_STRIDE * MUSIC_PANEL_H;
-        draw(user, 0, MUSIC_PANEL_H, luma, chroma, MUSIC_STRIDE);
+        /* The last one is still being copied. A view that is late gets a torn picture, the film goes on. */
+        const int64_t end = tgc_mono_ms() + TAKES_MS;
+        for (;;) {
+            const uint32_t seen = music_get(&g_shm->answers);
+            const int64_t left = end - tgc_mono_ms();
+            if (music_get(&g_shm->taken) == g_shm->picture || left <= 0) break;
+            music_wait(&g_shm->answers, seen, (int)left);
+        }
+        draw(user, 0, MUSIC_PANEL_H, g_shm->pixels, g_shm->pixels + MUSIC_STRIDE * MUSIC_PANEL_H, MUSIC_STRIDE);
+        const int64_t wait = at - tgc_mono_ms();
+        if (wait > 0) usleep((useconds_t)wait * 1000);
+        music_set(&g_shm->picture, g_shm->picture + 1);
     }
-    g_vid_map->width = MUSIC_PANEL_W;
-    g_vid_map->height = MUSIC_PANEL_H;
-    g_vid_map->stride = MUSIC_STRIDE;
-    g_vid_map->active = 1;
-    __atomic_thread_fence(__ATOMIC_RELEASE);
-    __atomic_fetch_add(&g_vid_map->seq, 1, __ATOMIC_RELEASE);
-    const int64_t wait = at - tgc_mono_ms();
-    if (wait > 0) usleep((useconds_t)wait * 1000);
+    const int any = hand_over(ui, top < g_top ? top : g_top, bottom > g_bottom ? bottom : g_bottom, top, bottom);
+    g_top = top;
+    g_bottom = bottom;
+    if (draw || any) music_wake(&g_shm->changes);
     return 0;
-}
-
-/* film.c asks for this when the canvas changed, so the overlay is repainted without a video push */
-void tg_ui_overlay_changed(tg_ui *ui) {
-    (void)ui;
-    if (!g_ui_map) return;
-    __atomic_thread_fence(__ATOMIC_RELEASE);
-    __atomic_fetch_add(&g_ui_map->seq, 1, __ATOMIC_RELEASE);
 }
 
 void tg_ui_close(tg_ui *ui) {
     if (!ui) return;
-    if (g_ui_map) {
-        g_ui_map->active = 0;
-        g_ui_map->film = 0;
-        __atomic_thread_fence(__ATOMIC_RELEASE);
-        __atomic_fetch_add(&g_ui_map->seq, 1, __ATOMIC_RELEASE);
-    }
-    if (g_vid_map) {
-        g_vid_map->active = 0;
-        __atomic_thread_fence(__ATOMIC_RELEASE);
-        __atomic_fetch_add(&g_vid_map->seq, 1, __ATOMIC_RELEASE);
-    }
-    flag_off();
+    flag_off();                     /* first: the view takes it away for a dead program only while a screen is open */
+    close_shm();
     keys_close(ui);
     ui_log(ui, 'I', "closed");
     ui_fonts_free(ui);
-    unmap_files();
+    munmap(ui->px, CANVAS_BYTES);
     free(ui);
 }

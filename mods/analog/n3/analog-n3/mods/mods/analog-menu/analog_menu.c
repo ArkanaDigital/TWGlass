@@ -52,7 +52,6 @@
 
 #define AM_FRAME_W 1920
 #define AM_FRAME_H 1080
-#define AM_MAX_SURF 8
 
 #define AM_DIR          "/data/local/tmp/odji"
 #define AM_FLAG_ON      AM_DIR "/analog-on"
@@ -1683,11 +1682,6 @@ static am_rect_t am_effective_cascade_rect(const am_settings_t *s,
     return r;
 }
 
-static int am_same_rect(const am_rect_t *a, const am_rect_t *b)
-{
-    return a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h;
-}
-
 static void am_cell_rect(int x, int y, int w, int band, int ch, am_rect_t *out)
 {
     int cw = (w - 92) / 8;
@@ -3186,49 +3180,6 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
 
 /* ------------------------------------------------ surface helpers ------- */
 
-static void am_capture_rects(const unsigned long *surf, int nsurf, int *have,
-                             uint32_t **backup, const am_rect_t *p)
-{
-    for (int i = 0; i < nsurf; i++) {
-        if (have[i]) continue;
-        uint32_t *nb = realloc(backup[i], (size_t)p->w * p->h * 4);
-        if (!nb) continue;
-        backup[i] = nb;
-        uint32_t *fb = (uint32_t *)surf[i];
-        for (int j = 0; j < p->h; j++)
-            memcpy(backup[i] + (long)j * p->w,
-                   fb + (long)(p->y + j) * AM_FRAME_W + p->x,
-                   (size_t)p->w * 4);
-        have[i] = 1;
-    }
-}
-
-static void am_restore_rects(const unsigned long *surf, int nsurf, int *have,
-                             uint32_t **backup, const am_rect_t *p)
-{
-    for (int i = 0; i < nsurf; i++) {
-        if (!have[i]) continue;
-        uint32_t *fb = (uint32_t *)surf[i];
-        for (int j = 0; j < p->h; j++)
-            memcpy(fb + (long)(p->y + j) * AM_FRAME_W + p->x,
-                   backup[i] + (long)j * p->w, (size_t)p->w * 4);
-        have[i] = 0;
-    }
-}
-
-static void am_blit_rect(uint32_t *canvas, const unsigned long *surf, int nsurf,
-                         const int *have, const am_rect_t *p)
-{
-    size_t row = (size_t)p->w * sizeof(uint32_t);
-    for (int i = 0; i < nsurf; i++) {
-        if (!have[i]) continue;
-        uint32_t *fb = (uint32_t *)surf[i];
-        for (int j = 0; j < p->h; j++)
-            memcpy(fb + (long)(p->y + j) * AM_FRAME_W + p->x,
-                   canvas + (long)(p->y + j) * AM_FRAME_W + p->x, row);
-    }
-}
-
 /* Exact-idempotent (f(f(x)) == f(x) bit-for-bit!) phosphor Night-Green filter
  * for DJI's stock ARGB8888 UI & flight OSD plane:
  *   - Leaves alpha==0 pixels untouched (live O4 video plane shows through clean)
@@ -3282,35 +3233,6 @@ static void am_night_tint_surface(uint32_t *fb, int w, int h)
     for (; i < total; i++) fb[i] = am_night_tint_pixel(fb[i]);
 }
 
-int am_maps_find(const char *text, unsigned long *out, int max)
-{
-    const unsigned long want = (unsigned long)AM_FRAME_W * AM_FRAME_H * 4;
-    int count = 0;
-    const char *p = text;
-    while (p && *p && count < max) {
-        const char *nl = strchr(p, '\n');
-        size_t len = nl ? (size_t)(nl - p) : strlen(p);
-        char line[1024];
-        if (len >= sizeof line) len = sizeof line - 1;
-        memcpy(line, p, len);
-        line[len] = 0;
-        char *dash = strchr(line, '-');
-        if (dash) {
-            unsigned long start = strtoul(line, NULL, 16);
-            unsigned long end = strtoul(dash + 1, NULL, 16);
-            if (start && end > start && (end - start) == want &&
-                strstr(line, "dmabuf")) {
-                int dup = 0;
-                for (int i = 0; i < count; i++)
-                    if (out[i] == start) { dup = 1; break; }
-                if (!dup) out[count++] = start;
-            }
-        }
-        p = nl ? nl + 1 : NULL;
-    }
-    return count;
-}
-
 /* ------------------------------------------------------------- runtime -- */
 
 #ifndef ODJI_ANALOG_TEST
@@ -3322,10 +3244,6 @@ int am_maps_find(const char *text, unsigned long *out, int max)
 
 static volatile int g_run;
 static pthread_t g_thread;
-static unsigned long g_surf[AM_MAX_SURF];
-static int g_nsurf;
-static uint32_t *g_backup[AM_MAX_SURF];
-static int g_have[AM_MAX_SURF];
 static uint32_t *g_canvas;
 static am_theme_t g_theme;
 static am_settings_t g_set;
@@ -3354,9 +3272,7 @@ static void am_detect_oled_100hz(void)
 #endif
     g_has_oled_100hz = 0;
 }
-static long g_last_render, g_last_repush, g_last_scan, g_last_theme, g_last_status;
-static am_rect_t g_panel;
-static int g_panel_valid;
+static long g_last_look, g_last_theme, g_last_status;
 static time_t g_theme_mtime;
 static pthread_mutex_t g_state_mtx = PTHREAD_MUTEX_INITIALIZER;
 static int g_open_key;
@@ -3794,46 +3710,6 @@ static void am_handle_result(int r)
     }
 }
 
-static int am_scan_maps(void)
-{
-    FILE *f = fopen("/proc/self/maps", "r");
-    if (!f) return 0;
-    size_t cap = 1 << 20, off = 0;
-    char *buf = malloc(cap);
-    if (!buf) { fclose(f); return 0; }
-    for (;;) {
-        if (off + 65536 > cap) {
-            char *nb = realloc(buf, cap * 2);
-            if (!nb) break;
-            buf = nb; cap *= 2;
-        }
-        size_t got = fread(buf + off, 1, 65536, f);
-        off += got;
-        if (got < 65536) break;
-    }
-    fclose(f);
-    buf[off < cap ? off : cap - 1] = 0;
-    g_nsurf = am_maps_find(buf, g_surf, AM_MAX_SURF);
-    free(buf);
-    return g_nsurf;
-}
-
-static void am_drop_backups(void)
-{
-    for (int i = 0; i < AM_MAX_SURF; i++) {
-        free(g_backup[i]);
-        g_backup[i] = NULL;
-        g_have[i] = 0;
-    }
-    g_panel_valid = 0;
-}
-
-static void am_blit(void)
-{
-    if (!g_canvas || !g_on || g_nsurf <= 0 || !g_panel_valid) return;
-    am_blit_rect(g_canvas, g_surf, g_nsurf, g_have, &g_panel);
-}
-
 static int am_live_analog_active(void)
 {
     return (access("/tmp/odji-sdr-shm.bin", F_OK) == 0 ||
@@ -3986,157 +3862,33 @@ ODJI_MOD_API_EXPORT int odji_analog_menu_composite(uint32_t *fb, int stride)
 }
 
 static uint32_t *(*g_active_surface)(void);
-static int (*g_push_flip)(void (*)(uint32_t *, int, void *), void *);
-static int (*g_push_sync)(void (*)(void *), void *);
-static int (*g_pre_push_fresh)(void);
-static am_rect_t g_bk_rect;
+static odji_sheet_fn g_sheet;
 
-static int am_surf_index(const uint32_t *fb)
-{
-    for (int i = 0; i < g_nsurf; i++)
-        if ((uint32_t *)g_surf[i] == fb) return i;
-    return -1;
-}
-
-static int am_target_index(void)
-{
-    uint32_t *t = g_active_surface ? g_active_surface() : NULL;
-    int i = t ? am_surf_index(t) : -1;
-    if (i < 0 && g_nsurf > 0) i = 0;
-    return i;
-}
-
-static void am_bk_free_all(void)
-{
-    for (int i = 0; i < AM_MAX_SURF; i++) {
-        free(g_backup[i]);
-        g_backup[i] = NULL;
-        g_have[i] = 0;
-    }
-}
-
-static void am_bk_restore_one(int i, int clear)
-{
-    if (i < 0 || i >= g_nsurf || !g_have[i] || !g_backup[i] || !g_surf[i]) return;
-    if (!g_bk_rect.w || !g_bk_rect.h) { g_have[i] = 0; return; }
-    uint32_t *fb = (uint32_t *)g_surf[i];
-    for (int j = 0; j < g_bk_rect.h; j++)
-        memcpy(fb + (long)(g_bk_rect.y + j) * AM_FRAME_W + g_bk_rect.x,
-               g_backup[i] + (long)j * g_bk_rect.w, (size_t)g_bk_rect.w * 4u);
-    if (clear) g_have[i] = 0;
-}
-
-static void am_bk_restore_all(void)
-{
-    for (int i = 0; i < g_nsurf; i++) am_bk_restore_one(i, 1);
-}
-
-static void am_bk_prepare(const am_rect_t *p)
-{
-    if (g_bk_rect.x == p->x && g_bk_rect.y == p->y && g_bk_rect.w == p->w && g_bk_rect.h == p->h) return;
-    am_bk_restore_all();
-    am_bk_free_all();
-    g_bk_rect = *p;
-}
-
-static int am_bk_capture(int i)
-{
-    if (i < 0 || i >= g_nsurf || !g_surf[i] || !g_bk_rect.w || !g_bk_rect.h) return -1;
-    const size_t bytes = (size_t)g_bk_rect.w * (size_t)g_bk_rect.h * 4u;
-    if (!g_backup[i]) {
-        g_backup[i] = malloc(bytes);
-        if (!g_backup[i]) { g_have[i] = 0; return -1; }
-    }
-    uint32_t *fb = (uint32_t *)g_surf[i];
-    for (int j = 0; j < g_bk_rect.h; j++)
-        memcpy(g_backup[i] + (long)j * g_bk_rect.w,
-               fb + (long)(g_bk_rect.y + j) * AM_FRAME_W + g_bk_rect.x, (size_t)g_bk_rect.w * 4u);
-    g_have[i] = 1;
-    return 0;
-}
-
-static void am_paint_layer_to(uint32_t *fb)
-{
-    if (!fb || !g_canvas) return;
-    int y0 = g_layer_rect.y < 0 ? 0 : g_layer_rect.y;
-    int y1 = g_layer_rect.y + g_layer_rect.h;
-    if (y1 > AM_FRAME_H) y1 = AM_FRAME_H;
-    for (int py = y0; py < y1; py++) {
-        int rx0 = (int)g_row_x0[py], rx1 = (int)g_row_x1[py];
-        if (rx0 < rx1)
-            odji_analog_menu_blend(fb + (long)py * AM_FRAME_W + rx0,
-                                   g_canvas + (long)py * AM_FRAME_W + rx0, rx1 - rx0);
-    }
-}
-
-/* Repaint one stock surface with the current transparent menu layer. */
-static void am_paint_surface_locked(uint32_t *surf)
-{
-    if (!g_canvas || !surf) return;
-    am_layer_refresh();
-    am_rect_t p = g_layer_rect;
-    if (p.w <= 0 || p.h <= 0) return;
-    am_bk_prepare(&p);
-    int idx = am_surf_index(surf);
-    if (idx < 0) return;
-    if (g_have[idx]) am_bk_restore_one(idx, 0);
-    if (g_set.night_stock_ui)
-        am_night_tint_surface(surf, AM_FRAME_W, AM_FRAME_H);
-    if (!g_have[idx]) am_bk_capture(idx);
-    am_paint_layer_to(surf);
-}
-
+/* Called under display-hook's lock, see api.h. */
 static void am_pre_push(void)
 {
-    if (am_live_analog_active()) return;
-    pthread_mutex_lock(&g_state_mtx);
-    if (g_on) {
-        int idx = am_target_index();
-        if (idx >= 0) am_paint_surface_locked((uint32_t *)g_surf[idx]);
-    } else {
-        int fresh = g_pre_push_fresh ? g_pre_push_fresh() : 1;
-        uint32_t *t = g_active_surface ? g_active_surface() : NULL;
-        int ti = t ? am_surf_index(t) : -1;
-        if (fresh) {
-            for (int i = 0; i < g_nsurf; i++) if (i != ti) am_bk_restore_one(i, 1);
-            if (ti >= 0) g_have[ti] = 0;
-        } else {
-            am_bk_restore_all();
-        }
-    }
-    pthread_mutex_unlock(&g_state_mtx);
+    uint32_t *fb = g_active_surface ? g_active_surface() : NULL;
+    if (fb && g_set.night_stock_ui && !am_live_analog_active())
+        am_night_tint_surface(fb, AM_FRAME_W, AM_FRAME_H);
 }
 
-static void am_pre_draw(uint32_t *surf)
+static void am_sheet_row(uint32_t *px, int y)
 {
-    pthread_mutex_lock(&g_state_mtx);
-    int i = am_surf_index(surf);
-    if (i >= 0) am_bk_restore_one(i, 1);
-    pthread_mutex_unlock(&g_state_mtx);
-}
-
-static void am_flip_cb(uint32_t *dst, int is_back, void *unused)
-{
-    (void)is_back; (void)unused;
-    pthread_mutex_lock(&g_state_mtx);
-    if (g_on) am_paint_surface_locked(dst);
-    else am_bk_restore_all();
+    pthread_mutex_lock(&g_state_mtx);       /* never a layer that is only half drawn */
+    const int x0 = g_row_x0[y], x1 = g_row_x1[y];
+    if (y >= g_layer_rect.y && y < g_layer_rect.y + g_layer_rect.h && x0 < x1)
+        odji_analog_menu_blend(px + x0, g_canvas + (long)y * AM_FRAME_W + x0, x1 - x0);
     pthread_mutex_unlock(&g_state_mtx);
 }
 
 static int am_register_pre_push(void)
 {
     typedef void (*set_fn)(void (*)(void));
-    typedef void (*set_draw_fn)(void (*)(uint32_t *));
     set_fn set = (set_fn)dlsym(RTLD_DEFAULT, "odji_display_hook_set_pre_push");
     if (!set) return -1;
     set(am_pre_push);
-    set_draw_fn set_draw = (set_draw_fn)dlsym(RTLD_DEFAULT, "odji_display_hook_set_pre_draw");
-    if (set_draw) set_draw(am_pre_draw);
-    g_push_sync = (int (*)(void (*)(void *), void *))dlsym(RTLD_DEFAULT, "odji_display_hook_push_sync");
-    g_push_flip = (int (*)(void (*)(uint32_t *, int, void *), void *))dlsym(RTLD_DEFAULT, "odji_display_hook_push_flip");
+    g_sheet = (odji_sheet_fn)dlsym(RTLD_DEFAULT, "odji_display_hook_sheet");
     g_active_surface = (uint32_t *(*)(void))dlsym(RTLD_DEFAULT, "odji_display_hook_get_active_surface");
-    g_pre_push_fresh = (int (*)(void))dlsym(RTLD_DEFAULT, "odji_display_hook_pre_push_fresh");
     g_repush = (int (*)(void))dlsym(RTLD_DEFAULT, "odji_display_hook_repush");
     g_sound_tick = (int (*)(int))dlsym(RTLD_DEFAULT, "odji_sounds_menu_tick");
     g_sound_preview = (int (*)(int, int, int))dlsym(RTLD_DEFAULT, "odji_sounds_preview");
@@ -4147,61 +3899,26 @@ static int am_register_pre_push(void)
     return 0;
 }
 
-static void am_restore_all(const am_rect_t *p)
+/* sdr-view lays the menu over its live picture itself. */
+static void am_paint(int on)
 {
-    am_restore_rects(g_surf, g_nsurf, g_have, g_backup, p);
-}
-
-static void am_capture_all(const am_rect_t *p)
-{
-    am_capture_rects(g_surf, g_nsurf, g_have, g_backup, p);
-}
-
-static unsigned long g_paint_rev = 0;
-
-static void am_paint(int on, int was_on)
-{
-    if (am_live_analog_active()) {
-        pthread_mutex_lock(&g_state_mtx);
-        am_bk_restore_all();
-        g_panel_valid = 0;
-        g_paint_rev = 0;
-        g_layer_rev = 0;
-        pthread_mutex_unlock(&g_state_mtx);
-        return;
-    }
-    int push = 0;
+    static unsigned long shown;             /* the menu's version on the screen; 0: none */
+    odji_sheet_t sheet = { 0, 0, 0, 0, am_sheet_row };
+    if (!g_sheet) return;
     pthread_mutex_lock(&g_state_mtx);
-    if (on) {
+    const unsigned long rev = on && !am_live_analog_active() ? g_menu_rev : 0;
+    if (rev && rev != shown) {
         am_layer_refresh();
-        g_panel = g_layer_rect;
-        g_panel_valid = g_layer_rect.w > 0 && g_layer_rect.h > 0;
-        if (g_paint_rev != g_menu_rev || !was_on) {
-            g_paint_rev = g_menu_rev;
-            g_last_render = am_now_ms();
-            push = 1;
-        }
-    } else if (was_on) {
-        g_panel_valid = 0;
-        g_paint_rev = 0;
-        g_layer_rev = 0;
-        push = 1;
+        const am_rect_t r = g_layer_rect;
+        sheet.x = r.x < 0 ? 0 : r.x;
+        sheet.y = r.y < 0 ? 0 : r.y;
+        sheet.w = (r.x + r.w > AM_FRAME_W ? AM_FRAME_W : r.x + r.w) - sheet.x;
+        sheet.h = (r.y + r.h > AM_FRAME_H ? AM_FRAME_H : r.y + r.h) - sheet.y;
     }
     pthread_mutex_unlock(&g_state_mtx);
-    if (!push) return;
-    if (g_push_flip) {
-        g_push_flip(am_flip_cb, NULL);
-    } else {
-        pthread_mutex_lock(&g_state_mtx);
-        if (g_on) {
-            int idx = am_target_index();
-            if (idx >= 0) am_paint_surface_locked((uint32_t *)g_surf[idx]);
-        } else {
-            am_bk_restore_all();
-        }
-        pthread_mutex_unlock(&g_state_mtx);
-        if (g_repush) g_repush();
-    }
+    if (rev == shown) return;
+    shown = rev;
+    g_sheet(ODJI_SHEET_MENU, rev ? &sheet : NULL, NULL);
 }
 
 static void *am_worker(void *arg)
@@ -4211,9 +3928,8 @@ static void *am_worker(void *arg)
     int was_on = 0, fd0 = -1, fd2 = -1, fd3 = -1;
     while (g_run) {
         long ms = am_now_ms();
-        if (ms - g_last_scan > 2000) {
-            g_nsurf = am_scan_maps();
-            g_last_scan = ms;
+        if (ms - g_last_look > 2000) {
+            g_last_look = ms;
             if (!g_pre_push_registered) am_register_pre_push();
             if (!g_sound_tick)
                 g_sound_tick = (int (*)(int))dlsym(RTLD_DEFAULT, "odji_sounds_menu_tick");
@@ -4361,7 +4077,7 @@ static void *am_worker(void *arg)
         }
         // Drain a burst before painting once. Wake immediately on the next key
         // while retaining the existing 10 ms timeout for status and dismissal.
-        if (on || was_on) am_paint(on, was_on);
+        if (on || was_on) am_paint(on);
         was_on = on;
         if (on) {
             struct pollfd keys[] = { {fd0, POLLIN, 0}, {fd2, POLLIN, 0}, {fd3, POLLIN, 0} };
@@ -4408,9 +4124,8 @@ static int am_start(void)
     if (migrate_conf) am_write_conf();
     am_detect_oled_100hz();
     am_sync_qol_files();
-    g_nsurf = am_scan_maps();
-    am_log("init: AnalG3N v" AM_VERSION " themes=%d bgs=%d surfs=%d oled_100hz=%d",
-           g_theme_count, g_bg_count, g_nsurf, g_has_oled_100hz);
+    am_log("init: AnalG3N v" AM_VERSION " themes=%d bgs=%d oled_100hz=%d",
+           g_theme_count, g_bg_count, g_has_oled_100hz);
     am_register_pre_push();
     if (!g_sound_tick)
         g_sound_tick = (int (*)(int))dlsym(RTLD_DEFAULT, "odji_sounds_menu_tick");
@@ -4428,7 +4143,7 @@ static void am_stop(void)
     if (!g_run) return;
     g_run = 0;
     pthread_join(g_thread, NULL);
-    am_drop_backups();
+    am_paint(0);
     free(g_canvas);
     g_canvas = NULL;
     am_log("exit");

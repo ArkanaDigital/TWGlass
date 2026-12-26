@@ -31,6 +31,14 @@ test("N3 shows HDZero and analog on the video layer, and paints them itself whil
   execFileSync(bin, [dir], { timeout: 40_000 });
 });
 
+test("N3 lays the menu over DJI's screen only when it has changed, and never over live video", () => {
+  const bin = join(dir, "paint"), src = join(dir, "paint.c"), menu = "mods/analog/n3/analog-n3/mods/mods/analog-menu";
+  writeFileSync(src, readFileSync(join(menu, "analog_menu.c"), "utf8").replaceAll("/tmp/odji-", `${dir}/`) +
+    `#include ${JSON.stringify(join(process.cwd(), "mods/analog/test/n3-menu-paint.c"))}\n`);
+  ccSanitized(bin, src, [...flags, "-rdynamic", "-I", menu, `-DLIVE=${JSON.stringify(join(dir, "sdr-shm.bin"))}`], ["-ldl", "-lpthread", "-lm"]);
+  execFileSync(bin, [], { timeout: 20_000 });
+});
+
 test("N3 console navigation, preview, temperature and confirmation deadlines", () => {
   const bin = join(dir, "input");
   ccSanitized(bin, "mods/analog/test/n3-menu-input.c", flags, ["-lm"]);
