@@ -46,7 +46,6 @@
 #define TG_N3_STATUS "/tmp/tw-music-status"
 #define TG_N3_CONFIG "/data/local/tmp/odji/music.conf"
 #define TG_N3_UI_SHM "/tmp/tw-music-ui.bin"
-#define TG_N3_VIDEO_SHM "/tmp/tw-music-video.bin"
 #define TG_N3_FILM_REQUEST "/tmp/tw-music-film-request"
 #define TG_N3_ION "/dev/ion"
 #define TG_N3_FONTS "/tmp/tw-music-fonts"

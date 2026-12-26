@@ -30,7 +30,7 @@
     "name": "DJI Goggles 3"
   },
   "n3": {
-    "$comment": "Goggles N3 (firmware 01.00.0900): the Music program runs from /vendor in dji_services, not under tgd. State and log are in /data/local/tmp/odji/music; live status and shared UI/video frames are in RAM under /tmp.",
+    "$comment": "Goggles N3 (firmware 01.00.0900): the Music program runs from /vendor in dji_services, not under tgd. State and log are in /data/local/tmp/odji/music; live status and the open screen are in RAM under /tmp.",
     "mod": "music",
     "socket": "tg-music-n3",
     "run": "/data/local/tmp/odji/music",
@@ -49,7 +49,6 @@
     "status": "/tmp/tw-music-status",
     "config": "/data/local/tmp/odji/music.conf",
     "ui_shm": "/tmp/tw-music-ui.bin",
-    "video_shm": "/tmp/tw-music-video.bin",
     "film_request": "/tmp/tw-music-film-request",
     "ion": "/dev/ion",
     "fonts": "/tmp/tw-music-fonts",

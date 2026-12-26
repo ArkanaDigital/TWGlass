@@ -99,6 +99,23 @@ static inline void odji_health_frame(void) {
     if (fn) fn();
 }
 
+/* --- Sheets over the stock UI (display-hook) ------------------------------
+ *
+ * What an add-on draws over DJI's screen. display-hook puts it on every buffer that goes to the
+ * display and takes it off again before anybody else draws there. `row` lays row y of the sheet
+ * over px, the whole screen row with what is below it; only x..x+w may be touched. It is called
+ * from several threads and under display-hook's lock: never call display-hook while holding a lock
+ * that `row` takes. */
+typedef struct {
+    int x, y, w, h;
+    void (*row)(uint32_t *px, int y);
+} odji_sheet_t;
+enum { ODJI_SHEET_MENU, ODJI_SHEET_MUSIC, ODJI_SHEETS };    /* each lies over the ones before it */
+
+/* odji_display_hook_sheet(): shows a sheet, or the rows of it that have changed (a byte for each
+ * row of the screen; NULL: all). Without a sheet: takes it away. */
+typedef int (*odji_sheet_fn)(int which, const odji_sheet_t *sheet, const uint8_t *changed);
+
 #ifdef __cplusplus
 }
 #endif

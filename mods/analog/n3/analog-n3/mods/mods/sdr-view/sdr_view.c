@@ -632,7 +632,6 @@ static uint32_t *g_surfs[SV_MAX_SURF];
 static uint32_t *g_pop_bak[SV_MAX_SURF];
 static uint32_t *g_vid_bak[SV_MAX_SURF];
 static int g_pop_have[SV_MAX_SURF];
-static int g_vid_have[SV_MAX_SURF];
 static int g_nsurf = 0;
 static int (*g_repush)(void) = NULL;
 static int (*g_push_sync)(void (*)(void *), void *) = NULL;
@@ -1782,10 +1781,22 @@ static int sv_find_surfaces(void)
     return g_nsurf;
 }
 
+/* Under the push lock, where DJI's UI cannot be drawing its screen, and without other add-ons' sheets over it. */
+static void sv_with_stock_ui(void (*cb)(void *))
+{
+    if (g_push_sync) {
+        g_push_sync(cb, NULL);
+    } else {
+        cb(NULL);
+        if (g_repush) g_repush();
+    }
+}
+
 /* Both save DJI's screen from the buffer on display: the other one is a screen behind, with a menu that has just
  * closed for instance, and DJI's UI may show it before the backup is put back. */
-static void sv_save_popup_bg(void)
+static void sv_save_popup_cb(void *unused)
 {
+    (void)unused;
     const uint32_t *shown = sv_get_verified_active_surf();
     size_t row_bytes = (size_t)SV_POP_W * 4u;
     for (int i = 0; i < g_nsurf; i++) {
@@ -1802,10 +1813,15 @@ static void sv_save_popup_bg(void)
     }
 }
 
-static void sv_restore_popup_bg(void)
+static void sv_save_popup_bg(void)
 {
+    sv_with_stock_ui(sv_save_popup_cb);
+}
+
+static void sv_restore_popup_cb(void *unused)
+{
+    (void)unused;
     size_t row_bytes = (size_t)SV_POP_W * 4u;
-    int any = 0;
     for (int i = 0; i < g_nsurf; i++) {
         if (!g_pop_have[i] || !g_pop_bak[i]) continue;
         for (int y = 0; y < SV_POP_H; y++) {
@@ -1814,45 +1830,47 @@ static void sv_restore_popup_bg(void)
                    row_bytes);
         }
         g_pop_have[i] = 0;
-        any = 1;
     }
-    if (any && g_repush) g_repush();
+}
+
+static void sv_restore_popup_bg(void)
+{
+    sv_with_stock_ui(sv_restore_popup_cb);
+}
+
+/* 8 MB each: one does for every buffer when the one on display is known, and none stays after the picture. */
+static void sv_save_video_cb(void *unused)
+{
+    (void)unused;
+    const uint32_t *shown = sv_get_verified_active_surf();
+    for (int i = 0; i < (shown ? 1 : g_nsurf); i++) {
+        if (!g_vid_bak[i]) g_vid_bak[i] = (uint32_t *)malloc(SV_FRAME_BYTES);
+        if (g_vid_bak[i]) memcpy(g_vid_bak[i], shown ? shown : g_surfs[i], SV_FRAME_BYTES);
+    }
 }
 
 static void sv_save_video_bg(void)
 {
-    const uint32_t *shown = sv_get_verified_active_surf();
-    for (int i = 0; i < g_nsurf; i++) {
-        if (!g_vid_bak[i]) {
-            g_vid_bak[i] = (uint32_t *)malloc(SV_FRAME_BYTES);
-        }
-        if (!g_vid_bak[i]) continue;
-        memcpy(g_vid_bak[i], shown ? shown : g_surfs[i], SV_FRAME_BYTES);
-        g_vid_have[i] = 1;
-    }
+    sv_with_stock_ui(sv_save_video_cb);
 }
 
-static void sv_restore_cb(void *any)
+static void sv_restore_video_cb(void *unused)
 {
+    (void)unused;
     for (int i = 0; i < g_nsurf; i++) {
-        if (!g_vid_have[i] || !g_vid_bak[i]) continue;
-        memcpy(g_surfs[i], g_vid_bak[i], SV_FRAME_BYTES);
-        g_vid_have[i] = 0;
-        *(int *)any = 1;
+        const uint32_t *bak = g_vid_bak[i] ? g_vid_bak[i] : g_vid_bak[0];
+        if (bak) memcpy(g_surfs[i], bak, SV_FRAME_BYTES);
+    }
+    for (int i = 0; i < SV_MAX_SURF; i++) {
+        free(g_vid_bak[i]);
+        g_vid_bak[i] = NULL;
     }
 }
 
 static void sv_restore_video_bg(void)
 {
     __atomic_store_n(&g_on_layer, 0, __ATOMIC_RELEASE);
-    int any = 0;
-    /* under the push lock: DJI's UI thread may still be clearing the layer in sv_pre_push */
-    if (g_push_sync) {
-        g_push_sync(sv_restore_cb, &any);
-    } else {
-        sv_restore_cb(&any);
-        if (any && g_repush) g_repush();
-    }
+    sv_with_stock_ui(sv_restore_video_cb);
     /* DJI's screen covers the video layer again, and its live view needs it. */
     vp_close();
     g_vp.retry_us = 0;
@@ -1863,7 +1881,7 @@ static void sv_free_backups(void)
 {
     for (int i = 0; i < SV_MAX_SURF; i++) {
         free(g_pop_bak[i]); g_pop_bak[i] = NULL; g_pop_have[i] = 0;
-        free(g_vid_bak[i]); g_vid_bak[i] = NULL; g_vid_have[i] = 0;
+        free(g_vid_bak[i]); g_vid_bak[i] = NULL;
     }
 }
 

@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { hostC, linuxC } from "../../../host/testing.ts";
+import { ccSanitized, hostC, linuxC } from "../../../host/testing.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
 
 const { after, test } = hostC;
@@ -36,16 +36,15 @@ test("the N3 contract is generated into the header and mapped by the N3 build", 
   execFileSync(join(TMP, "map"));
 });
 
-test("N3 shared UI and video frames keep the layout the view mod reads", () => {
-  const src = join(TMP, "shm.c");
-  writeFileSync(src, `#include <stddef.h>\n#include "music_shm.h"\nint main(void){\n` +
-    `if(MUSIC_UI_MAGIC!=0x4d554933u||MUSIC_VIDEO_MAGIC!=0x4d564933u||MUSIC_SHM_VERSION!=1u) return 1;\n` +
-    `if(MUSIC_PANEL_W!=1920||MUSIC_PANEL_H!=1080||MUSIC_STRIDE!=2048||MUSIC_FRAME_BYTES!=2048*1080*3/2) return 2;\n` +
-    `if(offsetof(music_ui_shm,canvas)!=60||sizeof(music_ui_shm)!=60+1920*1080*4) return 3;\n` +
-    `if(offsetof(music_video_shm,data)!=44||sizeof(music_video_shm)!=44+MUSIC_FRAME_BYTES) return 4;\n` +
-    `return 0;}\n`);
-  execFileSync("cc", ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-I", join(HERE, "../n3"), "-o", join(TMP, "shm"), src]);
-  execFileSync(join(TMP, "shm"));
+linuxC.test("N3 screen: cards and films are shown whole, and DJI's screen comes back even when the program dies", t => {
+  const music = join(HERE, ".."), mods = join(ROOT, "mods/analog/n3/analog-n3/mods"), dir = join(TMP, "screen"), bin = join(TMP, "n3_screen");
+  mkdirSync(dir);
+  ccSanitized(bin, join(HERE, "n3_screen.c"), ["-std=gnu11", "-O2", "-rdynamic", "-DTG_HOST", "-DTG_MUSIC_N3",
+    `-DMUSIC_FONTS=${JSON.stringify(join(ROOT, "device/lib/ui/font"))}`,
+    ...["n3/include", "src", "gen"].flatMap(d => ["-I", join(music, d)]),
+    ...["device/sdk", "device/runtime/common", "device/lib/ui"].flatMap(d => ["-I", join(ROOT, d)]),
+    "-I", mods, "-I", join(mods, "mods/sdr-view")], [join(music, "n3/tgc.c"), "-ldl", "-lpthread", "-lm"]);
+  t.diagnostic(execFileSync(bin, { cwd: dir, env: { ...process.env, TG_RUN_DIR: dir }, encoding: "utf8", timeout: 90_000 }).trim());
 });
 
 test("N3 settings: defaults, key=value file, sanitising and writing", () => {

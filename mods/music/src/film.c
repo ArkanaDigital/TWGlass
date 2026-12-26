@@ -27,10 +27,6 @@
 #include "tg_music_contract.h"
 #include "tgc.h"
 
-#ifdef TG_MUSIC_N3
-void tg_ui_overlay_changed(tg_ui *ui);
-#endif
-
 #define SECOND 1000000LL
 #define STAYS_MS 4000               /* the bar, after the last key */
 #define CHOOSES_MS 8000             /* with the choices open */
@@ -437,9 +433,10 @@ static const char *watch(void) {
         if (playing && now - f.noted > NOTE_MS) { note(); f.noted = now; }
         const int drawn = draw(now);
 #ifdef TG_MUSIC_N3
+        static int laid = -1;       /* the picture has a layer of its own there: a new bar needs no new picture */
         if (drawn || f.v.fresh)
-            tg_ui_present_over(f.ui, draw_picture, (void *)(uintptr_t)f.v.picture, f.top, f.bottom, f.v.fresh ? f.v.due : 0);
-        if (drawn) tg_ui_overlay_changed(f.ui);     /* the canvas is on its own layer here */
+            tg_ui_present_over(f.ui, f.v.fresh || laid != f.habits.picture ? draw_picture : NULL, (void *)(uintptr_t)f.v.picture, f.top, f.bottom, f.v.fresh ? f.v.due : 0);
+        if (drawn || f.v.fresh) laid = f.habits.picture;
 #else
         if (drawn || f.v.fresh)
             tg_ui_present_over(f.ui, draw_picture, (void *)(uintptr_t)f.v.picture, f.top, f.bottom, f.v.fresh ? f.v.due : 0);
@@ -471,7 +468,9 @@ int film_main(int link, int64_t at, const char *path) {
             wrapped(f.ui, TG_FONT_SMALL, (box){ 260, 460 + lines * tg_ui_line_height(f.ui, TG_FONT_TITLE), TG_UI_W - 520, 0 }, "From your phone", 1, 1, C_SOFT);
             tg_ui_present(f.ui);
         }
+#ifndef TG_MUSIC_N3                 /* clear already, and the N3 has no memory to spare */
         memset(tg_ui_pixels(f.ui), 0, (size_t)TG_UI_W * TG_UI_H * 4);
+#endif
         if (keep_room(BAR) < 0) why = "The goggles have too little memory left for this film.";
         else if (play_open(path, at, f.link, &why) == 0) {
             film_patience(STOPS_MS);
