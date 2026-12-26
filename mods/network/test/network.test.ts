@@ -638,7 +638,7 @@ test("CLI: up join takes the configured network; an explicit mode overrides the 
   assert.equal(cli(e, "down").out.trim(), "down");
   const ap = fields(cli(e, "up", "hotspot").out);
   assert.equal(ap.mode, "hotspot");
-  assert.equal(ap.ssid, "tinkerglass", "the hotspot has its own name, not the joined network's");
+  assert.equal(ap.ssid, "twglass", "the hotspot has its own name, not the joined network's");
   cli(e, "down");
 });
 

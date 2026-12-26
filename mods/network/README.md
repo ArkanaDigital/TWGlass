@@ -6,8 +6,8 @@ Mods ask this one for a link instead of running radio code themselves.
 Two modes, `hotspot` and `join`, shown on the goggles and in the app as **Hotspot** and **Join**
 (settings, the CLI, the state file and `network up hotspot|join` use the lower-case values).
 
-- **hotspot** (the default): the goggles host a WPA2 hotspot `ap_ssid` (default `tinkerglass`, password `ap_psk`, default
-  `tinkerglass`) on 5 GHz channel 36 by default, or 2.4 GHz when **5 GHz hotspot** is off;
+- **hotspot** (the default): the goggles host a WPA2 hotspot `ap_ssid` (default `twglass`, password `ap_psk`, default
+  `twglass1`) on 5 GHz channel 36 by default, or 2.4 GHz when **5 GHz hotspot** is off;
   address `192.168.4.1/24`, DHCP 192.168.4.50 to .150 from
   dnsmasq. No gateway or DNS is handed out, so a PC keeps its own internet route.
 - **join**, Join: the goggles join the Wi-Fi network `ssid` (2.4 or 5 GHz, kept to `band`) with `psk`
@@ -35,8 +35,8 @@ the default.
 | `mode` | `hotspot` | which link the Network switch and a plain `network up` bring up: `hotspot` or `join`. It does not turn anything on or off: the switch does (below) |
 | `ssid` | empty | `join` only: the network to join, 1 to 32 bytes, no quotes, backslashes or control characters |
 | `psk` | empty | `join` only, a secret setting: empty (open) or 8 to 63 printable ASCII characters, same exclusions |
-| `ap_ssid` | `tinkerglass` | `hotspot` only: the hotspot's name, same rules as `ssid` |
-| `ap_psk` | `tinkerglass` | `hotspot` only: the hotspot's password, same rules as `psk`. Not secret: the goggles' Network page shows it, for typing it on a phone |
+| `ap_ssid` | `twglass` | `hotspot` only: the hotspot's name, same rules as `ssid` |
+| `ap_psk` | `twglass1` | `hotspot` only: the hotspot's password, same rules as `psk`. Not secret: the goggles' Network page shows it, for typing it on a phone |
 | `hotspot_5g` | on | `hotspot` only: turn off to use 2.4 GHz. A legacy `channel_5g=off` keeps 5 GHz off; a stored 5 GHz channel stays selected |
 | `channel` | `6` | 2.4 GHz hotspot channel, 1 to 13 |
 | `channel_5g` | `36` | 5 GHz hotspot channel: `36`, `40`, `44`, `48` |
