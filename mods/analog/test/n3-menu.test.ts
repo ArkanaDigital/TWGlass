@@ -23,7 +23,7 @@ test("N3 shows HDZero and analog on the video layer, and paints them itself whil
   const view = readFileSync(join(mods, "sdr-view/sdr_view.c"), "utf8"), menu = readFileSync(join(mods, "analog-menu/analog_menu.c"), "utf8");
   const blend = menu.indexOf("ODJI_MOD_API_EXPORT void odji_analog_menu_blend(");
   assert.ok(blend > 0 && view.includes("sleep(3);"));
-  writeFileSync(src, view.replace("sleep(3);", ";").replaceAll("/data/local/tmp/odji", dir).replaceAll("/tmp/odji-", `${dir}/`) +
+  writeFileSync(src, view.replace("sleep(3);", ";").replaceAll("/data/local/tmp/odji", dir).replaceAll("/tmp/odji-", `${dir}/`).replaceAll("/dev/input/", `${dir}/`) +
     menu.slice(blend, menu.indexOf("\n}\n", blend) + 3) +
     `#include ${JSON.stringify(join(process.cwd(), "mods/analog/test/n3-video-layer.c"))}\n`);
   ccSanitized(bin, src, [...flags, "-rdynamic", `-DN3_ANALOG_VIDEO=${JSON.stringify(join(dir, "sdr-shm.bin"))}`],

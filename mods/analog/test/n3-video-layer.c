@@ -5,6 +5,7 @@
 // it is painted on the UI layer.
 #include <assert.h>
 #include <math.h>
+#include <sys/ioctl.h>
 #include "../../hdzero/n3/display.h"
 
 enum { MID = SV_FRAME_H / 2 * SV_FRAME_W + SV_FRAME_W / 2, MENU_X = 100, MENU_Y = 900, MENU = 60 };
@@ -316,10 +317,33 @@ static void analog(void)
     tv_close();
 }
 
+static int keys;
+static void left(void)
+{
+    const struct sv_input_event press = { .type = 1, .code = TG_KEY_LEFT_CODE, .value = 1 };
+    int unread = 1;
+    assert(write(keys, &press, sizeof press) == sizeof press);
+    UNTIL(!ioctl(keys, FIONREAD, &unread) && !unread);
+    picture(16000);
+}
+
+/* LEFT opens the menu over live video, but not while one of Music's screens has the keys. */
+static void buttons(void)
+{
+    close(open(SV_MUSIC_ON, O_CREAT | O_WRONLY, 0600));
+    for (int i = 0; i < 10; i++) picture(16000);
+    left();
+    assert(access(SV_ANALOG_ON, F_OK));
+    unlink(SV_MUSIC_ON);
+    UNTIL((left(), !access(SV_ANALOG_ON, F_OK)));
+    unlink(SV_ANALOG_ON);
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2);
     colours();
+    assert(!mkfifo(SV_EV_PATHS[2], 0600) && (keys = open(SV_EV_PATHS[2], O_RDWR)) >= 0);
     for (int i = 0; i < 2; i++) {
         char name[256];
         snprintf(name, sizeof name, "%s/ion%d", argv[1], i);
@@ -359,6 +383,7 @@ int main(int argc, char **argv)
     assert(clear(1));
     menu = 0;
     UNTIL(clear(0));
+    buttons();
 
     /* A display that keeps every buffer: back to painting, and no more of it in this session. */
     keeps = 1;
