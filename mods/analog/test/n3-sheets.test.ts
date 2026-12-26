@@ -8,6 +8,6 @@ hostC.test("N3 lays the menu and the Music card over DJI's screen once, and DJI'
   const dir = tmpDir("tw-n3-sheets-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const bin = join(dir, "sheets");
-  ccSanitized(bin, "mods/analog/test/n3-sheets.c", ["-std=gnu11", "-O2"], ["-ldl", "-lpthread"]);
+  ccSanitized(bin, "mods/analog/test/n3-sheets.c", ["-std=gnu11", "-O2", "-rdynamic"], ["-ldl", "-lpthread"]);
   t.diagnostic(execFileSync(bin, { encoding: "utf8", timeout: 60_000 }).trim());
 });
