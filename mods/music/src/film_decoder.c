@@ -171,6 +171,14 @@ enum { STREAM_DESC = 0x1c8, FRAME_DESC = 0x330, MEM = 0x20, STREAM_W = 0x30, STR
  * on their way to the screen. It takes no more than 20. */
 #define FRAMES 20
 #define FRAMES_LEAST 8
+/* What duss_hal_mem_sync is to do before the processor reads a picture. 9 takes the last one out of its cache, 2 writes the
+ * cache back, as for a device (N3 01.00.0900, libduml_hal.so).
+ * shortcut: Goggles 3 keep the 2 that films were tested with there, 9 after a look at their library. */
+#ifdef TG_MUSIC_N3
+#define FOR_READING 9
+#else
+#define FOR_READING 2
+#endif
 
 typedef struct { const char *name; void *attach, *detach, *rest; } device;
 static struct {
@@ -349,7 +357,7 @@ int decoder_take(film_frame *f) {
         *f = (film_frame){ .tag = (int64_t)U64(desc, TAG), .frame = desc };
         if (i == v.frames || !U32(desc, LUMA_N) || !U32(desc, CHROMA_N)) { decoder_give(f); continue; }      /* handed back empty */
         const uint8_t *at = v.frame_at[i];
-        hal.mem_sync(PTR(desc, MEM), 2);
+        hal.mem_sync(PTR(desc, MEM), FOR_READING);
         f->p = (film_picture){ at, at + U32(desc, CHROMA_AT), (int)U32(desc, W), (int)U32(desc, H), (int)U32(desc, STRIDE), d.turn };
         return 1;
     }
