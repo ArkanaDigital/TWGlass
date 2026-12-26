@@ -5,6 +5,10 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 ## Unreleased
 
+### Network 0.3.2
+
+- The hotspot is called `twglass` and its password is `twglass1`, unless you set your own.
+
 ### Music 0.4.0
 
 - Films from an iPhone or an Android phone, sent by its browser over Wi-Fi while they play, with the Network mod
