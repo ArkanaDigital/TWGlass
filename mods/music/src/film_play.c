@@ -11,7 +11,11 @@
 #include "tgc.h"
 
 #define SECOND 1000000
+#ifdef TG_MUSIC_N3
+#define AHEAD_BYTES (4u << 20)      /* 38 MB were free there during a film, and this can become four times as much */
+#else
 #define AHEAD_BYTES (12u << 20)     /* of pictures read ahead: a second of the goggles' own 100 Mbit/s recordings */
+#endif
 #define AHEAD_PACKETS 64
 #define OVERDUE (3 * SECOND)        /* how far the pictures in a file may be ahead of their sound */
 #define PUSHES 8                    /* packets behind the last one, for the pictures still in the decoder */
