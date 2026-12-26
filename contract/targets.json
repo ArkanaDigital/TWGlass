@@ -8,6 +8,17 @@
     "firmware": "01.00.0900",
     "incremental": "29024",
     "adb": { "readyMs": 4000, "retryMs": 200 },
+    "screencast": {
+      "$comment": "Screen Cast on the N3: the same bridge binary is copied to /vendor/tw-screencast (only dji_services may execute it under enforcing SELinux) and launched there through the log-export handler. It listens on 127.0.0.1:port without the Network mod; the host forwards the port over ADB. State and launch scripts live in stateDir.",
+      "vendor": "/vendor/tw-screencast",
+      "stateDir": "/data/local/tmp/tw-screencast",
+      "port": 47800,
+      "launch": "go.sh",
+      "stop": "stop.sh",
+      "config": "sc.conf",
+      "log": "run/bridge.log",
+      "out": "out.txt"
+    },
     "root": {
       "$comment": "How a stock N3 is switched to root ADB (docs/safety.md, N3 root ADB). source/destination/cmd_set/cmd_id/type are the DUML frame of the stock dji_blackbox log-export handler; dedup_prefix starts every client string so the handler's `busybox df | grep` fails before the shell runs it; adb_config is the USB configuration set afterwards; persist/script/scratch/log are the /cache/upgrade_test boot hook and where the host stages it.",
       "transport": "blackbox",

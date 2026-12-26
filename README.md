@@ -21,7 +21,7 @@ or push the joystick left from the home screen. [Preview the menu and reception 
 | Device setup | What runs | Requirements |
 |---|---|---|
 | Goggles 3 | TWGlass installer and on-device mods | Firmware `01.00.1600` |
-| [Goggles N3](docs/images/screenshots/n3.png) · beta | Firmware check, USB debugging, internal analog receiver, [TWGlass console](mods/analog/n3/README.md), boot auto-start, standalone decoder and USB preview | Build `29024` (`01.00.0900`). Analog on 45 channels and an HDZero camera on L4 have been shown on one N3 on the bench. |
+| [Goggles N3](docs/images/screenshots/n3.png) · beta | Firmware check, USB debugging, internal analog receiver, [TWGlass console](mods/analog/n3/README.md), boot auto-start, standalone decoder and USB preview, [Screen Cast over ADB](docs/backlog-n3-screencast.md) | Build `29024` (`01.00.0900`). Analog on 45 channels, an HDZero camera on L4 and the liveview media channel have been shown on one N3 on the bench; liveview frames with an aircraft are still open. |
 | [Goggles 2](docs/images/screenshots/g2.png) · experimental | Root ADB, PC Display over stock DJI Virtual Flight, [TWGlass console and native analog receiver](mods/analog/g2/README.md) | USB debugging from the site or `tg adb` writes the marker the boot reads (V01.05 only; DJI's updater then does not see the goggles). PC Display needs desktop Chrome or Edge, H.264 encoding and a USB data cable. The console requires Android build `19109`. Analog also needs stock radio image `10.00.81.84` and the public o-gs TBIE key. Host tests only. |
 
 On a stock N3 open **Firmware and USB debugging**. **Enable USB debugging** switches it
@@ -194,7 +194,7 @@ includes the interactive preview. See the [mod library](docs/images/screenshots/
 | [Aircraft List](mods/aircraft_list) | Hide aircraft you don't fly from the goggles' Select Aircraft list; pairing and switching stay as they are. |
 | [Analog FPV](mods/analog) | Analog 5.8 GHz video, received by the goggles' own radio: no receiver module, no PC *(beta)*. |
 | [HDZero FPV](mods/hdzero) | Beta, bench only. Goggles 3 build 38460 tested on L4 at 540p60 Narrow on CPU and 540p90 Wide on CPU and Sparrow2 DSP. CPU had fewer picture errors. N3 build 29024 has a standalone bench receiver for 540p60 Narrow on CPU, tested with a camera on L4. |
-| [Screen Cast](mods/screencast) | Share the goggles' video with a PC over USB or a network (beta). |
+| [Screen Cast](mods/screencast) | Share the goggles' video with a PC over USB or a network, or on Goggles N3 over ADB (beta). |
 | [Network](mods/network) | Set up a Wi-Fi connection for supported mods (beta). |
 | [template](mods/template) | Minimal starter template for authoring new mods. |
 | Core ([display](device/core/display), [menu](device/core/menu)) | Always installed: *More* menu integration, the console on joystick left from the home screen, UI-hide lease, and health monitoring. |
