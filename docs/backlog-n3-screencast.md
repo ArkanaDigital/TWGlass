@@ -11,9 +11,9 @@ Tanpa perintah host (setelah N3 Analog terpasang permanen dan root ADB aktif):
 
 - **Mods → Screen Cast** di console TWGlass N3 menyalakan/mematikan jembatan. Sakelar
   tersimpan lewat `/data/local/tmp/odji/screencast.off`.
-- Boot hook N3 menyalakan display capture (`tw-screensrc 1`), menjalankan bridge
-  `--listen=127.0.0.1:47800` secara default bila belum dimatikan dari menu, dan menjaga root
-  ADB aktif di USB (sama seperti `tg adb --persist`) agar PC langsung menemukan N3.
+- Boot hook N3 menyalakan display capture (`tw-screensrc 1`) setelah UI mod selesai start,
+  menjalankan bridge `--listen=127.0.0.1:47800` secara default bila belum dimatikan dari menu,
+  dan menjaga root ADB aktif di USB (sama seperti `tg adb --persist`) agar PC langsung menemukan N3.
 - `ark-goggles` (Ark Race Monitor) mendeteksi N3 di USB, memasang `adb forward tcp:47800
   tcp:47800` sendiri, lalu menemukan **DJI Goggles N3** sebagai sumber Screen Cast.
 
@@ -76,7 +76,7 @@ Satu N3 (`01.00.0900`, build `29024`, tanpa aircraft):
   memanggil `/vendor/tw-screensrc 1` bila ada.
 - `/vendor` kembali read-only, SHA-256 kedua biner cocok, `/system` tidak disentuh.
 
-## Tombol menu dan deteksi race monitor (host-tested, belum diuji di perangkat)
+## Tombol menu dan deteksi race monitor (validated di perangkat, 2026-12-26)
 
 - Menu N3: baris **Mods → Screen Cast** (sakelar ON/OFF) menjalankan `/vendor/tw-screensrc 1`
   lalu `/vendor/tw-screencast --listen=127.0.0.1:47800`, atau `--stop`, langsung dari
@@ -85,9 +85,13 @@ Satu N3 (`01.00.0900`, build `29024`, tanpa aircraft):
   dari menu). Bridge mode `--listen` tidak lagi keluar sendiri setelah 30 menit tanpa PC.
 - `ark-goggles` menjalankan `adb forward tcp:47800 tcp:47800` sendiri saat N3 terlihat di ADB,
   lalu menambahkan `127.0.0.1:47800` sebagai **DJI Goggles N3** tanpa `./tg`.
-- **Not yet validated:** menu ON/OFF, auto-start bridge, boot-hook ADB re-arm + auto forward di
-  N3 fisik, dan `ark-goggles` yang mendeteksi/menerima N3 lewat forward otomatis (N3 tidak
-  terdeteksi di USB saat perubahan ini dibuat).
+- **Tervalidasi di perangkat (satu N3, 2026-12-26):** install bundle baru; boot hook menyalakan
+  bridge `127.0.0.1:47800`; `ark-goggles` memasang forward otomatis dan menemukan **DJI Goggles
+  N3**; tombol **Mods → Screen Cast** ON/OFF dari tombol fisik (ON menyalakan helper + bridge,
+  OFF menulis `screencast.off` dan menghentikan bridge); rekaman H.264 1920x1080 mengalir lewat
+  forward (193–247 frame per 4–5 detik).
+- **Belum tervalidasi:** auto-start setelah power-cycle penuh, re-arm ADB otomatis setelah
+  power-cycle, dan sakelar OFF bertahan setelah reboot.
 
 ## Yang masih terbuka
 
