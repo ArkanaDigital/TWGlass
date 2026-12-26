@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* phone_driver direct <file>    every packet of a film, then those after two jumps
  * phone_driver <port> <page>    the same of every film that is chosen on the page, read through it. Then a clock runs in
- *                               the film's place until it is left; what the page's buttons have asked for is told. */
+ *                               the film's place until it is left; what the page's buttons have asked for is told. A
+ *                               film whose name begins with "Whole" ends when the clock has run through it. */
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,8 +63,9 @@ int main(int argc, char **argv) {
             if (to) { at = to - 1; printf("to %lld\n", (long long)at); }
             if (atomic_load(&l->state) == FILM_PLAYING) at += 5000;
             atomic_store(&l->at, at < length ? at : length);
+            if (at >= length && strstr(v.path, "/Whole")) { atomic_store(&l->through, 1); break; }
         }
-        printf("left: %s, skips %d, louder %d %s\n", atomic_load(&l->state) == FILM_PLAYING ? "playing" : "paused", atomic_load(&l->skips),
+        printf("%s: %s, skips %d, louder %d %s\n", atomic_load(&l->through) ? "over" : "left", atomic_load(&l->state) == FILM_PLAYING ? "playing" : "paused", atomic_load(&l->skips),
                atomic_load(&l->louder), why);
         usleep(100000);                     /* a film's own process does not end at once either */
         phone_ended(why);

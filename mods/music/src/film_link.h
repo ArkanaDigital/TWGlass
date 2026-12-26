@@ -47,6 +47,7 @@ typedef struct {
     _Atomic int64_t at, length;
     /* the film's, at its end */
     char why[128];                  /* why it could not go on, "": it could */
+    _Atomic int through;            /* it was seen to its end, not left before */
 } film_link;
 
 /* Behind the link, when the film lies on a phone: those pieces of its file that are here. The film's process says where

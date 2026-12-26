@@ -419,6 +419,7 @@ static const char *watch(void) {
         play_turn(&f.v);
         if (f.v.trouble) return f.v.trouble;
         const int64_t to = atomic_exchange(&f.link->jump, 0);
+        if (f.v.over) atomic_store(&f.link->through, 1);
         if (f.v.over || atomic_load(&f.link->leave)) return "";
         if (to && !play_fixed()) { f.used = now; jump(to - 1); }
         if (film_waits() > LATE_MS && now > f.say_until - EXPLAINS_MS / 2) explain("Waiting for your phone. Keep its page open and its screen on.", 1);

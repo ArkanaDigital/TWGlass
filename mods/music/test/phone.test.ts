@@ -11,7 +11,7 @@ import { hostC } from "../../../host/testing.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
 import contract from "../contract.json" with { type: "json" };
 import { block, el, num, u32 } from "./matroska.ts";
-import { openPage } from "./page.ts";
+import { Disk, openPage } from "./page.ts";
 
 const { after, before, test } = hostC;
 
@@ -42,7 +42,7 @@ after(() => { goggles?.kill(); rmSync(TMP, { recursive: true, force: true }); })
 
 const line = async () => (await lines.next()).value as string;
 const post = async (to: string, body?: Buffer | string) => (await fetch(`http://127.0.0.1:${port}/${to}`, { method: "POST", body: body as BodyInit })).text();
-const now = async () => await (await fetch(`http://127.0.0.1:${port}/now`)).json() as { film: number; over: boolean; playing: boolean; at: number; length: number; waits: boolean; why: string };
+const now = async () => await (await fetch(`http://127.0.0.1:${port}/now`)).json() as { film: number; over: boolean; through: boolean; playing: boolean; at: number; length: number; waits: boolean; why: string };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async (what: () => Promise<boolean> | boolean) => { for (let i = 0; !await what(); i++) { assert.ok(i < 400); await sleep(20); } };
 
@@ -92,6 +92,7 @@ test("what the goggles read through the phone is what is in its file, and no pie
     const phone = await send(film, name);
     assert.deepEqual([await line(), await line()], [`film ${FOLDER}/${name}`, direct]);
     assert.ok(phone.asked.length <= Math.ceil(film.length / PIECE) * 2, phone.asked.join(" "));     // two jumps back
+    assert.ok(phone.asked.slice(0, 3).includes(Math.ceil(film.length / PIECE) - 1), "the film's end comes early: most have their index there");
     await post(`do?film=${phone.id}&what=stop`);
     await phone.done;
     assert.equal(await line(), "left: playing, skips 0, louder 0 ");
@@ -103,7 +104,7 @@ test("its subtitles come with it, and the page is its remote control", async () 
   assert.deepEqual([await line(), await line()], [`film ${FOLDER}/Old Film.mp4`, `beside ${FOLDER}/Old Film.en.srt: English`]);
   assert.match(await line(), /, 1$/);
   await until(async () => (await now()).at > 0.05);
-  assert.deepEqual({ ...await now(), at: 0 }, { film: Number(phone.id), over: false, playing: true, at: 0, length: 2, waits: false, volume: 40, why: "" });
+  assert.deepEqual({ ...await now(), at: 0, page: "" }, { page: "", film: Number(phone.id), over: false, through: false, playing: true, at: 0, length: 2, waits: false, volume: 40, why: "" });
   for (const what of ["what=on", "what=on", "what=back", "what=louder", "what=pause", "to=1500"]) await post(`do?film=${phone.id}&${what}`);
   assert.equal(await line(), "to 1500000");
   await until(async () => { const s = await now(); return !s.playing && s.at === 1.5; });
@@ -186,6 +187,7 @@ test("on the page a film stays chosen while an answer about the one before is st
     assert.match(await line(), /, 1$/);
     await new Promise<void>((done) => { asked = done; });
     page.choose(chosen(large(), "Second.mkv"));
+    page.tap(1);
     assert.match(await line(), /^left: /);
     assert.equal(await line(), `film ${FOLDER}/Second.mkv`);
     assert.match(await line(), /, 1$/);
@@ -207,7 +209,7 @@ test("on the page the time goes on after the slider was put back where it was, w
     place.fire("pointerup");
     await until(() => at() === "0:03");
     page.$("stop").fire("click");
-    await until(() => page.sees[0] === "ended");
+    await until(() => page.sees[0] === "shelf");
   } finally {
     page.close();
     await post(`do?film=${(await now()).film}&what=stop`);
@@ -222,8 +224,8 @@ test("the page says when the phone cannot read the film any more, and when the g
   writeFileSync(path, "another");
   try {
     page.choose(gone);
-    await until(() => page.sees[0] === "ended");
-    assert.equal(page.sees[1], "This phone does not let the page read the film any more. Choose it anew.");
+    await until(() => page.sees[0] === "shelf" && page.sees[1] !== "");
+    assert.deepEqual([page.sees[1], page.films], ["This phone does not let the page read that film any more. Choose it again.", ["Gone: Choose it again to watch it"]]);
   } finally {
     page.close();
     for (const l of [/^film /, /^left: /]) assert.match(await line(), l);
@@ -231,24 +233,26 @@ test("the page says when the phone cannot read the film any more, and when the g
   let tries = 0;
   const refused = openPage(PAGE, `http://127.0.0.1:${port}/`, async (to) => {
     if (!to.includes("Never")) return;
-    if (++tries === 20) refused.choose(chosen(fixture("film.mp4"), "Good.mp4"));        // before the page gives the other one up
+    if (++tries === 20) { refused.choose(chosen(fixture("film.mp4"), "Good.mp4")); refused.tap(1); }        // before the page gives the other one up
     throw new Error("not now");
   }, 20);
   try {
     refused.choose(chosen(fixture("film.mp4"), "Never.mp4"));
-    await until(() => refused.sees[0] === "choose");
-    assert.deepEqual([tries, refused.sees[2]], [10, "The goggles did not take this film. Choose it once more."]);
-    refused.choose(chosen(fixture("film.mp4"), "Never.mp4"));
+    await until(() => refused.sees[0] === "shelf" && refused.sees[1] !== "");
+    assert.deepEqual([tries, refused.sees[1]], [10, "The goggles did not take this film. Try it once more."]);
+    refused.tap(0);
     assert.equal(await line(), `film ${FOLDER}/Good.mp4`);
     assert.match(await line(), /, 1$/);
-    assert.deepEqual(refused.sees.slice(0, 2), ["remote", ""]);
+    assert.deepEqual(refused.sees, ["remote", ""]);
     refused.$("stop").fire("click");
     assert.match(await line(), /^left: /);
   } finally { refused.close(); }
 });
 
 test("a film the phone gives up at last does not stop the one chosen after it", async () => {
-  const page = openPage(PAGE, `http://127.0.0.1:${port}/`, undefined, 100), failed: (() => void)[] = [];
+  const alone = new Disk(), failed: (() => void)[] = [];
+  alone.local.keep = "no";                          // or making the copy would read the film too
+  const page = openPage(PAGE, `http://127.0.0.1:${port}/`, undefined, 100, alone);
   const far = { name: "Far.mp4", size: 5 * PIECE, slice: () => ({ arrayBuffer: () => new Promise((_, no) => { failed.push(() => no(new Error("gone"))); }) }) };
   try {
     page.choose(far as unknown as File);
@@ -256,6 +260,7 @@ test("a film the phone gives up at last does not stop the one chosen after it", 
     for (let i = 0; i < 4; i++) { await until(() => failed.length === 3); for (const f of failed.splice(0)) f(); }
     await until(() => failed.length === 3);
     page.choose(chosen(fixture("film.mp4"), "Near.mp4"));
+    page.tap(1);
     for (const l of [/^left: /, /^film .*Near/, /, 1$/]) assert.match(await line(), l);
     for (const f of failed) f();
     await sleep(200);
@@ -263,6 +268,114 @@ test("a film the phone gives up at last does not stop the one chosen after it", 
     page.$("stop").fire("click");
     assert.match(await line(), /^left: /);
   } finally { page.close(); }
+});
+
+test("one film follows the other on the shelf when it was seen to its end, not when it was left", async () => {
+  const page = openPage(PAGE, `http://127.0.0.1:${port}/`, undefined, 20);
+  try {
+    page.choose(chosen(fixture("film.mp4"), "Whole One.mp4"), chosen(fixture("film.mkv"), "Two_of_them.mkv"), chosen(fixture("film.mp4"), "Three.mp4"),
+      new File(["1\n00:00:01,000 --> 00:00:02,000\nHalo\n"], "Two_of_them.id.srt"), new File([""], "Nobody's.srt"));
+    for (const l of [/^film .*\/Whole One\.mp4$/, /, 1$/]) assert.match(await line(), l);
+    assert.deepEqual([page.sees[0], page.films.map((f) => f.split(":")[0])], ["remote", ["Whole One", "Two of them", "Three"]]);
+    for (const l of [/^over: /, /^film .*\/Two_of_them\.mkv$/, /^beside .*: Indonesian$/, /, 1$/]) assert.match(await line(), l);
+    await until(() => page.sees[0] === "remote");
+    assert.equal((await now()).through, false, "that was the film before");
+    page.$("stop").fire("click");
+    assert.match(await line(), /^left: /);
+    await until(() => page.sees[0] === "shelf");
+    await sleep(600);
+    assert.equal((await now()).over, true, "nothing follows a film that was left");
+    page.tap(0);
+    for (const l of [/^film .*One/, /, 1$/, /^over: /]) assert.match(await line(), l);
+    await until(() => !page.$("bar").hidden && page.$("bar-name").textContent === "Two of them");
+    page.$("bar-do").fire("click");
+    await sleep(600);
+    assert.deepEqual([(await now()).over, page.$("bar").hidden], [true, true], "nor one the user does not want now");
+  } finally { page.close(); }
+});
+
+test("the shelf is still there when the page is opened again, and its films are played from their copies", async () => {
+  const disk = new Disk(), film = large(20 * 1024 * 1024), path = join(TMP, "Two Parts.mkv"), at = `http://127.0.0.1:${port}/`;
+  writeFileSync(path, film);
+  const direct = execFileSync(BIN, ["direct", path]).toString().split("\n")[0];
+  let page = openPage(PAGE, at, undefined, 20, disk);
+  try {
+    page.choose(chosen(fixture("film.mp4"), "Small.mp4"), chosen(film, "Two Parts.mkv"));
+    for (const l of [/^film .*Small/, /, 1$/]) assert.match(await line(), l);
+    await until(() => disk.all.parts.size === 3 && !page.films.some((f) => f.includes("Kept")));
+    page.up(1);
+    page.close();
+    // the goggles have not lost the film yet, and the page goes on with it
+    page = openPage(PAGE, at, undefined, 20, disk);
+    await until(() => page.sees[0] === "remote" && page.$("title").textContent === "Small");
+    page.$("back").fire("click");
+    assert.deepEqual([page.sees[0], page.films.map((f) => f.split(":")[0])], ["shelf", ["Two Parts", "Small"]]);
+    await until(() => page.posters.every((p) => p === "a picture"));
+    page.tap(0);
+    assert.match(await line(), /^left: /);
+    assert.deepEqual([await line(), await line()], [`film ${FOLDER}/Two Parts.mkv`, direct]);
+    page.remove(0);
+    assert.match(await line(), /^left: /);
+    await until(() => disk.all.parts.size === 1);
+    page.close();
+    page = openPage(PAGE, at, undefined, 20, disk);
+    await until(() => page.films.length > 0);
+    assert.deepEqual(page.films.map((f) => f.split(":")[0]), ["Small"]);
+    // the browser needed the room for something else
+    disk.all.parts.clear();
+    page.tap(0);
+    await until(() => page.sees[1] === "Small is not on this phone any more. Choose it again.");
+  } finally { page.close(); }
+});
+
+test("a film there is no room for, and a browser that keeps nothing: it plays all the same, and has to be chosen again next time", async () => {
+  const at = `http://127.0.0.1:${port}/`, disk = new Disk();
+  disk.full = true;
+  for (const keeps of [disk, null]) {
+    let page = openPage(PAGE, at, undefined, 20, keeps);
+    try {
+      page.choose(chosen(fixture("film.mp4"), "Full.mp4"));
+      for (const l of [/^film /, /, 1$/]) assert.match(await line(), l);
+      await until(() => page.sees[0] === "remote");
+      page.$("stop").fire("click");
+      assert.match(await line(), /^left: /);
+      page.close();
+      page = openPage(PAGE, at, undefined, 20, keeps);
+      await sleep(200);
+      assert.deepEqual(page.films, keeps ? ["Full: Choose it again to watch it"] : []);
+      if (!keeps) continue;
+      page.tap(0);
+      page.choose(chosen(fixture("film.mkv"), "Full.mp4"));        // the phone may have converted it another way this time
+      for (const l of [/^film /, /, 1$/]) assert.match(await line(), l);
+      assert.equal(page.films.length, 1);
+      await until(() => page.sees[0] === "remote");
+      page.$("stop").fire("click");
+      assert.match(await line(), /^left: /);
+    } finally { page.close(); }
+  }
+});
+
+test("a phone keeps the page to open it without the goggles, and changes it for theirs when that is another one and nothing is lost by it", async () => {
+  const at = `http://127.0.0.1:${port}/`, served = join(TMP, "served.html"), answer = await fetch(at), state = await fetch(`${at}now`);
+  writeFileSync(served, await answer.text());
+  assert.match(answer.headers.get("cache-control")!, /^max-age=\d{7,}$/);
+  assert.equal(state.headers.get("cache-control"), "no-store");
+  assert.equal(readFileSync(served, "utf8"), readFileSync(PAGE, "utf8").replace('data-page="00000000"', `data-page="${((await state.json()) as { page: string }).page}"`));
+  for (const [kept, chooses, reloads] of [[served, false, 0], [PAGE, false, 1], [PAGE, true, 0]] as const) {
+    const page = openPage(kept, at, undefined, 20);
+    try {
+      if (chooses) {
+        page.choose(chosen(fixture("film.mp4"), "Chosen.mp4"));
+        for (const l of [/^film /, /, 1$/]) assert.match(await line(), l);
+      }
+      await until(() => page.$("link").className === "on");
+      await sleep(200);
+      assert.equal(page.reloads, reloads);
+      if (!chooses) continue;
+      page.$("stop").fire("click");
+      assert.match(await line(), /^left: /);
+    } finally { page.close(); }
+  }
 });
 
 test("a page still open from an earlier run of the program has no say in this one's films", async () => {
@@ -310,7 +423,7 @@ const raw = (text: string | Buffer, then?: string) => new Promise<string>((done)
 test("only its own page may ask, and nothing a stranger in the same network sends does harm", async () => {
   const { film: before } = await now(), host = `Host: 127.0.0.1:${port}\r\n`, no = async (code: number, text: string) => assert.equal(await raw(text), `HTTP/1.1 ${code} No`, text.slice(0, 60));
   assert.equal(await raw(`GET / HTTP/1.1\r\n${host}\r\n`), "HTTP/1.1 200 OK");
-  assert.equal(await (await fetch(`http://127.0.0.1:${port}/`)).text(), readFileSync(PAGE, "utf8"));
+  assert.equal(await (await fetch(`http://127.0.0.1:${port}/`)).text().then((t) => t.replace(/data-page="\w+"/, 'data-page="00000000"')), readFileSync(PAGE, "utf8"));
   await no(403, `GET / HTTP/1.1\r\nHost: films.example:${port}\r\n\r\n`);
   await no(403, "GET / HTTP/1.1\r\n\r\n");
   await no(403, `POST /film?size=9&name=a.mp4 HTTP/1.1\r\n${host}Origin: http://films.example\r\n\r\n`);

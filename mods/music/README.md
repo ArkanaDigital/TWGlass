@@ -110,28 +110,42 @@ lists, whatever folder they are in (four deep), and **Movies** goes to them. No 
 
 ## From a phone
 
-A film on an iPhone or an Android phone plays on the goggles without an app: the phone's browser sends it over Wi-Fi
-while it plays.
+Films on an iPhone or an Android phone play on the goggles without an app from a store: the phone's browser sends them
+over Wi-Fi while they play.
 
 1. Put the [Network mod](../network/README.md) on the goggles as well. It brings their Wi-Fi.
 2. More → TWGlass → Mods → Music → **Movies from phone**. The goggles join the network you chose for them, or open their
-   own when none is set or it refuses them. The card shows the network's name and an address.
-3. On the phone, join the same Wi-Fi, open the address in the browser and choose a film. For subtitles, choose the
-   `.srt` or `.vtt` file together with it.
+   own, `twglass`, when none is set or it refuses them. The card shows the network's name and an address.
+3. On the phone, join the same Wi-Fi, open the address in the browser and choose your films. For subtitles, choose the
+   `.srt` or `.vtt` files together with them.
 
-The page is then a remote control: pause, 10 s back or on, any place in the film, the volume. The stick does what it
-does during [any film](#films), and the table of what plays goes for these films too.
+**On an iPhone set this once**, or its own recordings take minutes to begin: iPhones convert them before a page gets
+them, although the goggles play them as they are. In the photo picker open Options (it may be behind the three dots) and
+choose **Current** under Format. The iPhone remembers it, in Safari and in the app below each for itself. It does not
+convert films from Files.
 
+The page has a shelf of your films, and is the remote control of the one that runs: pause, 10 s back or on, any place in
+the film, the volume, the next film. The stick does what it does during [any film](#films), and the table of what plays
+goes for these films too.
+
+- 5 s after a film was seen to its end the next one on the shelf follows, unless you say **Not now**. **Edit** changes
+  their order and removes them.
+- The phone keeps copies of the films, so the shelf is still there next time. They are the same files once more, 8 GB
+  at most; the one not watched the longest goes first. **Edit** → **Keep copies on this phone** switches them off: each
+  film then has to be chosen again when the page was closed. A private window keeps nothing.
+- As an app: on an iPhone tap Share, then **Add to Home Screen**; on Android it is in the browser's menu. It belongs to
+  the address, which is always the same in the goggles' own Wi-Fi. On an iPhone it has a shelf of its own, which stays;
+  Safari may empty the page's shelf after a week without a visit. Once it has been open for half a minute it opens
+  without the goggles too, and finds them by itself when they show the card.
 - Leave the page in front. It keeps the phone's screen on while a film runs, as a locked phone may stop sending. The film
   then waits for it and closes after a minute and a half, or after 8 s if it had not begun yet. BACK closes it at once.
-- An iPhone copies a film from Photos before it sends it, so a long one takes a moment to begin.
 - The phone may warn that this Wi-Fi has no internet. Stay in it all the same.
 - The film is not kept on the goggles, only its name and the place where you left it.
-- Whoever is in the same Wi-Fi can open the page, stop your film or send another. The page is there only while the card is
-  open or a phone's film runs. Give the goggles' own Wi-Fi a password of yours where strangers are near.
-
-**Not tried with a real phone over Wi-Fi yet**: only with a PC through the USB cable, and with Apple's iPhone Simulator
-against the same program on a Mac.
+- Whoever is in the same Wi-Fi can open the page, stop your film or send another, and the password of the goggles' own
+  Wi-Fi is the same on all of them until you change it. The page is there only while the card is open or a phone's film
+  runs. Choose a password of yours where strangers are near.
+- The copies belong to the goggles' address. In another Wi-Fi, a device with the same address could read them if you open
+  its page in the same browser.
 
 ## Before you fly with it
 

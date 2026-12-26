@@ -3,7 +3,7 @@
   "sdk": "^1.2.0",
   "id": "music",
   "name": "Music",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "summary": "Plays the music and films on your SD card or a USB drive, and films from your phone, to Bluetooth or USB-C headphones, music also in flight.",
   "description": "Goggles 3 have no speaker, so the sound goes to Bluetooth earbuds and headphones of any make, or to headphones in the USB-C socket. Copy MP3 files into the Music folder of the SD card. Pair headphones in TWGlass → Mods → Music. Hold the stick left on the home screen or over the live picture and the player opens at the bottom, left or right edge: the stick then plays, pauses, skips and sets the volume, and the player closes by itself while the music goes on. Films: copy MP4 or MKV files (H.264 or H.265) into the Movies folder and open TWGlass → Mods → Music → Movies; subtitles come from the film or from an .srt file beside it. Or plug a USB drive (exFAT or FAT32) into the goggles: its songs and films join the lists. Or open Movies from phone: your iPhone or Android phone then sends a film from its browser, over Wi-Fi, with the Network mod. Close a film before you switch your aircraft on. Bluetooth uses 2.4 GHz, as O4 can: its effect on the video link has not been measured.",
   "authors": [{ "name": "ArkanaDigital" }],

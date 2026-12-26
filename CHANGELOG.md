@@ -5,6 +5,12 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 ## Unreleased
 
+### Music 0.5.0
+
+- Films from a phone stay on a shelf in its browser: they need not be chosen again, the next one follows by itself, and
+  the page can be kept as an app that opens without the goggles too ([README](mods/music/README.md#from-a-phone)).
+- A phone's film begins sooner.
+
 ### Network 0.3.2
 
 - The hotspot is called `twglass` and its password is `twglass1`, unless you set your own.

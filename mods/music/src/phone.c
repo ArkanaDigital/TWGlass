@@ -55,10 +55,11 @@ static struct {
     int listener, stop;
     char *page;
     size_t page_n;
+    uint32_t page_is;               /* tells one page from another: phones keep it, to open it without the goggles too */
     int64_t heard;
     phone_view v;
     uint64_t size;
-    int over;                       /* the number of the last film that has ended */
+    int over, through;              /* the number of the last film that has ended, and whether it was seen to its end */
     char why[128];
     film_link *link;
     film_pieces *here;
@@ -120,8 +121,9 @@ static void drop(conn *c) {
 static void answer(conn *c, int code, const char *type, const void *body, size_t n) {
     char head[256];
     const size_t k = (size_t)snprintf(head, sizeof head, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
-                                      "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n%s\r\n", code, code == 200 ? "OK" : "No",
-                                      type, n, code == 200 ? "" : "Connection: close\r\n");
+                                      "Cache-Control: %s\r\nX-Content-Type-Options: nosniff\r\n%s\r\n", code, code == 200 ? "OK" : "No",
+                                      type, n, body == p.page ? "max-age=31536000" : "no-store",
+                                      code == 200 ? "" : "Connection: close\r\n");
     c->route = R_NONE;
     c->parked = 0;
     for (size_t i = 0; i < 2; i++) {
@@ -153,8 +155,9 @@ static void say_now(conn *c) {
     }
     why[n] = 0;
     film_link *l = p.link;
-    const int k = snprintf(text, sizeof text, "{\"film\":%d,\"over\":%s,\"playing\":%s,\"at\":%.2f,\"length\":%.2f,\"waits\":%s,\"volume\":%d,\"why\":\"%s\"}",
-                           p.v.film, p.over == p.v.film ? "true" : "false", l && atomic_load(&l->state) == FILM_PLAYING ? "true" : "false",
+    const int k = snprintf(text, sizeof text, "{\"page\":\"%08x\",\"film\":%d,\"over\":%s,\"through\":%s,\"playing\":%s,\"at\":%.2f,\"length\":%.2f,\"waits\":%s,\"volume\":%d,\"why\":\"%s\"}",
+                           p.page_is, p.v.film, p.over == p.v.film ? "true" : "false", p.over == p.v.film && p.through ? "true" : "false",
+                           l && atomic_load(&l->state) == FILM_PLAYING ? "true" : "false",
                            l ? (double)atomic_load(&l->at) / 1e6 : 0, l ? (double)atomic_load(&l->length) / 1e6 : 0,
                            p.here && atomic_load(&p.here->waits) ? "true" : "false", l ? atomic_load(&l->volume) : 0, why);
     answer(c, 200, "application/json", text, (size_t)k);
@@ -429,9 +432,17 @@ int phone_on(int port, const char *page) {
     struct stat st;
     FILE *f = fopen(page, "re");
     free(p.page);
-    p.page = f && fstat(fileno(f), &st) == 0 && st.st_size > 0 ? malloc((size_t)st.st_size) : NULL;
+    p.page = f && fstat(fileno(f), &st) == 0 && st.st_size > 0 ? malloc((size_t)st.st_size + 1) : NULL;
     p.page_n = p.page ? fread(p.page, 1, (size_t)st.st_size, f) : 0;
     if (f) fclose(f);
+    p.page_is = 2166136261u;
+    for (size_t i = 0; i < p.page_n; i++) p.page_is = (p.page_is ^ (uint8_t)p.page[i]) * 16777619u;
+    if (p.page_n) {
+        p.page[p.page_n] = 0;
+        char *own = strstr(p.page, "data-page=\"00000000\""), is[9];
+        snprintf(is, sizeof is, "%08x", p.page_is);
+        if (own) memcpy(own + strlen("data-page=\""), is, 8);       /* the page knows which one it is by what it got here */
+    }
     mkdir(TG_MUSIC_PHONE, 0700);
     empty_folder();
     for (int i = 0; i < CONNS; i++) p.c[i].fd = p.c[i].piece = -1;
@@ -490,6 +501,7 @@ void phone_ended(const char *why) {
     /* it was not the last one chosen when that has just stopped it; without p.here it never began */
     if (!p.here || !atomic_load(&p.here->gone)) p.over = p.v.film;
     snprintf(p.why, sizeof p.why, "%s", why);
+    p.through = p.link && atomic_load(&p.link->through);
     p.link = NULL;
     p.here = NULL;
     pthread_mutex_unlock(&p.mu);
