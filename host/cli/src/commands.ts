@@ -29,6 +29,7 @@ import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts"
 import { ciBundle } from "./web.ts";
 import { screencast } from "./screencast.ts";
 import { serveNetwork, stopServing } from "./serve.ts";
+import { forwardN3Cast, forwardN3Fixed, n3Screencast, removeN3Forward, startN3Screencast, stopN3Screencast } from "./n3screencast.ts";
 import { installedNetwork, NETWORK_USAGE, networkChanges, networkJson, networkText } from "./network.ts";
 import { toConfig } from "../../../mods/network/web/settings.ts";
 import { explainUnopenable, windowsDrivers } from "./winusb.ts";
@@ -571,15 +572,33 @@ register("network", {
 });
 
 register("screencast", {
-  summary: "watch the goggles' H.264 liveview (drone video + OSD) or the drone's own picture (raw NV12) here (Screen Cast mod, over USB or the network)",
-  usage: "tg screencast [--serial=S | --host=HOST[:PORT] | --discover [--discovery-port=PORT]] [--source=liveview|drone] [--scale=1|2|4] [--fps=1..30] [--out=FILE | --stdout | --tcp[=PORT]]\n       tg screencast --serve [--serial=S]   start the goggles' bridge on the Network link (needs it up; no USB fallback), then watch with --discover\n       tg screencast --stop [--serial=S]    stop the running bridge",
+  summary: "watch the goggles' H.264 liveview (drone video + OSD) or the drone's own picture (raw NV12) here (Screen Cast mod, over USB or the network; --n3 on Goggles N3 through ADB)",
+  usage: "tg screencast [--serial=S | --host=HOST[:PORT] | --discover [--discovery-port=PORT]] [--source=liveview|drone] [--scale=1|2|4] [--fps=1..30] [--out=FILE | --stdout | --tcp[=PORT]]\n       tg screencast --serve [--serial=S]   start the goggles' bridge on the Network link (needs it up; no USB fallback), then watch with --discover\n       tg screencast --stop [--serial=S]    stop the running bridge\n       tg screencast --n3 [--serial=S] ...  stream from Goggles N3 through the ADB forward (starts and stops its bridge)\n       tg screencast --n3 --serve [--serial=S]  start the N3 bridge and forward 127.0.0.1:47800 for ark-goggles; --n3 --stop ends it",
   run: (a, out) => stdoutErrors(a, async () => {
+    const isN3 = a.flags.has("n3");
+    if (isN3 && typeof a.flags.get("n3") === "string") throw new Error("--n3 takes no value");
     if (a.flags.has("serve") || a.flags.has("stop")) {
       const serve = shows(a, "serve"), stop = shows(a, "stop");
       if (serve === stop) throw new Error(serve ? "use --serve or --stop, not both" : "--serve and --stop take no value");
       const which = serve ? "serve" : "stop";
-      for (const k of a.flags.keys()) if (!["serve", "stop", "serial", "json"].includes(k)) throw new Error(`--${which} takes only --serial (got --${k})`);
+      for (const k of a.flags.keys()) if (!["serve", "stop", "serial", "json", "n3"].includes(k)) throw new Error(`--${which} takes only --serial (got --${k})`);
       if (a.pos.length) throw new Error(`unexpected screencast argument: ${a.pos[0]}`);
+      if (isN3) {
+        const dev = await connectDevice(serial(a), { requireInstaller: false });
+        const model = (await dev.sh("getprop ro.product.device")).out.trim();
+        if (platform(model) !== "zv300") throw new Error("--n3 is only for Goggles N3");
+        if (serve) {
+          await startN3Screencast(dev, progress(a, out));
+          const local = forwardN3Fixed(dev);
+          out(`serving the N3 Screen Cast bridge on 127.0.0.1:${local} (PC: tg screencast --host=127.0.0.1:${local}; stop: tg screencast --n3 --stop)`,
+            { ok: true, serving: true, host: `127.0.0.1:${local}`, port: local });
+          return 0;
+        }
+        const was = await stopN3Screencast(dev, progress(a, out));
+        if (was) removeN3Forward(dev, n3Screencast.port);
+        out(was ? "stopped the N3 Screen Cast bridge" : "no N3 Screen Cast bridge was running", { ok: true, stopped: was });
+        return 0;
+      }
       const dev = await connectDevice(serial(a));
       if (which === "serve") {
         const line = await serveNetwork(dev, progress(a, out));
@@ -612,10 +631,11 @@ register("screencast", {
     const discover = a.flags.has("discover");
     if (a.flags.has("host") && !host) throw new Error("--host needs HOST or HOST:PORT");
     if (host && discover) throw new Error("use --host or --discover, not both");
+    if (isN3 && (a.flags.has("host") || discover)) throw new Error("--n3 connects through ADB; use it without --host or --discover");
     const discoveryPort = num("discovery-port", (n) => n >= 1 && n <= 65535, "a port (1..65535)");
     if (a.flags.has("discovery-port") && (discoveryPort === undefined || !discover)) throw new Error("--discovery-port=PORT goes with --discover");
-    const networked = !!host || discover;
-    if (networked && serial(a)) throw new Error("--serial selects a USB device; use it without --host or --discover");
+    const networked = !!host || discover || isN3;
+    if (networked && !isN3 && serial(a)) throw new Error("--serial selects a USB device; use it without --host or --discover");
     if (a.pos.length) throw new Error(`unexpected screencast argument: ${a.pos[0]}`);
     if (networked && format === "nv12" && scale !== undefined && scale !== 4) throw new Error("NV12 over the network needs --scale=4");
     const castScale = networked && format === "nv12" ? 4 : scale;
@@ -625,7 +645,25 @@ register("screencast", {
     const sink = tcp !== undefined ? "tcp" : file ? "file" : a.flags.has("stdout") ? "stdout" : "ffplay";
     // with --stdout the frames own stdout: say everything else on stderr
     const log = sink === "stdout" ? (s: string) => void process.stderr.write(`${s}\n`) : progress(a, out);
-    const why = await screencast({ want: { format, scale: castScale, fps }, sink, file, port, serial: serial(a), host, discover, discoveryPort, log });
+    let hostToUse = host, cleanup: (() => Promise<void>) | undefined;
+    if (isN3) {
+      const dev = await connectDevice(serial(a), { requireInstaller: false });
+      const model = (await dev.sh("getprop ro.product.device")).out.trim();
+      if (platform(model) !== "zv300") throw new Error("--n3 is only for Goggles N3");
+      await startN3Screencast(dev, log);
+      const local = forwardN3Cast(dev);
+      hostToUse = `127.0.0.1:${local}`;
+      cleanup = async () => {
+        removeN3Forward(dev, local);
+        await stopN3Screencast(dev).catch((e) => log(`could not stop the N3 bridge: ${e instanceof Error ? e.message : String(e)}`));
+      };
+    }
+    let why: string;
+    try {
+      why = await screencast({ want: { format, scale: castScale, fps }, sink, file, port, serial: isN3 ? undefined : serial(a), host: hostToUse, discover, discoveryPort, log });
+    } finally {
+      await cleanup?.();
+    }
     if (sink === "stdout") log(`screen cast ended: ${why}`);
     else out(`screen cast ended: ${why}`, { ok: true, ended: why });
     return 0;

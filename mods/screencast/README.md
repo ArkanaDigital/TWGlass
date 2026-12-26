@@ -1,6 +1,7 @@
 # Screen Cast
 
-The drone's video on a PC, over USB or the network (Wi-Fi, through the Network mod), from one of two sources:
+The drone's video on a PC, over USB or the network (Wi-Fi, through the Network mod), or on Goggles N3
+over its ADB forward, from one of two sources:
 
 - **liveview** (default): the stream the goggles already encode for the phone app: the drone's
   video composited with the OSD, H.264 1920x1080, taken from DJI's media data service and
@@ -52,6 +53,33 @@ when it reads too slowly the bridge drops what is queued and resumes at the next
 (under a second) instead of sending broken pictures.
 
 The PC sends its source and frame settings in HELO. The goggles store only the network listener settings below.
+
+## Goggles N3
+
+On Goggles N3 the mod runtime/control link is not installed; `tg screencast --n3` drives the same
+bridge binary directly through the N3 log-export handler (domain `dji_services`) and an ADB
+forward. It needs root ADB (`./tg adb`) and the Android NDK on the host.
+
+```sh
+./tg screencast --n3                    # play the liveview through ADB (starts and stops the bridge)
+./tg screencast --n3 --out=lv.h264      # record instead of playing
+./tg screencast --n3 --serve            # leave the bridge and 127.0.0.1:47800 forward for ark-goggles
+./tg screencast --n3 --stop             # stop the N3 bridge and remove the fixed forward
+```
+
+The host builds `screencast_bridge` and `tw-screensrc` for arm64, stages scripts/config under
+`/data/local/tmp/tw-screencast`, copies the verified binaries to `/vendor/tw-screencast` and
+`/vendor/tw-screensrc` (only `/vendor` files are executable by `dji_services` under enforcing
+SELinux; `/vendor` is remounted read-only again), then sets `stream_source_type=1` through
+`libmediabinder.so` before launching the bridge with `--listen=127.0.0.1:47800`. Without that
+setting the N3 media server has no LCDC display source and `zv900_app_liveview_chn` sends no frames.
+The capture is the goggles' LCDC composition, so it follows whatever is on screen: DJI O4/drone
+liveview, Analog FPV, or HDZero. `tw-screensrc` is also called from the N3 boot hook
+(`/vendor/odji_boot.sh`, after its `DISABLED` check). `--listen[=ADDR:PORT]` is the bridge's
+fixed-listener mode: no Network mod, no link probe and no discovery, same wire protocol. The N3
+Analog bundle carries both binaries, so a normal N3 install/update keeps them current. See
+[the N3 notes](../../docs/backlog-n3-screencast.md) for what was verified on hardware and what is
+still open (aircraft/HDZero tests with a live source, NV12 camera source, external `ark-goggles`).
 
 ## Stream health
 

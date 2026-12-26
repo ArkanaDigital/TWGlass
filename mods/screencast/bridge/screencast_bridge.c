@@ -72,6 +72,9 @@ static char g_end[160];                /* why (first reason wins) */
 static int g_cfd = -1;
 static int g_live_used;                /* DJI's client library ran in this process */
 static int g_net;
+static int g_fixed;                    /* --listen[=ADDR:PORT]: no Network mod, no link probe */
+static char g_fixed_ip[INET_ADDRSTRLEN];
+static int g_fixed_port;               /* 0: the config's port */
 static int g_helo_s = FIRST_CLIENT_S;
 static int g_lock = -1;
 static atomic_int *g_kid_cast;         /* network: per session slot, shared with the session processes */
@@ -1017,6 +1020,10 @@ static int serve_net(net_link_t link) {
     cast_cfg_t cfg;
     vlog("%s %s, interface %s, address %s", link.link, link.mode, link.ifname, link.ip);
     cast_config(&cfg);
+    if (g_fixed) {
+        cfg.discovery = 0;
+        if (g_fixed_port) cfg.port = g_fixed_port;
+    }
     unsigned ifindex = if_nametoindex(link.ifname);
     struct in_addr ip;
     listeners_t l = { .tcp = -1, .udp = -1 };
@@ -1055,8 +1062,8 @@ static int serve_net(net_link_t link) {
         /* the address can outlive the grant (the network mod leaves the interface to DJI's Wi-Fi as it is), and an
          * unverified grant counts as ended: the stream has no password. The check is a child in the poll set below,
          * so nothing waits for it: accepting and discovery go on. */
-        if (probe_answer(&link, &l, &cfg)) break;
-        if (now >= check && !g_probe.pid) {
+        if (!g_fixed && probe_answer(&link, &l, &cfg)) break;
+        if (!g_fixed && now >= check && !g_probe.pid) {
             if (!net_link_matches(l.tcp, link.ifname, ifindex, ip)) {
                 vlog("%s no longer has %s: restart Screen Cast on the new link", link.ifname, link.ip);
                 break;
@@ -1082,7 +1089,7 @@ static int serve_net(net_link_t link) {
         if (r < 0 && errno != EINTR) { vlog("poll: %s", strerror(errno)); rc = 1; break; }
         if (r <= 0) continue;
         /* an answer that came with a connection is read first: no session starts on a link already found lost */
-        if (probe_answer(&link, &l, &cfg)) break;
+        if (!g_fixed && probe_answer(&link, &l, &cfg)) break;
         if (pf[0].revents & (POLLERR | POLLHUP | POLLNVAL)) { vlog("the TCP listener failed"); rc = 1; break; }
         if (pf[1].revents & (POLLERR | POLLHUP | POLLNVAL)) {
             vlog("discovery stopped: the UDP socket failed");
@@ -1144,9 +1151,39 @@ static int launch_failed(const char *fmt, ...) {
 int main(int argc, char **argv) {
     int only_net = argc == 2 && !strcmp(argv[1], "--network");
     int stop = argc == 2 && !strcmp(argv[1], "--stop");
-    if (argc > 2 || (argc == 2 && !only_net && !stop)) {
-        fprintf(stderr, "usage: %s [--network | --stop] (the PC chooses the source, size and rate in its HELO)\n", argv[0]);
+    int listen = argc == 2 && !strncmp(argv[1], "--listen", 8) && (!argv[1][8] || argv[1][8] == '=');
+    if (!listen && (argc > 2 || (argc == 2 && !only_net && !stop))) {
+        fprintf(stderr, "usage: %s [--network | --listen[=ADDR:PORT] | --stop] (the PC chooses the source, size and rate in its HELO)\n", argv[0]);
         return 2;
+    }
+    if (listen) {
+        snprintf(g_fixed_ip, sizeof g_fixed_ip, "127.0.0.1");
+        g_fixed = 1;
+        const char *spec = argv[1] + (argv[1][8] == '=' ? 9 : 8);
+        if (*spec) {
+            const char *colon = strrchr(spec, ':');
+            size_t ilen = colon ? (size_t)(colon - spec) : strlen(spec);
+            if (!ilen || ilen >= sizeof g_fixed_ip) {
+                fprintf(stderr, "listen address too long\n");
+                return 2;
+            }
+            memcpy(g_fixed_ip, spec, ilen);
+            g_fixed_ip[ilen] = 0;
+            struct in_addr addr;
+            if (inet_pton(AF_INET, g_fixed_ip, &addr) != 1) {
+                fprintf(stderr, "not an IPv4 listen address: %s\n", g_fixed_ip);
+                return 2;
+            }
+            if (colon) {
+                char *end;
+                long port = strtol(colon + 1, &end, 10);
+                if (!colon[1] || *end || port < 1 || port > 65535) {
+                    fprintf(stderr, "not a listen port (1 to 65535): %s\n", colon + 1);
+                    return 2;
+                }
+                g_fixed_port = (int)port;
+            }
+        }
     }
     /* A tap in the menu stops a running bridge, or starts one on the network link when the network mod has one to
      * give. A launch request (tg screencast, the panel, also those of older versions) starts one for USB, replacing
@@ -1199,8 +1236,17 @@ int main(int argc, char **argv) {
     void *quota = mmap(NULL, sizeof *g_quota, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     g_quota = quota == MAP_FAILED ? NULL : quota;
 
-    net_link_t link;
-    if (tap || only_net) g_net = net_current(&g_exit, &link);
+    net_link_t link = {0};
+    if (listen) {
+        g_net = 1;
+        snprintf(link.ifname, sizeof link.ifname, "lo");
+        snprintf(link.ip, sizeof link.ip, "%s", g_fixed_ip);
+        snprintf(link.link, sizeof link.link, "fixed");
+        snprintf(link.mode, sizeof link.mode, "listen");
+        snprintf(link.holder, sizeof link.holder, "fixed");
+    } else if (tap || only_net) {
+        g_net = net_current(&g_exit, &link);
+    }
     if (g_exit) return 0;
     if (only_net && !g_net) {
         vlog("not serving: the network mod has no link to give (switch Network on and wait for it to join)");
@@ -1212,7 +1258,7 @@ int main(int argc, char **argv) {
         if (g_log) fclose(g_log);
         return 1;
     }
-    vlog("mode %s", g_net ? (tap ? "network" : "network (asked)") : !tap ? "usb (asked)" : "usb (the network mod has no link to give)");
+    vlog("mode %s", g_fixed ? "listen" : g_net ? (tap ? "network" : "network (asked)") : !tap ? "usb (asked)" : "usb (the network mod has no link to give)");
     status_put(TG_TONE_AMBER, "Starting…", g_net ? "Opening the network listener" : "Opening the USB video interface", "Starting", 0, "");
     int rc;
     if (g_net) {
