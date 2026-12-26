@@ -93,6 +93,7 @@ test("N3 Analog RAM install stages, verifies, tunes, returns to DJI and removes"
   assert.equal(existsSync(join(fake.dir, "vendor/b.so")), false);
   assert.equal(existsSync(join(fake.dir, "vendor/odji_boot.sh")), false);
   assert.equal(readFileSync(join(fake.dir, cfg.stateDir.slice(1), "ui_preload"), "utf8"), cfg.uiPreload);
+  assert.equal(existsSync(join(fake.dir, "data/local/tmp/odji/screencast/run")), true);
   assert.equal(readFileSync(join(fake.dir, cfg.config.slice(1)), "utf8"), cfg.defaultConfig);
   for (const flag of cfg.flags) assert.equal(existsSync(join(fake.dir, cfg.stateDir.slice(1), flag)), true);
   assert.equal(existsSync(join(fake.dir, cfg.stateDir.slice(1), "themes/brutal/theme.json")), true);

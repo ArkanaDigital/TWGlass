@@ -38,6 +38,9 @@ The screenshots below are cropped host renders at native resolution with simulat
 - In Mods, **Left / Right** change switches, volume, live picture and HUD settings.
   Receiver changes open a preview. **OK** applies the selection and **Back** cancels.
   The preview under **Analog HUD** uses sample data.
+- **Mods → Screen Cast** switches the N3 Screen Cast bridge on or off. It is on by default at
+  boot; PC receivers find the N3 over USB through ADB and receive the displayed screen
+  (DJI liveview, Analog FPV or HDZero). No host command is needed to toggle it.
 
 ![N3 quick bar](../../../docs/images/screenshots/n3-quick.png)
 ![N3 HUD preview and colour picker](../../../docs/images/screenshots/n3-hud.png)

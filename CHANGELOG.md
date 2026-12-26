@@ -12,8 +12,12 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
   display source (`stream_source_type=1`) in `dji_services`, launches the bridge through the N3
   log-export handler, and listens on `127.0.0.1:47800` without the Network mod. The capture follows
   the goggles display, so it covers DJI liveview, Analog FPV and HDZero. `--n3 --serve` leaves it
-  for `ark-goggles`; `--n3 --stop` ends it. The boot hook calls the source helper too. Aircraft and
-  HDZero screen-cast tests and the NV12 camera source are not yet verified on hardware
+  for `ark-goggles`; `--n3 --stop` ends it.
+- N3 console: **Mods → Screen Cast** switches the bridge on/off without `./tg`; the boot hook starts
+  it by default and a toggle-off marker persists. The fixed listener stays up until stopped.
+- `ark-goggles` detects the N3 over USB by installing its own `adb forward tcp:47800 tcp:47800` and
+  lists it as **DJI Goggles N3**. Aircraft/HDZero screen-cast tests, the NV12 camera source and the
+  new menu/boot/auto-forward path are not yet verified on hardware
   ([notes](docs/backlog-n3-screencast.md)).
 
 ### Music 0.5.0

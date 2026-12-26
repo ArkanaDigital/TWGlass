@@ -1078,7 +1078,9 @@ static int serve_net(net_link_t link) {
         /* before the reap: a session that cast and ended since the last pass still counts */
         if (kids_casting()) active = now;
         reap_kids();
-        if (now - active >= TG_CAST_NET_IDLE_S * 1000000ull) {
+        /* The menu toggle on N3 owns the fixed listener: it stays on until switched off or
+         * the goggles power down, while a network link grant still leaves after its idle time. */
+        if (!g_fixed && now - active >= TG_CAST_NET_IDLE_S * 1000000ull) {
             vlog("no PC for %d s: leaving", TG_CAST_NET_IDLE_S);
             break;
         }

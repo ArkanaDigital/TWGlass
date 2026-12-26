@@ -7,10 +7,20 @@ dengan OSD, Analog FPV, HDZero, dan UI) ke PC, memakai penerima PC `ark-goggles`
 
 ## Yang sudah jalan
 
+Tanpa perintah host (setelah N3 Analog terpasang permanen dan root ADB aktif):
+
+- **Mods → Screen Cast** di console TWGlass N3 menyalakan/mematikan jembatan. Sakelar
+  tersimpan lewat `/data/local/tmp/odji/screencast.off`.
+- Boot hook N3 menyalakan display capture (`tw-screensrc 1`), menjalankan bridge
+  `--listen=127.0.0.1:47800` secara default bila belum dimatikan dari menu, dan menjaga root
+  ADB aktif di USB (sama seperti `tg adb --persist`) agar PC langsung menemukan N3.
+- `ark-goggles` (Ark Race Monitor) mendeteksi N3 di USB, memasang `adb forward tcp:47800
+  tcp:47800` sendiri, lalu menemukan **DJI Goggles N3** sebagai sumber Screen Cast.
+
 ```sh
-./tg adb                                   # root ADB sesi ini (kalau belum)
+./tg adb --persist                         # sekali: root ADB tetap ada setelah reboot
 ./tg screencast --n3 --out=lv.h264         # rekam liveview/screen capture lewat ADB
-./tg screencast --n3 --serve               # biarkan jembatan + forward 127.0.0.1:47800 untuk ark-goggles
+./tg screencast --n3 --serve               # fallback: bridge + forward 127.0.0.1:47800 untuk ark-goggles
 ./tg screencast --n3 --stop                # hentikan jembatan N3 dan hapus forward tetap
 ```
 
@@ -18,15 +28,16 @@ Yang dilakukan `tg screencast --n3`:
 
 - Membangun dua biner arm64 lewat NDK:
   - `screencast_bridge` — sumber yang sama dengan mod Goggles 3, dengan mode
-    `--listen=127.0.0.1:47800` (tanpa Network mod/discovery).
+    `--listen=127.0.0.1:47800` (tanpa Network mod/discovery, tetap hidup sampai dimatikan).
   - `tw-screensrc` — helper kecil yang memanggil `libmediabinder.so`
     (`IMediaBinderService.setParameter("stream_source_type", 1)`) di domain `dji_services`.
 - Keduanya disalin ke `/vendor/tw-screencast` dan `/vendor/tw-screensrc` (karena
   `dji_services` ditolak SELinux saat mengeksekusi `/data`), dengan remount `/vendor` rw,
   SHA-256 diverifikasi, lalu `/vendor` dikembalikan read-only.
-- Script dan config ada di `/data/local/tmp/tw-screencast/`.
+- Script dan config ada di `/data/local/tmp/odji/screencast/`.
 - `tw-screensrc 1` dijalankan dulu sebelum bridge start, lalu bridge diluncurkan lewat
-  handler log-export N3 di `u:r:dji_services:s0`.
+  handler log-export N3 di `u:r:dji_services:s0` (atau langsung oleh menu/boot hook di domain
+  yang sama).
 - `tg screencast --n3` membuka `adb forward` acak dan menyambung sebagai penerima TCP;
   `--n3 --serve` memakai forward lokal tetap `47800` untuk `ark-goggles`.
 
@@ -65,13 +76,26 @@ Satu N3 (`01.00.0900`, build `29024`, tanpa aircraft):
   memanggil `/vendor/tw-screensrc 1` bila ada.
 - `/vendor` kembali read-only, SHA-256 kedua biner cocok, `/system` tidak disentuh.
 
+## Tombol menu dan deteksi race monitor (host-tested, belum diuji di perangkat)
+
+- Menu N3: baris **Mods → Screen Cast** (sakelar ON/OFF) menjalankan `/vendor/tw-screensrc 1`
+  lalu `/vendor/tw-screencast --listen=127.0.0.1:47800`, atau `--stop`, langsung dari
+  `dji_glasses` di domain `dji_services`. Status dibaca dari kunci `bridge.lock`.
+- Boot hook menjalankan bridge secara default (`screencast.off` mencegahnya setelah dimatikan
+  dari menu). Bridge mode `--listen` tidak lagi keluar sendiri setelah 30 menit tanpa PC.
+- `ark-goggles` menjalankan `adb forward tcp:47800 tcp:47800` sendiri saat N3 terlihat di ADB,
+  lalu menambahkan `127.0.0.1:47800` sebagai **DJI Goggles N3** tanpa `./tg`.
+- **Not yet validated:** menu ON/OFF, auto-start bridge, boot-hook ADB re-arm + auto forward di
+  N3 fisik, dan `ark-goggles` yang mendeteksi/menerima N3 lewat forward otomatis (N3 tidak
+  terdeteksi di USB saat perubahan ini dibuat).
+
 ## Yang masih terbuka
 
 - **Dengan drone**: cek liveview + OSD DJI O4 langsung dari drone.
 - **HDZero**: cek frame dengan kamera HDZero terhubung (secara desain sama-sama lewat
   display capture, belum diuji dengan kamera).
 - **Kamera NV12 (`--source=drone`)**: belum diuji di N3.
-- **`ark-goggles` eksternal**: receiver PC eksternal lewat `--n3 --serve` belum diuji.
-- **UI N3**: belum ada tombol di console analog-n3; sementara lewat CLI host.
+- **`ark-goggles` eksternal**: receiver PC eksternal lewat forward otomatis maupun `--n3 --serve` belum diuji.
+- **UI N3**: tombol ada di console analog-n3; verifikasi tombol di layar N3 fisik masih terbuka.
 - `mods/screencast/mod.json` tetap hanya `zv902`: N3 tidak menjalankan runtime mod
   TWGlass/tgd/control link, jadi N3 memakai biner mandiri lewat CLI.
