@@ -91,12 +91,33 @@ int join_rssi(const char *ifname, int *dbm) {
     return 1;
 }
 
+join_stage_t join_stage(const char *wpa_state) {
+    static const char *const names[][3] = {
+        [JOIN_ASKS] = { "AUTHENTICATING", "ASSOCIATING" }, [JOIN_KEYS] = { "ASSOCIATED", "4WAY_HANDSHAKE", "GROUP_HANDSHAKE" },
+        [JOIN_DONE] = { "COMPLETED" },
+    };
+    for (int s = JOIN_ASKS; s <= JOIN_DONE; s++)
+        for (int i = 0; i < 3 && names[s][i]; i++)
+            if (!strcmp(wpa_state, names[s][i])) return (join_stage_t)s;
+    return JOIN_SEEKS;
+}
+
+/* The password is only asked for once the router has let the goggles in. */
+int join_why(const net_cfg_t *c, join_stage_t got, char *err, size_t n) {
+    if (got == JOIN_KEYS) return net_fail(err, n, "\"%s\" did not accept the password", c->ssid);
+    if (got == JOIN_ASKS)
+        return net_fail(err, n, "\"%s\" is there, but its router does not let the goggles in: restart it, or look at its MAC filter and device limit",
+                        c->ssid);
+    if (c->band == BAND_AUTO)
+        return net_fail(err, n, "\"%s\" was not found within %d s: another name, or out of range", c->ssid, TG_WIFI_JOIN_ASSOC_MS / 1000);
+    return net_fail(err, n, "\"%s\" was not found within %d s: another name, out of range, or not on band=%s: %s", c->ssid,
+                    TG_WIFI_JOIN_ASSOC_MS / 1000, band_name(c->band), band_text(c->band));
+}
+
 /* A passive scan of every channel (it listens, it does not transmit) tells whether the network is there on a
  * channel the band leaves out. wpa_supplicant answers FAIL-BUSY while the last in-band scan runs. */
-static int why_not_found(const net_cfg_t *c, const char *ifname, const char *sock, char *err, size_t n) {
-    if (c->band == BAND_AUTO)
-        return net_fail(err, n, "not connected to \"%s\" within %d s (wrong password or out of range)", c->ssid,
-                        TG_WIFI_JOIN_ASSOC_MS / 1000);
+static int why_not_joined(const net_cfg_t *c, join_stage_t got, const char *ifname, const char *sock, char *err, size_t n) {
+    if (got != JOIN_SEEKS || c->band == BAND_AUTO) return join_why(c, got, err, n);
     const char *scan[] = { TG_WIFI_WPA_CLI, "-p", sock, "-s", sock, "-i", ifname, "scan", "freq=2412-2484,4900-5900", "passive=1", NULL };
     const char *results[] = { TG_WIFI_WPA_CLI, "-p", sock, "-s", sock, "-i", ifname, "scan_results", NULL };
     static char out[8192];
@@ -109,14 +130,16 @@ static int why_not_found(const net_cfg_t *c, const char *ifname, const char *soc
     while (!wifi_dry_run() && sys_ms() < end)
         if (sys_nap(250)) return net_fail(err, n, "interrupted");
     if (sys_run(results, 1000, out, sizeof out) == 0 && band_seen(c, out, err, n)) return -1;
-    return net_fail(err, n, "not connected to \"%s\" within %d s (wrong password, out of range, or not on band=%s: %s)",
-                    c->ssid, TG_WIFI_JOIN_ASSOC_MS / 1000, band_name(c->band), band_text(c->band));
+    return join_why(c, got, err, n);
 }
 
-int join_associated(const char *ifname) {
+static join_stage_t join_now(const char *ifname) {
     char st[512], v[32];
-    return wpa_request(ifname, "status", "STATUS", st, sizeof st) == 0 && cfg_value(st, "wpa_state", v, sizeof v) && !strcmp(v, "COMPLETED");
+    if (wpa_request(ifname, "status", "STATUS", st, sizeof st) || !cfg_value(st, "wpa_state", v, sizeof v)) return JOIN_SEEKS;
+    return join_stage(v);
 }
+
+int join_associated(const char *ifname) { return join_now(ifname) == JOIN_DONE; }
 
 /* 1 on a frequency the band allows, in a channel that stays out of the O3 video band; 0 when no frequency is
  * reported; -1 outside, with the reason */
@@ -134,9 +157,12 @@ static int band_check(const net_cfg_t *c, const char *ifname, char *err, size_t 
 static int wait_associated(const net_cfg_t *c, const char *ifname, const char *sock, char *err, size_t n) {
     const char *scan[] = { TG_WIFI_WPA_CLI, "-p", sock, "-s", sock, "-i", ifname, "scan", NULL };
     long long end = sys_ms() + TG_WIFI_JOIN_ASSOC_MS, next_scan = 0;
+    join_stage_t got = JOIN_SEEKS;
     int unknown = 0;
     for (;;) {
-        if (join_associated(ifname)) {
+        const join_stage_t now = join_now(ifname);
+        if (now > got) got = now;
+        if (now == JOIN_DONE) {
             if (c->band == BAND_AUTO) return 0;
             int in = band_check(c, ifname, err, n);
             if (in) return in > 0 ? 0 : NET_FAIL_JOIN;
@@ -148,7 +174,7 @@ static int wait_associated(const net_cfg_t *c, const char *ifname, const char *s
             return net_fail(err, n, "connected to \"%s\", but wpa_supplicant reported no frequency within %d s: band=%s cannot be checked",
                             c->ssid, TG_WIFI_JOIN_ASSOC_MS / 1000, band_name(c->band));
         if (sys_ms() >= end) {
-            why_not_found(c, ifname, sock, err, n);
+            why_not_joined(c, got, ifname, sock, err, n);
             return NET_FAIL_JOIN;
         }
         if (sys_ms() >= next_scan) {

@@ -149,6 +149,7 @@ token-enabled proxy on a trusted network; do not expose it publicly if private r
              "run": "my_tool", "args": ["-x"], "priority": 300,
              "kind": "app", "page_label": "Open" }],   // app | toggle (+ "state") | action | hidden;
                                            // page_label: the row's label on the mod's page (default: label)
+                                           // "key": "left_hold" on one entry: the joystick held left opens it too
   "config": { "enabled": { "type": "bool", "label": "On", "default": true },
               "tone": { "type": "enum", "label": "Tone", "default": "Soft", "options": ["Soft", "Bright"], "live": true },
               "speed": { "type": "int", "label": "Speed", "default": 3, "min": 1, "max": 10, "step": 1 },
@@ -259,7 +260,10 @@ version in `requires`.
 
 The TWGlass console (core.settings) opens from More → TWGlass or with the joystick pushed
 left on the home screen (with nothing of DJI's open; core.display's `console_key` setting turns
-that off), on the category rail: Home on first use, the last category thereafter. Home is read-only: status cards, rows from mods that declare `home`, devices
+that off), on the category rail: Home on first use, the last category thereafter. With a mod installed
+whose menu entry has `"key": "left_hold"`, the joystick held left for half a second opens that entry
+instead, and a short push opens the console when it is let go; with several such mods the first in
+the settings file counts. Home is read-only: status cards, rows from mods that declare `home`, devices
 and viewers when present, and recent errors. OK on an error opens its line in Logs. Switches
 belong on the mods' pages. The rail has a LIVE footer and Logs has a source pill per log.
 core.display draws pills by DJI's own readouts. None of it knows a mod by name: a mod
@@ -270,7 +274,7 @@ gets each part by declaring it in `home` and writing a status file. The limits (
 ```json
 "home": {
   "order": 10,                 // place on Home, the footer and among the pills; lower first (default 500)
-  "glyph": "display",          // signal router wifi cast display picture person devices fault settings
+  "glyph": "display",          // signal router wifi cast display picture person devices fault settings music
   "status": "status",          // the file in run/<id>/ the mod writes (default "status")
   "idle": "Off",               // the reading while there is no live status
   "hint": "Switch it on",      // the line under it

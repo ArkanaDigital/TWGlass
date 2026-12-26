@@ -75,6 +75,78 @@ __attribute__((unused)) static void to_nv12(const uint32_t *px, uint8_t *out) {
     }
 }
 
+/* ---- a picture under the canvas ------------------------------------------- */
+
+#define STRIP 16                        /* rows at a time */
+#define RUN 64                          /* pixels at a time */
+
+/* RUN pixels of the canvas (straight alpha) over as many of luma; the colours as in to_nv12 */
+static void luma_over(const uint32_t *restrict px, uint8_t *restrict y) {
+    for (int i = 0; i < RUN; i++) {
+        const uint32_t a = px[i] >> 24, r = px[i] >> 16 & 255, g = px[i] >> 8 & 255, b = px[i] & 255;
+        const uint32_t v = 16 + ((47 * r + 157 * g + 16 * b + 128) >> 8);
+        y[i] = (uint8_t)(((v * a + y[i] * (255 - a) + 127) * 257 + 257) >> 16);     /* / 255 */
+    }
+}
+
+/* two rows of them over one of chroma, each pixel counting as much as it covers */
+static void chroma_over(const uint32_t *restrict r0, const uint32_t *restrict r1, uint8_t *restrict c) {
+    for (int i = 0; i < RUN; i += 2) {
+        const uint32_t q[4] = { r0[i], r0[i + 1], r1[i], r1[i + 1] };
+        int a = 0, r = 0, g = 0, b = 0;
+        for (int k = 0; k < 4; k++) {
+            const int w = (int)(q[k] >> 24);
+            a += w;
+            r += w * (int)(q[k] >> 16 & 255);
+            g += w * (int)(q[k] >> 8 & 255);
+            b += w * (int)(q[k] & 255);
+        }
+        const int left = (1020 - a) * 256;
+        const int u = (c[i] - 128) * left - 26 * r - 87 * g + 112 * b, v = (c[i + 1] - 128) * left + 112 * r - 102 * g - 10 * b;
+        c[i] = (uint8_t)(128 + (((u >> 8) * 257 + (1 << 17)) >> 18));               /* / (256 * 1020) */
+        c[i + 1] = (uint8_t)(128 + (((v >> 8) * 257 + (1 << 17)) >> 18));
+    }
+}
+
+static void lay_over(const uint32_t *px, int rows, uint8_t *luma, uint8_t *chroma) {
+    for (int y = 0; y < rows; y += 2)
+        for (int x = 0; x < TG_UI_W; x += RUN) {
+            const uint32_t *r0 = px + (size_t)y * TG_UI_W + x, *r1 = r0 + TG_UI_W;
+            uint32_t any = 0;
+            for (int i = 0; i < RUN; i++) any |= r0[i] | r1[i];
+            if (!(any >> 24)) continue;
+            luma_over(r0, luma + (size_t)y * STRIDE + x);
+            luma_over(r1, luma + (size_t)(y + 1) * STRIDE + x);
+            chroma_over(r0, r1, chroma + (size_t)(y / 2) * STRIDE + x);
+        }
+}
+
+/* The frame's memory is uncached: rows are written to it once, and only those the canvas goes over are made beside it. */
+static void compose(tg_ui *ui, tg_ui_picture draw, void *user, int top, int bottom, uint8_t *frame) {
+    uint8_t *luma = ui->nv12, *chroma = luma + STRIP * STRIDE;
+    for (int y = 0; y < TG_UI_H; y += STRIP) {
+        const int n = TG_UI_H - y < STRIP ? TG_UI_H - y : STRIP;
+        uint8_t *to = frame + (size_t)y * STRIDE, *to_chroma = frame + LUMA + (size_t)(y / 2) * STRIDE;
+        if (y + n <= top || y >= bottom) { draw(user, y, n, to, to_chroma, STRIDE); continue; }
+        draw(user, y, n, luma, chroma, STRIDE);
+        lay_over(ui->px + (size_t)y * TG_UI_W, n, luma, chroma);
+        memcpy(to, luma, (size_t)n * STRIDE);
+        memcpy(to_chroma, chroma, (size_t)(n / 2) * STRIDE);
+    }
+}
+
+static uint32_t to_byte(int v) { return v < 0 ? 0 : v > 255 ? 255 : (uint32_t)v; }
+
+/* A pixel that is on screen: the canvas's, or that of the frame fetched into nv12 (seen_fetch) */
+static uint32_t seen(const tg_ui *ui, int x, int y) {
+    if (!ui->over) return ui->px[(size_t)y * TG_UI_W + x];
+    const uint8_t *c = ui->nv12 + LUMA + (size_t)(y / 2) * STRIDE + (x & ~1);
+    const int l = 298 * (ui->nv12[(size_t)y * STRIDE + x] - 16) + 128, u = c[0] - 128, v = c[1] - 128;
+    return 0xff000000u | to_byte((l + 459 * v) >> 8) << 16 | to_byte((l - 55 * u - 136 * v) >> 8) << 8 | to_byte((l + 541 * u) >> 8);
+}
+
+static void seen_fetch(tg_ui *ui) { if (ui->over) memcpy(ui->nv12, ui->va[ui->over - 1], FRAME_BYTES); }
+
 /* ---- screenshots (tg dev snap) while the app is in front --------------------- */
 
 static void answer_screencap(tg_ui *ui) {
@@ -89,12 +161,13 @@ static void answer_screencap(tg_ui *ui) {
     int w = TG_UI_W / s, h = TG_UI_H / s;
     uint32_t *o = malloc((size_t)w * h * 4);
     if (!o) return;
+    seen_fetch(ui);
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
             unsigned sum[4] = { 0, 0, 0, 0 };
             for (int dy = 0; dy < s; dy++)
                 for (int dx = 0; dx < s; dx++) {
-                    uint32_t p = ui->px[(size_t)(y * s + dy) * TG_UI_W + x * s + dx];
+                    uint32_t p = seen(ui, x * s + dx, y * s + dy);
                     for (int c = 0; c < 4; c++) sum[c] += (p >> (8 * c)) & 255;
                 }
             uint32_t v = 0;
@@ -451,7 +524,11 @@ static int on_pop(void *inst, int8_t plane, void *fb, void *user) {
     (void)inst; (void)plane;
     tg_ui *ui = user;
     pthread_mutex_lock(&ui->mu);
-    for (int i = 0; i < UI_FRAMES; i++) if (ui->desc[i] == fb) ui->busy[i] = 0;
+    for (int i = 0; i < UI_FRAMES; i++) {
+        if (ui->desc[i] != fb) continue;
+        /* first in, first out: one pushed before it and still out was passed over, and does not come back */
+        for (int j = 0; j < UI_FRAMES; j++) if ((int32_t)(ui->turn[j] - ui->turn[i]) <= 0) ui->busy[j] = 0;
+    }
     pthread_mutex_unlock(&ui->mu);
     return 0;
 }
@@ -517,21 +594,25 @@ static void screen_close(tg_ui *ui) {
     }
 }
 
-int tg_ui_present(tg_ui *ui) {
-    ui_state_flush(ui);
-    if (ui->popup) return popup_present(ui);
-    if (!ui->disp) return -1;
-    to_nv12(ui->px, ui->nv12);
-    int slot = -1;
-    for (int t = 0; t < 50 && slot < 0; t++) {   /* the display returns a frame once the next one shows */
+/* a frame the display does not hold; it returns one once the next one shows */
+static int frame_take(tg_ui *ui) {
+    for (int t = 0; t < 250; t++) {
+        int slot = -1;
         pthread_mutex_lock(&ui->mu);
-        for (int i = 0; i < UI_FRAMES; i++) if (!ui->busy[i]) { slot = i; break; }
-        if (slot >= 0) ui->busy[slot] = 1;
+        for (int i = 0; i < UI_FRAMES && slot < 0; i++) if (!ui->busy[i]) slot = i;
         pthread_mutex_unlock(&ui->mu);
-        if (slot < 0) usleep(10000);
+        if (slot >= 0) return slot;
+        usleep(2000);
     }
-    if (slot < 0) { ui_log(ui, 'W', "no free frame"); return -1; }
-    memcpy(ui->va[slot], ui->nv12, FRAME_BYTES);
+    ui_log(ui, 'W', "no free frame");
+    return -1;
+}
+
+static int frame_push(tg_ui *ui, int slot) {
+    pthread_mutex_lock(&ui->mu);
+    ui->busy[slot] = 1;
+    ui->turn[slot] = ui->pushed + 1;
+    pthread_mutex_unlock(&ui->mu);
     if (H.push_frame(ui->disp, ui->plane, ui->desc[slot]) != 0) {
         pthread_mutex_lock(&ui->mu);
         ui->busy[slot] = 0;
@@ -541,6 +622,28 @@ int tg_ui_present(tg_ui *ui) {
     }
     if (!ui->pushed++) ui_log(ui, 'I', "first frame on the video plane");
     return 0;
+}
+
+int tg_ui_present(tg_ui *ui) {
+    ui_state_flush(ui);
+    if (ui->popup) return popup_present(ui);
+    if (!ui->disp) return -1;
+    to_nv12(ui->px, ui->nv12);
+    const int slot = frame_take(ui);
+    if (slot < 0) return -1;
+    memcpy(ui->va[slot], ui->nv12, FRAME_BYTES);
+    ui->over = 0;
+    return frame_push(ui, slot);
+}
+
+int tg_ui_present_over(tg_ui *ui, tg_ui_picture draw, void *user, int top, int bottom, int64_t at) {
+    const int slot = ui->disp ? frame_take(ui) : -1;
+    if (slot < 0) return -1;
+    compose(ui, draw, user, top, bottom, ui->va[slot]);
+    const int64_t wait = at - tgc_mono_ms();
+    if (wait > 0) usleep((useconds_t)wait * 1000);
+    ui->over = slot + 1;
+    return frame_push(ui, slot);
 }
 
 /* ---- device: GUI-hide lease (core.display) ----------------------------- */
@@ -655,6 +758,7 @@ static int key_next(tg_ui *ui, int timeout_ms) {
                         if (ev.value == 1) ui->back_down_ms = tgc_mono_ms();
                         else if (ev.value == 0 && ui->back_down_ms) { ui->back_down_ms = 0; return TG_UI_BACK; }
                     } else if (ev.value == 1 || (ev.value == 2 && KEYMAP[k].key != TG_UI_OK)) {
+                        ui->held = ev.value == 2;
                         return KEYMAP[k].key;
                     }
                 }
@@ -667,16 +771,14 @@ static int key_next(tg_ui *ui, int timeout_ms) {
 #else
 /* ---- host builds: frames to files, keys from $TG_UI_KEYS ------------------ */
 
-static int screen_open(tg_ui *ui) { (void)ui; return 0; }
-static void screen_close(tg_ui *ui) { (void)ui; }
+static int screen_open(tg_ui *ui) { return (ui->va[0] = malloc(FRAME_BYTES)) ? 0 : -1; }
+static void screen_close(tg_ui *ui) { free(ui->va[0]); }
 static int lease_take(tg_ui *ui) { ui->lease_fd = -1; return 0; }
 static void lease_give(tg_ui *ui) { (void)ui; }
 static int keys_open(tg_ui *ui) { (void)ui; return 0; }
 static void keys_close(tg_ui *ui) { (void)ui; }
 
-int tg_ui_present(tg_ui *ui) {
-    ui_state_flush(ui);
-    if (ui->popup) popup_present(ui);
+static int dump(tg_ui *ui) {
     const char *pat = getenv("TG_UI_DUMP");      /* e.g. /tmp/x/frame-%03d.ppm */
     ui->pushed++;
     if (!pat) return 0;
@@ -685,12 +787,29 @@ int tg_ui_present(tg_ui *ui) {
     FILE *f = fopen(p, "wb");
     if (!f) return -1;
     fprintf(f, "P6\n%d %d\n255\n", TG_UI_W, TG_UI_H);
-    for (size_t i = 0; i < (size_t)TG_UI_W * TG_UI_H; i++) {
-        uint8_t rgb[3] = { (uint8_t)(ui->px[i] >> 16), (uint8_t)(ui->px[i] >> 8), (uint8_t)ui->px[i] };
+    seen_fetch(ui);
+    for (int i = 0; i < TG_UI_W * TG_UI_H; i++) {
+        const uint32_t p = seen(ui, i % TG_UI_W, i / TG_UI_W);
+        uint8_t rgb[3] = { (uint8_t)(p >> 16), (uint8_t)(p >> 8), (uint8_t)p };
         fwrite(rgb, 1, 3, f);
     }
     fclose(f);
     return 0;
+}
+
+int tg_ui_present(tg_ui *ui) {
+    ui_state_flush(ui);
+    if (ui->popup) popup_present(ui);
+    ui->over = 0;
+    return dump(ui);
+}
+
+int tg_ui_present_over(tg_ui *ui, tg_ui_picture draw, void *user, int top, int bottom, int64_t at) {
+    (void)at;
+    if (ui->popup) return -1;
+    compose(ui, draw, user, top, bottom, ui->va[0]);
+    ui->over = 1;
+    return dump(ui);
 }
 
 /* TIMEOUT in $TG_UI_KEYS is a wait that ran out: TG_UI_NONE when the app waits with a timeout,
@@ -773,6 +892,8 @@ void tg_ui_key_sound(tg_ui *ui, int k) {
     }
 }
 
+int tg_ui_held(tg_ui *ui) { return ui->held; }
+
 void tg_ui_key_sounds(tg_ui *ui) { ui->key_sounds = 1; }
 
 /* ---- open / close -------------------------------------------------------- */
@@ -824,11 +945,8 @@ static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h
         if (popup == 2) goto fail;
         ui->pushed = 0;
     }
-#ifndef TG_HOST
     ui->nv12 = malloc(FRAME_BYTES);
-    if (!ui->nv12) goto fail;
-#endif
-    if (screen_open(ui) < 0) goto fail;
+    if (!ui->nv12 || screen_open(ui) < 0) goto fail;
     /* our first frame goes under the GUI before the GUI hides: no flash of the video plane */
     if (pane) tg_ui_pane(ui, pane);
     else tg_ui_message(ui, "", NULL);

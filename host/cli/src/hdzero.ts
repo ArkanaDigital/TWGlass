@@ -102,9 +102,40 @@ function prepareCpuTracking(view: string) {
   patch(fe, "d in [-36..+36]", "d in [-44..+44]");
   patch(fe, "int d = -36; d <= 36;", "int d = -44; d <= 44;");
 
-  // Refresh every two comb cycles and anchor the channel signs to the
-  // continual pilots of the symbol being equalized.
-  patch(fe, "#define GAIN_EVERY   32", "#define GAIN_EVERY   8");
+  // Bring every symbol to one strength before the channel is averaged. In
+  // flight the strength changes within milliseconds.
+  const fit = "int good = hdz_pilot_fit(g_lay.pil_k, phi, mg, &c, &g), was_good = (fe->bad == 0);";
+  patch(fe, '#include "pilots.h"', '#include "pilots.h"\n#include "level.h"');
+  patch(fe, fit, `${fit}\n        if (good) fe->level = hdz_level(fe, mg);`);
+  patch(fe, "int        have_ref, bad;", "int        have_ref, bad;\n    float      level;");
+  patch(fe, "float     dc, bp, hole_pw;", "float     dc, bp, hole_pw, level;");
+  patch(fe, "in->good = (uint8_t)good;", "in->good = (uint8_t)good;\n        in->level = fe->level > 0 ? fe->level : 1;");
+  patch(fe, "hdz_ramp(fe->rot_cr, fe->rot_ci, HDZ_EQ_NB, in->A + in->B * B0, in->B);",
+    `hdz_ramp(fe->rot_cr, fe->rot_ci, HDZ_EQ_NB, in->A + in->B * B0, in->B);
+    for (int k = 0; k < HDZ_EQ_NB; k++) { fe->rot_cr[k] *= in->level; fe->rot_ci[k] *= in->level; }`);
+  const turn = `static float turn_to_ramp_f16(const float16_t *restrict xr, const float16_t *restrict xi,
+                                       float16_t *restrict yr, float16_t *restrict yi, int n, double a, double b) {
+    float sa, ca, sb, cb;
+    sincos_fast(wrap_fast((float)a), &sa, &ca);
+    sincos_fast(wrap_fast((float)b), &sb, &cb);
+    double cr = (double)ca, ci = (double)sa;`;
+  patch(fe, turn, turn.replace("double b)", "double b, float level)").replace("(double)ca, ci = (double)sa", "(double)ca * level, ci = (double)sa * level"));
+  patch(fe, "lo, in->A + in->B * B0, in->B);\n    bp +=", "lo, in->A + in->B * B0, in->B, in->level);\n    bp +=");
+  patch(fe, "in->A + in->B * (B0 + lo), in->B);", "in->A + in->B * (B0 + lo), in->B, in->level);");
+  // The transmitter puts symbols of another kind between those of the picture. One of the
+  // picture's taken for such shifts all that follows: a picture broken down to its bottom edge.
+  // In a fade the points still keep off the axes, where the others have theirs.
+  patch(fe, "    if (c.axes < SK_AXES_QAM) return 1;", "    if (c.axes < 0.1f) return 1;");
+  // The DSP's symbols come without that share: at the line, the rules after it decide as before.
+  patch(fe, "const shares_t sh = { inner, 0.0f };", "const shares_t sh = { inner, 0.1f };");
+
+  // Average the channel over 16 symbols, renewed every fourth, and anchor its
+  // signs to the continual pilots of the symbol being equalized. Two symbols
+  // further ahead, the 16 stand around the four that use them.
+  patch(join(view, "hdz_frontend.h"), "typedef struct hdz_frontend hdz_frontend_t;",
+    "typedef struct hdz_frontend hdz_frontend_t;\n#define HDZ_AVERAGE 4 /* avg_cycles: comb cycles of four symbols */");
+  patch(fe, "#define GAIN_EVERY   32", "#define GAIN_EVERY   4");
+  patch(fe, "fe->look = fe->avg / 2 - 1;", "fe->look = fe->avg / 2 + 1;");
   patch(fe, "hdz_channel_gain(h2r, h2i, cnt, dc,", `float pilots[24][2];
         for (int i = 0; i < 24; ++i) {
             hdz_cf_t p = in_band_at(then, g_lay.pil[i] - B0);

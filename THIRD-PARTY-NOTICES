@@ -526,7 +526,7 @@ binary or extracted file is included.
 https://github.com/LAP87/OpenDJI/blob/main/tools/duml/exp_blackbox_rce.py
 
 ===================================================================
-OpenN3Display (mods/analog/n3/nv12.h, mods/analog/n3/panel.c, mods/analog/web/n3.ts, host/core/src/persist.ts)
+OpenN3Display (mods/analog/n3/nv12.h, mods/analog/n3/panel.c, mods/analog/n3/analog-n3/mods/mods/sdr-view/video_plane.h, mods/analog/web/n3.ts, host/core/src/persist.ts)
 ===================================================================
 Copyright (c) 2026 OpenN3Display Contributors
 Adapted ADB readiness polling and firmware normalization for the authorized
@@ -556,7 +556,9 @@ The N3 Analog receiver runtime bundles these GPL-3.0-or-later sources: Sparrow2 
 AP/CP hooks, s2_sdr_daemon and CVBS decoder, s2_usb3_ctl, die_probe, s2_rf_switch.sh,
 the odji loader and in-goggles mods (analog-menu, sdr-view, display-hook, input-guard,
 switch-aircraft, sounds, background, cal-hide, menu-inject), the N3 boot starter and
-launcher, and the default menu themes. Code originally from OpenDJI (LAP87) remains
+launcher, and the default menu themes. Its viewer (sdr-view) also contains TWGlass's
+own picture scaler, mods/analog/view/picture.c, under AGPL-3.0-or-later; section 13 of
+both licences allows that combination. Code originally from OpenDJI (LAP87) remains
 MIT. The full GPL text and the original MIT notice are in
 mods/analog/n3/analog-n3/LICENSE, LICENSE.MIT, mods/LICENSE and mods/NOTICE; no DJI
 firmware, decompiled code or vendor binary is included. TWGlass builds these sources
@@ -566,6 +568,30 @@ with the Android NDK and arm-none-eabi-gcc in host/cli/src/build.ts.
 Manrope (host/web/src/manrope.woff2)
 Copyright 2019 The Manrope Project Authors (https://github.com/googlefonts/manrope)
 SIL Open Font License 1.1. Full text in host/web/static/manrope-OFL.txt.
+
+===================================================================
+dr_mp3 0.6.35 (mods/music/src/mp3dec.h)
+===================================================================
+The MP3 frame decoder of dr_mp3 by David Reid (https://github.com/mackron/dr_libs),
+taken from miniaudio 0.11.17 (https://miniaud.io). It is based on minimp3 by lieff
+(https://github.com/lieff/minimp3), CC0 1.0. dr_mp3 is offered as public domain
+(www.unlicense.org) or under MIT No Attribution:
+
+Copyright 2023 David Reid
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to use,
+copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+Software, and to permit persons to whom the Software is furnished to do so.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ===================================================================
 HDZero FPV (mods/hdzero)

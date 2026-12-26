@@ -28,9 +28,30 @@ Changes made locally:
   (compact 52 px-scaled icon in the right pillar bar at y 455, `MRC`/`AUTO`/`FIX` label, signal
   rows, channel and dB, no duplicated battery block).
 - `mods/mods/menu-inject/menu_inject.c`: the stock menu row is titled `TWGlass` (`Mods`).
+- `mods/mods/switch-aircraft/`: the rows in DJI's Switch Aircraft menu load on firmware
+  `01.00.0900`, whose library keeps its relocations in Android's own table. HDZero has a row next
+  to Analog, both with the Goggles 3 pictures, and both refuse while DJI reports an aircraft in
+  the air.
+- `sdr/s2_rf_switch.sh`: waits for the loader's answers and for the USB device instead of fixed
+  times, and writes the milliseconds since its start to `rf-switch.log`.
+- `sdr/s2_dcf.h`: `dcs_next` computes the offset that the radio leaves after its own correction
+  once a millisecond ([bench record](../../../../docs/safety.md#n3-analog-receiver)).
+- `sdr/s2_rf_switch.sh` and `sdr/s2_ap_hook.c`: the radio's own search keeps its timer, and
+  only its choice of slot and gain is fixed. A tune makes it read the channel at once.
+- `sdr/cvbs/`: the picture search looks past sound carriers and bright skies, and a loss of
+  whole lines no longer moves the picture.
+- `sdr/s2_sdr_daemon.c`: requests for samples wait in the radio's queue, the channel search
+  counts five times and leaves out memory that DJI's program writes to, and real-time threads
+  keep to a budget.
+- `sdr/s2_hdzero.h`: the HDZero session with its tunes, search and decoder.
+- `mods/mods/sdr-view/video_plane.h` and `field_layer.h`: pictures go to the display's own video
+  layer, analog fields through the Goggles 3 viewer's scaler (`mods/analog/view/picture.c`).
+- `mods/mods/display-hook/`: pushes pictures for that layer, lays them under the UI for the
+  mirror, and lets DJI's hidden UI wait while video runs.
 - `sdr/s2_ap_hook.c`: the N3 build defines `ODJI_N3_RX_ONLY` and omits the debug IQ
-  streamer/benchmark commands from the AP hook so it fits the 24 KiB ITCM region with the
-  older `arm-none-eabi-gcc` versions used in CI; the receiver command path is unchanged.
+  streamer/benchmark commands, the console text and the Goggles 3's way back to the digital link
+  from the AP hook. It has to fit the 24 KiB ITCM region with CI's `arm-none-eabi-gcc` 14.2.1,
+  whose code is some 400 bytes larger than GCC 16's. The receiver command path is unchanged.
 - `sdr/s2_cp_hook_n3.c`: removes the unused CP benchmark op and shares the segment/click
   threshold setup so the CP hook stays under its 6,912-byte ITCM limit on GCC 12–16.
 

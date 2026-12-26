@@ -40,6 +40,7 @@
 #include "tg_radio.h"
 #include "tg_status.h"
 
+#include "agc.h"
 #include "cpu_radio.h"
 #include "hdz_blocks.h"
 #include "hdz_channels.h"
@@ -49,6 +50,7 @@
 #include "hud.h"
 #include "later.h"
 #include "load.h"
+#include "osd.h"
 #include "radio.h"
 #include "s2_radio.h"
 #include "../s2_levels.h"
@@ -232,10 +234,6 @@ typedef struct {
     double   evm_db, cp;
 } live_info_t;
 
-static int link_bars(double evm_db) {
-    return evm_db < -16.5 ? 4 : evm_db < -13.5 ? 3 : evm_db < -10.5 ? 2 : 1;
-}
-
 /* Rough input level: same scale as the scan's estimate */
 static int est_dbm(uint32_t peak, int gain_db) {
     return (int)(-95.0 + 20.0 * log10(peak > 1u ? (double)peak : 1.0) - (double)gain_db);
@@ -350,24 +348,6 @@ static void draw_status_screen(live_ctx_t *ctx, const char *headline, hud_color_
     pthread_mutex_unlock(&ctx->screen_mu);
 }
 
-/* The flight controller's OSD (MSP DisplayPort) in the 5x7 font: letters, digits and the few signs it has;
- * Betaflight's own symbols (arrows, battery, ...) are left out. */
-static void draw_osd(screen_buf_t *b, const hdz_mode_t *mode, const hdz_osd_t *o) {
-    if (o->cols <= 0 || o->rows <= 0) return;
-    const int cw = mode->w / o->cols, chh = mode->h / o->rows;
-    int scale = cw / 6 < chh / 8 ? cw / 6 : chh / 8;
-    if (scale < 1) scale = 1;
-    for (int r = 0; r < o->rows && r < HDZ_OSD_ROWS; r++) {
-        for (int c = 0; c < o->cols && c < HDZ_OSD_COLS; c++) {
-            const uint16_t v = o->cell[r][c];
-            if (!((v >= '0' && v <= '9') || (v >= 'A' && v <= 'Z') || (v && strchr(".:-/%()+=", (int)v)))) continue;
-            const char s[2] = { (char)v, 0 };
-            hud_text_rim(b->y, mode->w, mode->h, b->stride, c * cw + (cw - 5 * scale) / 2,
-                         r * chh + (chh - 7 * scale) / 2, scale, s, 235);
-        }
-    }
-}
-
 typedef struct {
     uint64_t wait, decode, scale, push;
     unsigned count;
@@ -455,7 +435,7 @@ static void *pic_worker_fn(void *arg) {
         }
         if (row < 0) continue;
         const uint64_t ready = w->ready[s];
-        if (__atomic_load_n(&g_show_osd, __ATOMIC_RELAXED)) draw_osd(&src, mode, &w->osd[s]);
+        if (__atomic_load_n(&g_show_osd, __ATOMIC_RELAXED)) draw_osd(src.y, src.stride, mode, &w->osd[s]);
         const uint64_t decoded = now_us();
         int dw, dh;
         hdz_dimensions(mode->w, mode->h, __atomic_load_n(&g_shape, __ATOMIC_RELAXED), &dw, &dh);
@@ -595,7 +575,7 @@ static int run_replay(const char *path, uint32_t in_hz, int band_sel, double off
         rewind(f);
         hdz_band_t band = (band_sel >= 0) ? (hdz_band_t)band_sel : HDZ_BAND_WIDE;
         const uint32_t rate = (band == HDZ_BAND_NARROW) ? 17000000u : RADIO_RATE_HDZ27;
-        hdz_frontend_t *fe = hdz_frontend_create(rate, 0.0, 8, band);
+        hdz_frontend_t *fe = hdz_frontend_create(rate, 0.0, HDZ_AVERAGE, band);
         if (!fe) { fclose(f); return 1; }
         struct s2_hdz_sym_pkt pkts[32];
         uint64_t syms = 0u;
@@ -669,7 +649,7 @@ static int run_replay(const char *path, uint32_t in_hz, int band_sel, double off
             free(iq); free(tmp);
             rewind(f);
         }
-        hdz_frontend_t *fe = hdz_frontend_create(in_hz, offset_hz, 8, band);
+        hdz_frontend_t *fe = hdz_frontend_create(in_hz, offset_hz, HDZ_AVERAGE, band);
         hdz_resampler_t rs;
         if (!fe || hdz_resampler_init(&rs, rate, offset_hz, band) < 0 || hdz_frontend_start_thread(fe) < 0) {
             if (fe) hdz_frontend_destroy(fe);
@@ -737,7 +717,7 @@ static int run_replay(const char *path, uint32_t in_hz, int band_sel, double off
     }
     rewind(f);
     hdz_band_t band = (band_sel >= 0) ? (hdz_band_t)band_sel : HDZ_BAND_WIDE;
-    hdz_frontend_t *fe = hdz_frontend_create(in_hz, offset_hz, 8, band);
+    hdz_frontend_t *fe = hdz_frontend_create(in_hz, offset_hz, HDZ_AVERAGE, band);
     if (!fe) { fclose(f); return 1; }
     int16_t *buf = (int16_t *)malloc(65536u * 2u * sizeof(int16_t));
     if (!buf) { hdz_frontend_destroy(fe); fclose(f); return 1; }
@@ -1156,7 +1136,7 @@ static int run_live(int freq_mhz, int band_sel, int gain_db, int show_osd, const
         const char *fmt_tag = (first_fmt == IQP_FMT_IQ88_27M) ? "IQ88" :
                               (first_fmt == IQP_FMT_IQ66_27M) ? "IQ66" : "IQ44";
 
-        hdz_frontend_t *fe = hdz_frontend_create(r_rate, 0.0, 8, band);
+        hdz_frontend_t *fe = hdz_frontend_create(r_rate, 0.0, HDZ_AVERAGE, band);
         hdz_resampler_t rs;
         if (!fe || hdz_resampler_init(&rs, r_rate, 0.0, band) < 0) {
             failed = 1;
@@ -1208,7 +1188,9 @@ static int run_live(int freq_mhz, int band_sel, int gain_db, int show_osd, const
         if (pthread_create(&fe_th, NULL, fe_worker_fn, &wk) != 0) goto stop_workers;
         fe_started = 1;
 
-        uint64_t last_ui = 0, last_log = now_us(), last_agc = now_us(), last_hud = last_agc;
+        uint64_t last_ui = 0, last_log = now_us(), last_hud = last_log;
+        hdz_agc_t agc = { .at = last_log };
+        int locked = 0;
         uint32_t last_peak = 0, usb_frames = 0, prev_usb = 0;
         int checked_start = 0;
         write_home_status("amber", "Searching", detail, "Search", 0);
@@ -1332,45 +1314,24 @@ static int run_live(int freq_mhz, int band_sel, int gain_db, int show_osd, const
                 wk.drops++;
             }
 
-            /* Periodic HUD snapshot (150 ms) and decoupled AGC (150 ms search / 1500 ms locked, 100 ms emergency clip). */
-            hdz_status_t ast;
-            int have_ast = 0;
             if (now - last_hud >= 150000u) {
                 last_hud = now;
+                hdz_status_t ast;
                 hdz_frontend_status(fe, &ast);
-                have_ast = 1;
                 radio_stats_t hrst;
                 radio_stats(&hrst);
                 for (int a = 0; a < 4; a++) __atomic_store_n(&g_hud_ant_pwr[a], hrst.ant_pwr[a], __ATOMIC_RELAXED);
                 hud_update_state(last_peak, cur_gain, ant, ast.locked, ast.evm_db, ch_idx);
-            }
-            if (!have_ast && ((last_peak >= 1850u && now - last_agc >= 100000u) || now - last_agc >= 150000u)) {
-                hdz_frontend_status(fe, &ast);
-                have_ast = 1;
-            }
-            if (have_ast) {
-                const int locked = ast.locked;
+                locked = ast.locked;
                 if (locked) locked_us = now;
                 else {
                     const uint64_t last = __atomic_load_n(&lctx.last_frame_us, __ATOMIC_ACQUIRE);
                     again = hdz_retry_after_loss(auto_band, now, locked_us, last);
                     if (again) break;
                 }
-                const uint64_t agc_period = locked ? 1500000u : 150000u;
-                if ((last_peak >= 1850u && now - last_agc >= 100000u) || now - last_agc >= agc_period) {
-                    last_agc = now;
-                    int ng = cur_gain;
-                    if (last_peak >= 1850u && cur_gain > RADIO_GAIN_MIN)
-                        ng = cur_gain - 9;
-                    else if (last_peak > (locked ? 1550u : 1200u) && cur_gain > RADIO_GAIN_MIN)
-                        ng = cur_gain - 6;
-                    else if (last_peak < (locked ? 250u : 200u) && cur_gain < 35)
-                        ng = cur_gain + 6;
-                    if (ng < RADIO_GAIN_MIN) ng = RADIO_GAIN_MIN;
-                    if (ng > 35) ng = 35;
-                    if (ng != cur_gain) { cur_gain = ng; radio_gain(cur_gain); }
-                }
             }
+            const int gain = hdz_agc(&agc, last_peak, cur_gain, locked, now);
+            if (gain != cur_gain) radio_gain(cur_gain = gain);
             const uint64_t now_ui = now_us();
             const uint64_t last_f = __atomic_load_n(&lctx.last_frame_us, __ATOMIC_ACQUIRE);
             const uint64_t shown_f = __atomic_load_n(&lctx.shown_frames, __ATOMIC_RELAXED);
@@ -1546,7 +1507,7 @@ static int run_live_s2(int freq_mhz, int band_sel, int use_nco, int gain_db, int
         }
 
         const uint32_t rate = (band == HDZ_BAND_NARROW) ? 17000000u : RADIO_RATE_HDZ27;
-        hdz_frontend_t *fe = hdz_frontend_create(rate, 0.0, 8, band);
+        hdz_frontend_t *fe = hdz_frontend_create(rate, 0.0, HDZ_AVERAGE, band);
         if (!fe) { failed = 1; s2_radio_stop(); break; }
         lctx.fe = fe;
         __atomic_store_n(&lctx.last_frame_us, 0u, __ATOMIC_RELEASE);

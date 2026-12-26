@@ -16,7 +16,7 @@ log "start ctx=$(cat /proc/self/attr/current 2>/dev/null)"
 # the video mod redraw a frozen "setting up analog" popup and the input guard swallow every button on boot.
 : > $S/analog.cmd
 [ -f $S/analog.conf ] && sed -i 's/^mode=.*/mode=0/' $S/analog.conf
-rm -f $S/analog-on $S/overlay-on 2>/dev/null
+rm -f $S/analog-on $S/overlay-on $S/music-on 2>/dev/null
 # N3 shared runtime lives in /data/local/tmp/o (the N3 rewrite of the G3 /tmp paths): popup, canvas, shm, lock.
 rm -f /data/local/tmp/o/analog-on /data/local/tmp/o/overlay-on /data/local/tmp/o/rfpu \
       /data/local/tmp/o/canvas /data/local/tmp/o/canvas.tmp /data/local/tmp/o/shm 2>/dev/null

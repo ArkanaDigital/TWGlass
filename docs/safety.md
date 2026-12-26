@@ -170,6 +170,62 @@ sample. Auto with Diversity tried Wide first, then found the camera in Narrow.
 **Not validated:** reception in Wide, Search, and DJI video and control with
 an aircraft after a session.
 
+### HDZero CPU reception: an aircraft in flight
+
+**In simulation only so far, 2026-12-25.** A session of four minutes with an
+aircraft in flight on one Goggles 3 (firmware 01.00.1600, CPU, Narrow, Diversity,
+one 540p60 camera on L4) with the build above gave 60 pictures a second. One
+packet was skipped after the start, and 106 of 121 two-second windows had an EVM
+of -22 dB or better. The goggles' own recording still showed bursts of speckles
+at take-off and in fast turns, and six pictures that were wrong from some row to
+the bottom. The log, the level on the recorded HUD and a simulation give three
+causes:
+
+- **Strength within milliseconds.** Reflections change the signal of a moving
+  aircraft by several dB in a few milliseconds. The receiver averaged the level
+  over 64 symbols (4 ms) and the channel over 32. Its 24 pilots now bring each
+  symbol to unit strength, as on the N3 ([level.h](../mods/hdzero/view/level.h)),
+  and the channel is averaged over 16 symbols and renewed with every fourth.
+- **Symbols between those of the picture.** A transmitter puts other symbols into
+  the picture, a camera usually after 45. The decoder tells them by where their
+  points lie and leaves them out. In a deep fade it took symbols of the picture
+  for such ones, and all that followed moved up. The line now lies between the
+  two groups that recordings of a camera show.
+- **Gain.** The level fell by 24 dB within two seconds of take-off and the gain
+  followed in steps of 6 dB, 1.5 s apart. It now goes to the middle of its range
+  in one step, at most five times a second ([agc.h](../mods/hdzero/view/agc.h)).
+
+The test card through ten moving paths to four antennas and the radio's own
+combining, at a signal-to-noise ratio of 25 dB. Each row is six courses of half
+a second, and a picture has 186,930 cells:
+
+| Speed | Direct path over the reflections | Wrong cells a picture, before | Now |
+| ---: | ---: | ---: | ---: |
+| 0 m/s | 0 dB | 54 | 10 |
+| 5 m/s | 0 dB | 12,302 | 2,732 |
+| 5 m/s | 6 dB | 398 | 3 |
+| 10 m/s | 0 dB | 33,621 | 9,474 |
+| 10 m/s | 3 dB | 15,519 | 1,356 |
+| 10 m/s | 6 dB | 5,666 | 112 |
+| 15 m/s | 6 dB | 12,703 | 957 |
+
+So a fast aircraft without a direct path still has speckles. At 14 dB one that
+stands still gets about a tenth more wrong cells than before (183 instead of
+164), a moving one far fewer (1,287 instead of 8,336 at 10 m/s and 6 dB).
+
+With the level of that flight, fast fades added and the radio's delay of 44 to
+82 ms, the samples' peak stayed below 120 counts for 0.02 to 0.9 s of 132 s, not
+3.5 to 8.0 s, with 39 changes of the gain instead of 33 (16 courses each).
+
+On the goggles two recordings of half a second, the test card and a Wide signal,
+gave as many pictures as before, with an EVM within 0.2 dB. The equalizer's thread
+needed 0.26 to 0.31 s for the card instead of 0.22 to 0.23 s, the tracking thread
+about as long as before. The installed build searched on L4 without a camera and
+returned to DJI.
+
+**Not validated:** a camera on the air with this build, in flight or on the
+bench, and reception in Wide.
+
 ### HDZero 0.3.0 picture timing and DSP startup
 
 The **Left** shortcut in the G3 channel list edits the same receiver and
@@ -485,7 +541,7 @@ the panel off. USB could not sustain real time in that run. The bench
 tool stops on malformed or truncated IQP data. A sequence gap now
 resets the live decoder. Recovery on physical hardware, direct receiver
 input and the USB stream with the panel on still need
-[bench tests](../mods/hdzero/README.md#n3-live-receiver-backlog).
+[bench tests](../mods/hdzero/README.md#n3-live-receiver-bench-test).
 
 For the separate radio check we used the already installed N3 Analog
 receiver and one powered HDZero VTX at L4 (5473 MHz, **D4** on the N3
@@ -775,7 +831,7 @@ radio, as the note at the daemon's `readmem` command warns. The reset to
 DJI mode brought it back.
 
 - The search alternates between its two slots every 480 counts of its timer and steps a
-  gain index three times in each. The set-up's search hold freezes both,
+  gain index three times in each. That day's set-up held both still,
   on the first slot. `n3_ab_profile1` forces that gain index and
   `n3_ab_keep2` changes a state byte of the receive windows. Neither
   concerns the bandwidth.
@@ -839,7 +895,208 @@ bench runs with the laptop-built add-on:
 Not tested: the add-on as CI builds it; sessions longer than 8 s; an
 onboard start with this build; the exit controls; and DJI video and
 control afterwards, beyond the status reading idle DJI O4. Why the frames
-arrive incomplete is not known.
+arrive incomplete was found on 2026-12-24.
+
+**Whole pictures and 8-bit samples, 2026-12-24.** Two causes, both
+found with a recording of the same transmitter made by a laptop receiver and
+moved to the N3's carrier offset of -498.5 kHz. The recording is not in Git.
+
+- **Incomplete frames.** The camera ends its 540p60 pictures early, 53 or 876
+  of 186,930 cells before the format's end. The G3 viewer shows them. The N3
+  decoder came from a replay tool that refused every picture without all its
+  cells, so it threw the real ones away and passed the test card. It now shows
+  each picture with the cells it has. `partial` counts those more than a row
+  short, still shown.
+- **Noise in the picture.** 4-bit samples and the shared resampler's four taps
+  left 3 to 7 % of a picture's cells wrong. The add-on now sends 8+8 bits, and
+  a resampler of eight taps takes 15.36 to 17 MS/s.
+
+| Samples at 15.36 MS/s | Taps | EVM |
+|---|---|---|
+| 4 bits | 8 | -16.5 dB |
+| 6 bits | 8 | -23.2 dB |
+| 8 bits | 4, shared | -22.9 dB |
+| 8 bits | 8 | -25.1 to -25.9 dB over the levels tried |
+| 16 bits at 30.72 MS/s | 8 | -26.3 dB |
+
+With both changes at most 0.0005 % of the cells were wrong, at three signal
+levels and with or without the offset. The offset costs nothing. The add-on
+picks only even scales, as each needs its own packing loop: less than 1 dB.
+The synthetic card through the new packets reads -26.8 dB, before -17.4 dB. The
+assembly packer gives the bytes of its C in `qemu-arm` for every 16-bit value.
+The add-on built with CI's GCC 13.2.1 is 24,084 bytes of the 24,576 it may take.
+
+The price is twice the data: 30.72 MB/s over USB. The radio's core has 40.6
+cycles for each pair sent; the estimate is 30 to 33 with the copy through its
+fast RAM and 36 to 39.5 without. The daemon logs how often the radio's task
+slept in an epoch, which shows the time that is left.
+
+**The same build on an N3, 2026-12-24.** Replayed on the goggles (01.00.0900),
+the recording reads -24.9 dB and the card -27.0 dB, with no picture dropped.
+A second of samples costs the reader 0.37 s of CPU time, the tracker 0.52 s
+and the equalizer 0.62 s. An 8 s session on L4 without a transmitter carried
+30,070 packets with no gap and no overrun, and the decoder kept within its
+budget. The radio's task never found time to sleep, so it has little to spare.
+
+**Front amplifier, ignored tunes and gain, 2026-12-24 and 25.** On the same
+N3:
+
+- **Front amplifier.** The radio's search steps through three gains. The first
+  leaves the front amplifier off, which costs 11 dB of signal to noise at
+  20 MHz and 8 dB at 10 MHz. The set-up's hold kept whichever was current. The
+  set-up now fixes the second (`search_gain`).
+- **Ignored tunes.** After about half of the set-ups the radio ignored every
+  new channel. The search reads its channel table only when it changes its
+  slot or its gain, and the hold had stopped the timer of both. The hold is
+  gone. The set-up fixes the two choices and leaves the timer alone
+  (`search_slot`, `search_gain`). A tune writes the table, then marks the gain
+  in the search's notes as wrong (`tune_5g_sync`): the search corrects that at
+  its next step of 1 ms and takes the channel with it. A channel changes in 7
+  to 18 ms and a slot in 14 to 24 ms (`n3_scan_slot`), and samples come 35 ms
+  later. No later session logged an ignored tune.
+- **Gain.** HDZero uses the Analog receiver's gain control with limits of its
+  own: a mean level of 50 to 320 counts. One antenna's noise at 20 MHz is 7.7
+  counts at gain index 10, 5.0 at 12, 3.2 at 14, 2.3 at 16, 1.6 at 19 and 1.2
+  to 1.6 from there to 40. A session starts at index 10, which costs no range.
+  From a level of about 400 on the peaks are pressed: what that adds lies 32
+  to 34 dB below a signal of 515 to 555 counts and 25 dB below one of 706.
+
+**Pictures that stopped, 2026-12-25.** The first sessions with a camera ended
+after one or two seconds. DJI's kernel limits real-time threads by the core,
+all of them together: after 950 ms of a second it stops them until the next
+second and sends the busiest one signal 37. DJI's programs have a handler for
+that signal. A program without one ends, as our decoder did. The kernel's log
+names it three times, on cores at 950 to 952 ms. Each of its threads had kept
+to a budget of 700 ms, but two of them share a core, also with DJI's own.
+
+- The sample threads of a core now share 60 ms of every 100 ms and finish the
+  rest of that window at nice -15 (`budget.h`).
+- The daemon ignores signal 37. While HDZero streams it stays on core 0, where
+  the radio's interrupts are. Whether ignoring the signal would be enough by
+  itself was not tried.
+- The decoder was built for a Cortex-A53. The N3 has four Cortex-A55. A
+  recording replayed on the N3 at the radio's pace gave 43 to 47.5 pictures a
+  second and lost 1,680 to 2,376 packets. Built for the A55 it gave 58 and
+  lost none.
+- The goggles froze once and needed a power cycle. After six installs without
+  a restart DJI's log program had grown from 25 to 59 MB of the 450 MB, there
+  is no swap, and a bench load took the rest. The daemon now keeps the 8 MB it
+  uses in memory. Restart the goggles after several installs.
+
+**Speckles, 2026-12-25.** Whole pictures at a strong signal still had wrong
+cells, most of them while something moved near the transmitter. Recordings of
+the N3's own samples, kept out of Git, show three causes:
+
+- **The radio's offset correction.** It works as [measured for
+  Analog](#n3-analog-receiver): for 32 pairs once a millisecond it is off, then
+  it takes their mean away, follows the signal for 1,920 pairs and stands
+  still. The mean of 32 pairs of HDZero is mostly picture. So an offset 17 to
+  18 dB below the signal stays, a new one every millisecond, and spoils the
+  carriers around the radio's zero. The decoder now finds the window, measures
+  each offset where it stands still and removes it (`offset.h`). Two recordings went from an EVM of
+  -15.2 to -23.0 dB and from -21.8 to -24.1 dB.
+- **The radio's zero point.** The tuner sat 0.5 MHz above the channel. That
+  put its zero on two carriers of the picture, of whose cells 40 to 51 % were
+  wrong. HDZero leaves the carriers -11 to +3 empty. For HDZero the set-up now
+  moves the radio's band table 566 kHz down, which puts the zero on carrier -4
+  with 100 kHz to spare on both sides. `carrier_hz` reads +67 to +68 kHz since,
+  not -498.5 kHz, and `snr_db` about 4 dB less for the same signal.
+- **Changes of strength.** A hand before the antenna changes the signal within
+  milliseconds, and an average over 16 symbols cannot follow. The 24 pilots of
+  each symbol now bring it to unit strength first (`level.h`). In simulated
+  fades, 80 and 150 a second, the wrong cells of a picture went from 1,812 to
+  808 and from 4,691 to 1,043. A steady signal kept its 11. A weak one loses
+  about 0.2 dB.
+
+**Edges of the window, 2026-12-25, not yet on the goggles.** The few speckles
+that were left lay at the two edges of the 1 ms window. The radio adds up
+exactly 32 pairs there, and the pair behind them still carries half of its raw
+offset (42 to 51 % in three recordings). That offset is some 120 counts, more
+than the signal has while a hand covers it, and the decoder changed from one
+side to the other a sample or two off. Now each window loses its own mean, so
+both sides have the same offset. The window is also found to the pair in a weak
+signal, and right after a step of the gain. Replayed on a laptop:
+
+| Recording made on the N3 | Wrong cells a picture | Symbols with over 20 wrong cells |
+|---|---|---|
+| Zero on the empty carriers, hand moving fast | 36.7, now 1.4 | 29, now 0 |
+| Older tuning, hand moving | 181.6, now 166.0 | 73, now 60 |
+| Older tuning, hand moving | 295.2, now 293.4 | 361, now 357 |
+
+A clean recording has 1.4 before and after. In the older ones most of the rest
+lies on the two carriers under the radio's zero. The
+[test](../mods/hdzero/test/n3-offset.c) covers the rule, a weak signal and a
+window that moves.
+
+**The display's video layer, 2026-12-25.** The presenter painted DJI's UI
+layer. That took 15 ms of a core for each picture, and what moved was cut into
+slices. The N3's display has a video layer below the UI (plane 4 of its first
+controller; the UI is plane 5). The presenter now takes that layer while a
+picture shows and keeps the UI clear above it (`video_plane.h`).
+
+- Doubling HDZero's 720 × 536 to 1440 × 1072 takes 2.1 to 2.2 ms. From the
+  finished picture to the display's queue it is 2.2 to 2.4 ms.
+- The layer converts BT.709 in the limited range. HDZero sends BT.601 in the
+  full one, so the doubling converts the numbers too.
+- DJI's live view uses the same layer. If it is taken or gives no buffer back,
+  the presenter paints the UI layer as before.
+- What DJI's UI draws under running video nobody sees, but each draw cost 36 ms
+  of a core, ten times a second. It now waits, and about two a second are left.
+- The mirror on port 5900 copies the layer's picture and lays the UI over it.
+  Two of about ten copies made while no camera was found mixed our status
+  screen with DJI's home screen. The panel itself was not checked for that.
+
+**A camera on the air, 2026-12-25.** One 540p60 camera on L4 at bench distance:
+
+| | Older tuning | Zero on the empty carriers | Final drawing, hand moving fast |
+|---|---:|---:|---:|
+| Length | 41.3 s | 50.4 s | 45.2 s |
+| Packets | 155,136 | 189,184 | 169,777 |
+| Gaps | 0 | 0 | 1, at the start |
+| Pictures decoded | 2,347 | 2,646 | 2,693 |
+| Refused | 0 | 1 | 0 |
+| Shown a second | 59.9 to 60.5 | 59.4 to 60.9 | 59.4 to 60.5 |
+| Torn | 0 | 0 | 0 |
+| EVM at the end | -24.4 dB | -24.5 dB | -23.1 dB |
+
+In the second session the camera was on for about 44 s. The radio reported no
+pause and no overrun in any of them, and the kernel stopped no thread. The
+sample threads used up their share of 60 ms 588 times in the last one. The
+radio set-up took about 3 s. The operator saw no slices any more and a few
+speckles now and then: the edges of the window, above.
+
+**Channels and controls, 2026-12-25, without a camera.** Over video the quick
+bar now has HDZero's own bands and channels, Search and Exit. The N3's tuner
+reaches 17 channels, from L4 (5473 MHz) up. With keys sent over USB the
+receiver tuned to R4 and back to L4, searched all channels in under 2 s, kept
+its channel for the next start and returned to DJI. A decoder that stops is
+replaced while the last picture stays, up to three times in a row.
+
+**A second pair of goggles, 2026-12-25.** The operator watched an HDZero flight
+on the N3. It showed the picture without signal, battery or OSD and switched
+itself off. DJI's log shows its idle manager at work: without a linked aircraft
+the screensaver came 30 s after the last key, a countdown 10 s later and the
+power-off 60 s after that. Our viewer takes every key while it is open, so none
+reached that timer. On USB the goggles stay on, which hid it on the bench.
+
+- While a receiver's picture or status screen is up, the key guard holds the
+  idle manager in its busy state, as G3 does. That holds for Analog too, with a
+  signal or without: switch the goggles off after flying.
+- The card beside the picture now shows HDZero's channel, antenna, link quality
+  and level. For both receivers it also has the goggles' battery, as DJI's own
+  readout lies behind the picture.
+- The decoder draws the flight controller's OSD with G3's code and font.
+  Betaflight's own symbols are left out, as on G3.
+
+With the operator's camera on L4, over USB: 197 pictures received and shown,
+none dropped, EVM -23.9 dB, with the OSD, four bars, -27 dBm and the battery's
+69 % on the panel. DJI's log has the busy state for the 24 s of the session and
+the normal one after it.
+
+Not tested: two minutes and more without USB; the edges of the window with a hand
+moving fast; the card's other places and sizes over HDZero on the panel; Search
+with a camera on the air and any channel but L4 with one; sessions of more than a
+minute; temperatures; DJI video and control with an aircraft after a session.
 
 A Linux test substituted a synthetic IQ44 sender for the radio and ran the
 standalone decoder through its private pipe. A new 540p60 frame reached
@@ -931,6 +1188,157 @@ and a simulated presenter. The updated decoder still needs an N3 test.
 
 ### N3 Analog receiver
 
+**20 MHz reception with both antennas, 2026-12-24.** The radio's
+first scan slot passes 10 MHz whatever `Bandwidth` asks for, and the set-up
+keeps the search there. The setting changed the code of the second slot only.
+So every N3 analog picture so far went through 10 MHz, and FM video needs 16
+to 20. The daemon now moves the search to the second slot after the tune, as
+[HDZero does](#n3-hdzero-continuous-receiver), when `Bandwidth` is 20 MHz and
+the antennas are combined. The second M7 adds the two samples of each pair and
+still sends 15.36 MS/s.
+
+A synthetic camera (colour bars, text, a moving box) with noise and the
+radio's stepping DC, through the N3's offset tracker, a C model of the second
+M7 and the N3 decoder. Each cell gives the picture's distance from the clean
+one in brightness and in colour, in dB, higher is better, and the strength of
+the colour. The brightness is compared at equal level and contrast.
+
+| Carrier to noise in 10 MHz, one antenna | NTSC, 10 MHz | NTSC, 20 MHz | PAL, 10 MHz | PAL, 20 MHz |
+|---|---|---|---|---|
+| no noise | 31.2 / 29.1, 121 % | 35.8 / 43.1, 99 % | 33.9 / 31.3, 116 % | 36.0 / 42.0, 99 % |
+| 20 dB | 31.0 / 27.9, 122 % | 34.8 / 37.9, 98 % | 33.7 / 29.4, 115 % | 35.0 / 36.0, 98 % |
+| 15 dB | 30.4 / 26.3, 122 % | 33.4 / 33.6, 95 % | 32.6 / 26.8, 115 % | 33.3 / 31.6, 93 % |
+| 12 dB | 29.5 / 24.7, 120 % | 31.5 / 30.6, 92 % | 31.0 / 24.6, 112 % | 31.1 / 28.4, 87 % |
+| 10 dB | 28.6 / 23.5, 118 % | 29.3 / 28.3, 87 % | 29.7 / 23.1, 107 % | 28.9 / 26.3, 79 % |
+| 8 dB | 26.8 / 22.2, 113 % | 25.5 / 25.9, 77 % | 27.1 / 21.5, 97 % | 25.1 / 24.0, 65 % |
+| 6 dB | 23.7 / 20.9, 100 % | 21.9 / 22.1, 53 % | 23.7 / 20.3, 80 % | 21.6 / 22.1, 25 % |
+
+- **Limits.** Colour is closer to the original at every level. Brightness is
+  better down to about 10 dB (NTSC) and 12 dB (PAL). Below that 20 MHz is up to
+  3 dB behind and its colours fade sooner, so 10 MHz stays in the menu.
+- **Colour strength.** 10 MHz cuts one sideband of the colour burst, so the
+  decoder showed colours about 1.2 times too strong. At 20 MHz the setting is
+  multiplied by 1.2 to keep the look.
+- **Click filter.** 20 MHz has about ten times the clicks at the same signal.
+  A median of 3 made every picture worse. A median of 5 helps the brightness
+  from about 7 dB down and costs colour. The thresholds of `Auto` are scaled
+  to match.
+- **Pair average at 10 MHz.** With half-updated beats (`dup=1`) the same sum
+  replaces one word of each pair. Without noise brightness gains 0.6 dB and
+  colour 1.1 dB, at 8 dB there is no difference. The assembly matches a C model
+  in `qemu-arm`
+  ([test](../mods/analog/test/n3-cp-asm.test.ts)).
+- **Way back.** The daemon checks each epoch of 68 or 82 ms. Five in a row at
+  half the rate, or 2 s with an overrun in each, make it change the slot
+  again. After three such failures it stays at 10 MHz until the setting, the
+  antennas or the source change. `rx_mhz` in the status and `20 > 10 MHz` in
+  the menu show the width in use.
+- **Cost.** That day a channel change went over the first slot and took about
+  1.4 s longer. Since 2026-12-25 both slots tune directly.
+
+On one N3 the same day: both antennas arrive in turn at 30.72 MS/s, flat to
+±9.4 MHz (±4.8 MHz on the first slot). The second M7 needs 70.7 to 77.4 % of
+its time. A camera on R1 gave 60 pictures a second at -45 dBm. That was still
+with the speckles and torn lines of the next entry. They brought it down to 55
+at -53 dBm (20 MHz) and to 46 at -50 dBm (10 MHz).
+
+**The radio's own offset correction, 2026-12-24.** At any signal level the
+N3's analog picture had speckles and torn lines, every 15,360 samples: once a
+millisecond. A bench transmitter on a USB dongle (tone, then test card) and
+recordings of a camera's signal show what the radio does, on one N3:
+
+- For 32 samples (2.08 µs) its compensation is off and the raw offset shows.
+  That offset is constant for each antenna. Only gain and channel change it.
+- Then it subtracts the mean of those samples. The sum begins one sample
+  earlier (1.5 at 30.72 MS/s), and the carrier is part of it. A carrier near
+  0 Hz hardly turns in 2 µs, so the offset jumps by up to its full radius.
+- For the next 1,920 samples (125 µs) it takes 1/2048 of every sample it hands
+  out from the offset. Then it holds.
+- The place in the millisecond is different after every tune.
+
+DJI's own signal does not notice this. The circle fit in `s2_dcf.h` needed 50
+to 120 µs to follow, and the picture was wrong for that long. `DC_TRACK` in
+the radio's table does not stop it. The new `dcs_next` learns the raw offset
+from the circle's centre while the radio holds, and computes every new offset
+from the samples of the window. To find the window it tries all 15,360
+places, as only the right one gives the same raw offset each millisecond.
+That takes 0.26 s, and longer rounds follow if the place was wrong. A plain
+tone turns the same way in every millisecond and fits any place, so test the
+search with a picture.
+
+| Offset error 2 to 13 µs after the window, 50 / 90 / 97 % of the cases | Before | After |
+|---|---|---|
+| Strong signal, 20 MHz | 6 / 73 / 104 % of the radius | 0.8 / 2.1 / 2.8 % |
+| Strong signal, 10 MHz | 6 / 62 / 103 % | 0.7 / 2.0 / 2.7 % |
+| Weak signal | 9 / 48 / 87 % | 1.1 / 2.4 / 3.3 % |
+| Fading, gain steps, weak, 20 MHz | 9 / 48 / 89 % | 0.7 / 2.7 / 9.2 % |
+
+The table is a simulation: the measured rule on recordings of a camera's
+signal, which are not in Git. The [test](../mods/analog/test/n3dcf_test.c)
+checks the same rule on a synthetic picture.
+
+**Steady 20 MHz, search and drawing, 2026-12-25.** On the same N3 with a
+whoop's transmitter on R1, and a bench transmitter on a USB dongle that sends a
+generated picture on any channel:
+
+- **Lost blocks.** At the end of an epoch the radio waits for the next request
+  with only its ring to bridge the time: 4.65 ms at 20 MHz. The daemon sent the
+  request after the last byte. Whenever something kept it waiting, samples were
+  lost without a mark and the picture jumped. The request now waits in the
+  radio's queue from the epoch's start. In the
+  [stream test](../mods/analog/test/n3-stream.test.ts) the old daemon loses 19
+  of 601 blocks, the new one none. A loss of whole lines no longer leaves the
+  picture at a wrong height.
+- **Channel search.** It measured each channel on 2 ms of samples, and DJI's
+  radio program writes into the last third of that memory. Such foreign words
+  were in 7 of 600 looks at empty channels, as peaks of 517 to 6,194 counts,
+  and passed for strong signals. Wi-Fi bursts of 100 to 615 counts did the same
+  between 5760 and 5805 MHz. A look now takes 1.3 ms, the least of five counts
+  where something is heard, and a signal must reach twice the median of all
+  channels. The search found A7, E2, F2, R7 and A5. Without a transmitter it
+  found none and stayed on its channel.
+- **Lock.** What some transmitters add above the video, or a bright sky, hid
+  the sync pulses from the first look for a picture. With a simulated camera at
+  4 dB of carrier to noise it now locks in 54 of 60 cases at 10 MHz (1 before)
+  and in 60 at 20 MHz (20 before). On 411 recordings no picture got worse, and
+  the fields at a wrong height went from 95 to 9.
+- **Offset.** 30 to 50 µs after the radio's window the error was 55 / 88 / 103 %
+  of the radius in 50 / 90 / 97 % of the cases. On A7 it is now 2 to 6 % in the
+  median, down to -78 dBm. Strong Wi-Fi bursts still disturb it.
+- **Drawing.** Fields go to the [display's video
+  layer](#n3-hdzero-continuous-receiver) through the Goggles 3 viewer's scaler
+  (`field_layer.h`). Of one recorded field it gives the same edges as Goggles 3
+  (32.0, before 24.8) and nearly its grain (1.81, G3 1.74, before 3.59). Text
+  from the flight controller sits half a field line higher in every other
+  field. Goggles 3 moves it back, and now so does the N3. Colour and detail
+  start at 100 % of the standard, not 60 %. The brightness is 0.94 times that
+  of Goggles 3 plus 2 to 4 levels, for a reason we did not look for.
+- **Cost.** The scaler takes 7.0 ms of a core for an NTSC field at 1440 × 1080,
+  7.9 for PAL, 7.2 at 1920 × 1080 and 3.7 at 1280 × 960. A field takes 6.1 to
+  6.2 ms to decode (9.8 to 10.5 before) and 2.0 to 2.4 ms from there to the
+  display's queue (5.8 before). Real-time threads used at most 568 of the
+  950 ms that the kernel allows a core in a second.
+- **Start.** The first picture shows 4.5 to 4.9 s after OK (31 to 34 s before)
+  and DJI is back after 3.2 to 3.6 s (7.5 s before). The old set-up waited fixed
+  times. 15 of 15 starts in a row gave a picture.
+- **Channels and range.** 45 of 48 channels gave a picture. The other three,
+  5362, 5399 and 5436 MHz, are below the tuner's range. With the transmitter
+  turned down in four steps the level read -62, -66, -71 and -78 dBm, each
+  with 60 pictures a second.
+- **Five minutes.** 18,020 fields in 300 s, 60.06 a second.
+- **The whoop.** 42 s with the final drawing, at -33 to -57 dBm: 60 fields a
+  second, 8.5 to 8.7 ms each to decode, none late, no sync error, 60.2 to 60.4
+  shown a second and none torn. One was torn while a snapshot was read over USB
+  just after. The operator saw no slices any more and called the picture good.
+- **Switch Aircraft.** The **ANALOG** and **HDZERO** rows started their
+  receivers and an aircraft's row ended them, with keys sent over USB.
+- **Two goggles on one computer.** Goggles 3 and N3 report the same ADB serial
+  number. An install for the N3 sent its root commands to the Goggles 3 beside
+  it, which refused them. `tg` now stops when it cannot tell the two apart.
+
+Not tested: PAL, 16:9 and Native 2x on the video layer; range outdoors;
+temperatures; camera-to-eye latency.
+
 **Isolated fades, 2026-12-17, host only.** With Hold lost lines enabled, a
 single noisy sync tip can trigger the existing line repair when FM clicks
 exceed both 2% of that line and four times the smoothed field rate. The
@@ -963,6 +1371,12 @@ The receiver writes the following on the N3, only for firmware `01.00.0900` (bui
   memory under `/data/local/tmp/o/`, and a staging directory under `/data/dji/` removed after the
   install. The Sparrow2 radio firmware/hook and channel table live in the radio's RAM only, so a
   power-cycle restores the stock radio and boot; the `/vendor` runtime files stay until **Remove**.
+- On some units `/data/local/tmp` carries Android's own label, `shell_data_file`. The enforcing policy gives the
+  root shell (`su`) nothing there, and an install stopped at `mkdir: '/data/local/tmp/odji': Permission denied`
+  (reported from one N3, 2026-12-25). The installer then has the log-export handler relabel that folder and our two
+  below it to `system_data_file`, the label they have where our own install made them. Nothing else in the folder is
+  touched, and **Remove** leaves the label. The denial and the relabel were reproduced on a Goggles 3 in a folder of
+  its own (kernel log, 2026-12-25); not yet validated on an N3.
 - Start at power-on adds `/vendor/b.so`, `/vendor/odji_boot.sh` and replaces
   `/vendor/lib64/gps.default.so` with a 14-byte `DT_NEEDED` patch (`/vendor/b.so`), accepted only
   when the stock file matches MD5 `3d16501de7a4ed0d7232eb4611dccd03` (patched
@@ -1091,6 +1505,126 @@ VTX on R1 at about 3 m, RAM install of the working tree:
 The boot hook patch is boot-critical: keep the downloaded backup and be prepared to restore the
 stock file or power-cycle. Analog-n3 itself reports live verification on `01.00.0900`; follow its
 warnings and keep the aircraft disarmed on the bench.
+
+**Music on the N3, 2026-12-26.** One N3 (`01.00.0900`, build `29024`), no aircraft, with the
+Analog receiver installed and the modded UI running. The Music program is built from
+`mods/music/src` with an N3 wrapper and `usb.c` into `/vendor/tw-music`; it runs in
+`u:r:dji_services:s0`, the domain of `dji_audio` and the log-export handler. What was found and
+measured:
+
+- **Storage.** The N3 mounted exFAT internal storage at `/mnt/media_rw/emulated`; there was no
+  `/mnt/media_rw/sdcard0` (no SD card in this unit). A 4,180-byte, 1.04 s
+  `mods/music/test/fixtures/tone.mp3` copied to `/mnt/media_rw/emulated/Music/Tone.mp3` was
+  listed by `tw-music list` as `0 Tone`. The test folder and file were removed afterwards.
+- **USB-C sound path.** `libaudioclient.so` on N3 takes the same
+  `audio_client_player_open_dev/open_stream/write_frame/close_stream/close_dev` calls and the
+  same 44/16/160-byte layouts as on Goggles 3 (checked in the disassembly and on the device). With
+  no USB-C headset attached, `open_dev("usb_out")` returned `-1` ("create player for dev usb_out
+  failed"), matching the stock `audio.json` where `usb_out` is `offline` until something is
+  plugged in. With the bench override `TG_MUSIC_DEVICE=headphone` (the stock internal `headphone`
+  iodev), `open_dev` returned `0`, `open_stream` returned `0` at 48 kHz stereo 16-bit with a
+  4096-byte buffer, and 20 consecutive `write_frame` calls returned `0` (about 21 ms each, which
+  paces the audio by itself). `tw-music play` then wrote `playing=1 output=usb song=0 songs=1
+  title=Tone length=1.04`, with the position advancing from 0.62 s; `tw-music stop` ended the
+  process, wrote `ended` to `/data/local/tmp/odji/music/music.log` and removed
+  `/tmp/tw-music-status`. The owner has since listened with a USB-C headset (2026-12-26). **Not yet
+  validated:** whether the internal `headphone` path is audible, and hot-plugging.
+- **Bluetooth is absent on this N3 firmware.** Firmware `01.00.0900` has no
+  `/system/bin/bluetoothd-main` or `bluetoothd`, no `libsbc.so`, no `sprdbt_tty.ko`, no
+  `/dev/ttyBT0`, no `/sys/class/bluetooth` and no `hci0`; `/system/lib/modules/bluetooth.ko` and
+  `hci_uart.ko` are present but no adapter or service creates an HCI device at boot. The N3 also
+  has no `wlan0` (only `lo` and the USB `rndis0`). The G3 BlueZ stack and `bt_fix.h` therefore
+  cannot run here; the N3 binary carries a small `bt_n3.c` that reports Bluetooth unavailable
+  and keeps trying `usb_out` only. **Not validated / open:** Bluetooth sound on N3 with real
+  hardware or a different firmware that includes a Bluetooth stack.
+- **Films: decoder and display layer.** For films the N3 build adds `/dev/ion` to the decoder's
+  `duss_hal_initialize` device list (`duss_hal_attach_ion_mem` / `detach_ion_mem`) and opens
+  `/dev/ion`; this firmware has no `/dev/ion0` node, and without that entry the decoder memory
+  request failed. Each screen of the Music program is a RAM file of its own
+  (`/tmp/tw-music-ui.bin`, `music_shm.h`) with the finished rows of its canvas and, for a film,
+  the 1920 × 1080 NV12 picture. `mod_music_view.so` inside `dji_glasses` lays the canvas over
+  DJI's screen through display-hook, and pushes the film's pictures to display video plane 4
+  (`video_plane.h`) below it. `input_guard.c` treats `/data/local/tmp/odji/music-on` as active
+  (suppresses stock keys while Music is open and keeps the screen awake).
+- **Films: device test and sound.** On one N3 (`01.00.0900`, build `29024`, no aircraft), two
+  test films copied to `/mnt/media_rw/emulated/Movies` played from `/vendor/tw-music filmfile`:
+  a 16 s 640 × 360 24 fps H.264 + MP3 file and a 12 s 640 × 360 24 fps H.264 + AAC mono 48 kHz
+  file. `tg dev snap` during playback showed the test pattern and its running timecode (readable
+  in the snapshot), independent of the stock UI. `/tmp/tw-music-view.log` showed
+  `ui active=2`, `video layer: ours, 1920x1080`, no `video push failed`, and after the end
+  `ui active=0` with `video layer: given back`; status returned to `playing=0 output=none`. The
+  N3 has no `libAACdec.so` (G3's `film_sound.c` uses it), so N3 film sound is in
+  `n3/film_sound_n3.c`: MP3 through the songs' dr_mp3 decoder and AAC through the N3's own
+  `/system/lib64/libavcodec.so` 56.13.100 (its FFmpeg 2.5-lineage API, loaded with `dlopen`).
+  That library's `AVCodecContext` and `AVPacket` layouts differ from the public n2.5 headers
+  (offsets checked against the disassembly: context audio fields at 0x1e8/0x1ec, packet data at
+  0x18 and size at 0x2c; `AVFrame` matches n2.5). Temporary PCM counters confirmed both files
+  decoded their sound tracks (AAC 1024 frames per AAC frame; MP3 1152), while status showed
+  `playing=1 output=usb` with the bench `TG_MUSIC_DEVICE=headphone` output; the agent cannot
+  hear whether the sound was audible and no A/V sync measurement was made. The test files were
+  removed afterwards. **Not yet validated:** 1920 × 1080 or 60 fps films on the N3, long films
+  and stereo/multichannel AAC. The owner has since played films from the N3's menu with a USB-C
+  headset.
+- **Faults of the first version on the display.** On the goggles the menu left traces of itself
+  after it had closed and old background at its edge, the film list and the player were full of
+  noise, and once a film stopped together with DJI's whole UI.
+  - *The stop.* The view held its lock while it pushed a film's picture, which waits for
+    display-hook's lock, and took its own lock again in the callbacks display-hook calls with
+    its lock held. DJI's UI thread and the view then waited for each other for good. With that
+    version's own source on a PC it happened in 6 of 6 runs, within the film's first pictures
+    and while DJI's UI was still drawing (its moving idle screen does). On the goggles it was
+    not reproduced in 14 films opened one after the other.
+  - *Traces and noise.* Every add-on painted into the buffer that was on the display, DJI's
+    pixels first and the card over them, so the time between was seen too. Each kept a copy of
+    DJI's pixels of its own and put it back without knowing of the other's. A flip showed the
+    second buffer, which holds DJI's picture before the last one. And both buffers are cached
+    memory (`dfb_alloc_buffer` in `libewplatform_unity.so` asks for flags `0x1f`, `0x10` of them
+    means cached): what was painted after DJI's UI had written its cache back
+    (`ds_send_gfx_buffer` calls `duss_hal_mem_sync` with `0x16` before its push) stayed in the
+    cache for a while. `tg dev snap` shows what the processor sees, so the last of these is not
+    in its pictures.
+  - *Now* display-hook alone owns what lies over DJI's screen (the sheets in `api.h`). It keeps
+    DJI's own pixels where a sheet lies, writes each row once and finished, writes the cache
+    back, and takes the sheets off a buffer before DJI's UI draws there. An add-on says which
+    rows have changed; none holds a lock while it calls display-hook that its callbacks need.
+- **Found while reading the rest of it**, and corrected:
+  - LEFT in a film (10 s back) and UP held in the film list also opened the TWGlass menu, unseen
+    below them and with the same keys: `sdr-view` reads the keys from the kernel and did not know
+    of Music's screens.
+  - `music-on` lies on `/data`. After a power cut in a film, or when the program died before the
+    view had seen its screen, it stayed, and DJI's UI got no keys. The boot script takes it away
+    now, and so does the view.
+  - A film stayed on the screen when Analog or HDZero was started meanwhile. It ends now.
+  - Before the processor reads a decoded picture its old copy has to leave the cache. On the N3
+    `duss_hal_mem_sync` does that for `9`; the `2` in `film_decoder.c` writes the cache back
+    instead. Films looked right all the same, 20 pictures are far more than the cache holds. The
+    N3 asks for `9` now. Goggles 3 keep `2` until somebody has read their library.
+- **Memory and processor.** Measured with the first version: 52 MB of 460 MB available with
+  everything closed, 38 MB during a film; with the film list open and nothing moving, the view
+  took 28 % of one core and pushed 28 pictures a second. The decoder's pictures are not part of
+  this, they come from the 462 MB carve-out. By calculation the first version took 28 MB from
+  its first film on and kept them until the UI was started again. Now it is 25 MB during a film
+  (17 MB are DJI's own two buffers), 26 MB with the film list and 6 MB with the player open, all
+  given back when they close, and a card that stands still causes no work. A film is read at
+  most 16 MB ahead instead of 48 MB.
+- **The version with sheets on the goggles.** On a PC it went through 240 random steps of DJI's
+  drawing, cards, menu and flips against a model of the display (`n3-sheets.c`), and the Music
+  program beside DJI's drawing in two processes, with films, refused films and the program
+  killed in the middle (`n3_screen.c`). On one N3 (`01.00.0900`, 2026-12-26), seen through
+  display-hook's mirror: the menu, the film list, the player's bar and a film of 12 s to its end
+  were drawn without faults and left nothing behind, LEFT did not open the menu during the film,
+  and Analog and HDZero started without a transmitter and went back to DJI's screen. The mirror
+  shows what the processor sees, not what an unwritten cache leaves on the panels.
+- **Not yet on the goggles.** The same with one's own eyes; memory and processor again; what
+  writing the cache back costs; a film with a USB-C headset, paused, closed and opened again;
+  Analog and HDZero with a transmitter, also started while a film is on; and what DJI's live view
+  does when an aircraft links during a film, which has the video layer then.
+- **Install.** A normal `./tg install --serial=device:e3t_zv300` built the N3 bundle including
+  `tw-music`, verified its SHA-256 and mode `0755`, wrote `/vendor/tw-music`, returned `/vendor`
+  to read-only and restarted the receiver and modded UI. The test left the device in DJI O4 with
+  no aircraft. Installing the plain N3 Analog bundle replaces the receiver's HDZero-capable
+  `s2_sdr_daemon` (built with `./tg dev n3-hdzero --receiver` and installed with
+  `--bundle=out/n3/hdzero-receiver`); the plain bundle has no `HDZero FPV` row.
 
 ## TWGlass bench check · 2026-12-14
 
@@ -1333,7 +1867,8 @@ stay short and verified.
 
 ## Validated vs. not yet validated
 
-Hardware results are on fw 01.00.1600. `contract/firmware.json` also lists 01.00.0900 and
+Hardware results are on fw 01.00.1600, those of rows that start with N3 on one Goggles N3 with
+01.00.0900. `contract/firmware.json` also lists 01.00.0900 and
 01.00.1500 as untested: the ADB and SELinux values (one set for every firmware) are reported
 working there; nothing of tinkerglass is validated on them and boot start is off.
 
@@ -1376,6 +1911,17 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | UI toolkit and settings app (self-drawn frames on the video plane, buttons, screenshots, save, reload) | **validated on hardware** |
 | Popup mode (the settings card drawn by the UI itself through core.display, live GUI around it, BACK closes it; each frame copies and redraws only what changed) | **validated on hardware** under enforcing; the frame protocol (`tg_popup.h`: changed area, seqlock) host-tested (`device/core/display/test`) |
 | Console key (core.display: LEFT on the home screen, gated on the root's focus being its `DuOSDView`, opens the console through a launch request; LEFT in DJI's menu, drawers, quick bar and dialogs passes untouched) and the popup's slide-in from the right edge | key filter and slide host-tested (`device/core/display/test`), `TG_LAUNCHED_BY` of its requests host-tested (`device/core/menu/test`); **not yet validated** on hardware: that LEFT does nothing in stock on the home screen, the gate in each of DJI's menus, panels and dialogs, the `console_key` setting turning it off live, and the slide's look |
+| Console key held (`"key": "left_hold"` on a mod's menu entry; core.display's `HOLD_MS`): a tap opens the console at its release, a hold of 500 ms that entry; without such a mod LEFT acts at the press as in the row above | key filter host-tested (`device/core/display/test/keyfilter.test.ts`), the settings file's `hold` line in `host/core/test/plan.test.ts`; **not yet validated** on hardware: the joystick's repeats, and what DJI does with Left over the live picture |
+| Music mod (`mods/music`), the goggles' Bluetooth: DJI's `sprdbt_tty.ko`, `hciattach`, a `dbus-daemon` of its own, `bluetoothd-main` (BlueZ 5.37) | **validated on hardware** (2026-12-25, one Goggles 3, RAM install, permissive): these four in this order bring the radio up within 4 s; the services use about 7 MB, and 110 MB stay available while a song plays. After `bluetoothd` ended, a second one found no adapter until the goggles were switched off and on, so the mod never ends them. Its folder and socket are in RAM; pairings are kept in `data/music/bluetooth`, and DJI's `/data/misc/bluetooth` is not touched |
+| Music mod, `bluetoothd-main` corrected in a RAM copy (`bt_fix.h`, refused as a whole when one of the words there is another) | places and words compared with 01.00.1600's file, the change itself host-tested (`mods/music/test`). **Validated on hardware** with AirPods Pro (2026-12-25): they connect, which they did not with DJI's program; Music switched off and on five times and three times in quick succession, and they were back and playing after 4 to 10 s each time, with no channel left behind in the kernel (before the correction the second start failed until the goggles had been off); the volume sent at the start was confirmed by them. No other headset tried |
+| Music mod itself: search, pairing, connection, SBC stream, player, songs, screens, switch, Home status | host-tested (`mods/music/test`), the D-Bus side on a PC against a stand-in for BlueZ. **Validated on hardware** (2026-12-25, AirPods Pro, 44.1 kHz, bit pool 53): paired on the goggles by their owner, who heard a 128 kbit/s MP3; after a restart of the goggles they connected 7 s after Music was switched on, without pairing; the player at the lower edge and the pairing card over DJI's home screen, both with the charge the AirPods told (L 87 %, R 86 %). The process took 3 % of one core with no screen open and up to 23 % with the player open. **Not yet validated:** other makes, the headphones' buttons, a volume changed on them, the player at the left and right edge, a song list longer than one song |
+| Music mod, USB-C headphones through DJI's `libaudioclient.so` | layouts and calls read from 01.00.1600's own test program; **not yet validated** on hardware: the rate the socket takes, and whether plugging in is noticed |
+| Music mod 0.3.0, a USB drive in the goggles' socket (`drive.c`): mounted read-only at `/tmp/tg-music-usb` while Music is open or on | host-tested (`mods/music/test/drive.test.ts`, the lists in `screens.test.ts`): which partition, none, one that cannot be read, one pulled out. 01.00.1600's kernel configuration has USB storage, SCSI disks, MBR and GPT, exFAT and FAT built in, its USB port changes to host by itself, and DJI's vold has no rule for USB drives. **Not yet validated** on hardware: whether the port gives a drive enough power, whether DJI's driver for phones (`usb_aoa`), which looks at what is plugged in first, leaves a drive alone, and the mount itself |
+| Music mod 0.5.0, films from a phone (`phone.c`, `phone_card.c`, `wifi.c`): while the card is open or such a film runs, a page on port 80 of the goggles, and the Network mod asked for a link (`network up`), given back at the end with `network down --holder`. The phone's browser keeps the page and copies of the films | host-tested (`mods/music/test/phone.test.ts`, `wifi.test.ts`, also under ASan, UBSan and TSan): what is read through the page is what is in the file, also after jumps, a second film and a broken connection; requests of another page, for another host, too long or cut short change nothing; clients that leave their answers lying or take up every place do not keep the phone out; a film's copy is used only when it is whole, the next film follows only one that was seen to its end, and a page the phone has kept gives way to the goggles' own when that is another one, and in a browser to whatever else has their address; a link the mod did not bring up stays, one that was brought up anew because its settings changed is given back. **Validated on hardware** (2026-12-25, Goggles 3, RAM session, no aircraft), with the browser on a PC and the requests through ADB, not over the air: H.264 films at 24 and 60 pictures/s kept their time, the page's buttons worked, a phone that stopped sending was waited for and the film closed after 90 s. A network that refused the goggles was given up after 20 s, their own hotspot was up 30 s after the start, and it was off again when the program ended. With 0.4.0 the owner then sent ten films of 3 to 98 MB from their phone over the goggles' own Wi-Fi (2026-12-26): each had its screen 0.6 to 1.6 s after the phone had asked for it. **Tried in the iPhone Simulator** (2026-12-26, Safari of iOS 27.2) against `phone.c` on a Mac: films from Photos, and an MKV with its subtitles from Files, arrived as they are in the file, also with the phone locked and after its page had stood still for a minute. Safari's log has the screen kept on while a film runs and let go when it is over, with no audio session, which would draw headphones to the phone; Chromium 156 on a Mac does the same. 0.5.0 as an app on the home screen kept its shelf when it was closed by force, went on with a film from its copy, and read a film of 2.1 GB back byte for byte; its page took up to 230 MB while it copied that one. It also opened without the goggles, but not from a page that a request of its own had stored, so it compares the page's number instead. That was tried in macOS's WebKit only: it opened without the goggles, found them, took a newer page once, and gave way to another server at the same address. On the owner's Goggles 3 0.5.0 showed the hotspot's new name and password, and its page arrived whole over the USB cable (2026-12-26). **Not yet validated:** 0.5.0 with a real phone, any Android phone, the speed and reach of the Wi-Fi, a real iPhone that locks itself or saves its battery, headphones paired with both the phone and the goggles, and O4 beside it |
+| Music mod 0.4.0, films a phone stored lying or upside down (`film_picture.c`) | host-tested (`mods/music/test/films.test.ts`): each way it can be held, from the file to the panel. **Validated on hardware** (2026-12-26, Goggles 3, RAM session): 1920×1080 at 60/s and 3840×2160 at 30/s, both held upright, and 1920×1080 at 60/s upside down stand right in `tg dev snap`; of 300, 150 and 300 pictures in 5 s none, none and one came late, by 1 ms. The decoder shrinks 3840×2160 to 1080×608 by itself. To turn a picture costs up to 3.5 ms of one core on top of 3.5 ms |
+| Music mod in flight: Bluetooth at 2.4 GHz beside the O4 receiver, processor load beside the video, the player over the live picture, the SD card while DJI records on it, DJI's phone link after the mod used the chip | **not yet validated**; the mod's README says to try it close by first |
+| Music mod 0.2.0, films: DJI's hardware decoder through `libduml_hal.so`/`libduml_vcodec.so` (`film_decoder.c`), in a process of its own that ends with the film | **measured on hardware** (2026-12-25, one Goggles 3 01.00.1600, a test program): 1080p H.264 with B-frames 273 to 337 pictures/s, H.265 374, 10-bit H.265 347 (it comes out with 8 bits), 3840×2160 H.265 99, or 104 shrunk to 1920×1080 by the decoder; the pictures are bit for bit ffmpeg's. The smallest that gave a picture were 48×48 in H.264 and 176×144 in H.265; 160×120 in H.265 and smaller gave none and are refused. It takes at most 20 picture buffers, and they come from the 430 MB carve-out, not from the 460 MB the system runs in. Closing the decoder is not safe on this firmware, hence the process |
+| Music mod 0.2.0, films: reader (MP4, MOV, MKV), subtitles, sound, scaling, clock, film screen, list | host-tested (`mods/music/test/films.test.ts`) against ffmpeg's own reading of the same files, with 900 damaged copies in each run and 200,000 more by hand under ASan and UBSan, and with 360 random sequences of keys. **Validated on hardware** (2026-12-25 and 26, Goggles 3, RAM session, permissive, AirPods Pro connected, no aircraft): 1920×1080 at 24/s with B-frames and AAC 23.8 to 24.2 pictures/s, 31 % of one core; 1920×1080 at 60/s, 24 Mbit/s, 59.97 to 60.08/s, 44 %; 3840×1608 10-bit H.265 23.9 to 24.1/s, 23 %; 1280×534 at 24/s with MP3 sound, 32 %. The film's process took 14 to 36 MB, and 79 to 92 MB stayed available. After a film's first 5 s at most 1 picture in 120 came later than its time, by up to 4 ms. Pause, the end after ten minutes of it, jumps, the fast search, whole, wide and stretched picture, subtitles from a file, the headphones and their charge on the bar, going on where a film was left, and the end of a film, also after a pause in its last second, looked right in `tg dev snap`. A film's process that was stopped by SIGSTOP was ended after 10 s, and the list came back. The installed version, started at boot, played a real film from the SD card (2026-12-26, "Tears of Steel", 1920×800 H.264 at 24/s with MP3, 12 min 14 s, Indonesian and English subtitles from files): in 21.5 s its bar went from 1:11 to 1:33, the subtitles stood in their scenes, and the owner, who watched it with AirPods Pro, found the sound good. **Not yet validated:** headphones taken away during a film; the goggles staying on without USB power (`awake.c` logged its work); films from the internal storage; an aircraft that connects during a film |
 | Settings applied through `run/reload.req` from the web app | host-tested; **not yet validated** on hardware |
 | Launch requests (`device/sdk/tg_request.h`: one file each, claimed by rename) from the console, tgd, core.link and `tg dev open`; apps the console starts after a change that needs a reload (`run/launch.after-*`, handed to the new UI once it runs) | host-tested (`device/core/menu/test`, `device/core/settings/test`, `device/core/link/test`, `device/runtime/tgd/test`); **validated on hardware** for `tg dev open pcdisplay` and the console's Apps toggles (Screen Cast, Network), in a permissive session (2026-12-07); **not yet validated** from core.link, for apps started after a reload, or under enforcing (SELinux: core.menu renames files in `run/menu/` it did not create) |
 | tinkerglass console (core.settings opened with `tg dev open core.settings`): Home with status pills and LIVE footer, Apps, Settings, a mod's setting toggled live and confirmed by `tg config` | **validated on hardware** (2026-12-07, permissive session); the setting changed back afterwards. A reload-requiring change, Logs and the physical-key route More > tinkerglass **not yet validated** |
@@ -1397,7 +1943,19 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Analog: in flight | one short flight close to the pilot (2026-12-08, one battery): good picture |
 | Analog: from O4 to analog while the O4 aircraft stays on | **validated on hardware** (2026-12-08): 12 of 12 radio starts did not link with the aircraft; 5 of 5 switches from a running O4 picture needed one radio start, about 5 s; also by hand from the menu |
 | Analog: the NEON channel filter and combiner look up 16 phases at a time, the decoder uses combined multiply-add instructions, `analog_view` is built for the Cortex-A55 | Host-tested (`iqlp_test.c`, `mrc4_test.c`, `picture_test.c`). An offline comparison with the previous build and with plain C gave the same phase bytes, fields and pictures for synthetic NTSC and PAL with noise in three picture sizes. CPU load and heat on the goggles: **not yet measured** |
+| N3 Analog: 20 MHz with both antennas on the second scan slot, the offset tracker, queued requests, start and search | host-tested (`mods/analog/test/n3-*.test.ts`, a simulated radio) and **[validated on hardware](#n3-analog-receiver)** on the bench (2026-12-25): a whoop on R1, a bench transmitter on 45 channels, 300 s without a break |
+| N3 Analog: fields on the display's video layer with the Goggles 3 scaler | host-tested (`n3-field-layer.c`, `n3-video-layer.c`); NTSC at 4:3 **validated on hardware** (2026-12-25, 42 s with a whoop); PAL, 16:9 and Native 2x: **not yet validated** |
+| N3 HDZero: 540p60 Narrow on the CPU, on the video layer | host-tested (`mods/hdzero/test/n3*.test.ts`) and **[validated on hardware](#n3-hdzero-continuous-receiver)** on the bench (2026-12-25, one camera on L4, 45 s at 60 pictures a second); other channels and Search with a camera: **not yet validated** |
+| N3 HDZero: the edges of the radio's 1 ms window | host-tested (`n3-offset.c`) and on recordings of the N3; on the goggles it runs since 2026-12-25, with a hand moving fast: **not yet validated** |
+| N3 HDZero: signal card, battery and flight controller OSD | host-tested (`mods/analog/test/n3-card.test.ts`, `mods/hdzero/test/osd_test.c`, `n3-session.c`) and **[validated on hardware](#n3-hdzero-continuous-receiver)** (2026-12-25, one camera, over USB) |
+| N3: no sleep while Analog or HDZero is open | host-tested (`mods/analog/test/n3-awake.test.ts`); DJI's idle manager held busy and given back: **validated on hardware** (2026-12-25, over USB); two minutes without USB: **not yet validated** |
+| N3: the ANALOG and HDZERO rows in Switch Aircraft | host-tested (`n3-switch-aircraft.test.ts`) and **validated on hardware** with keys over USB (2026-12-25) |
+| N3: an armed aircraft | the N3 reports none (the daemon's field is a constant zero), so HDZero stays a bench feature and Analog asks you to check |
+| N3 Music: USB-C sound path, storage list, films (decoder, video layer, MP3/AAC sound) and program lifecycle | host-tested (`mods/music/test/n3.test.ts`: contract mapping, settings file, socket handover/switch-off, film request handover, N3 source compile checks); device-tested on one N3 (`01.00.0900`, 2026-12-26): `tw-music list` found the test MP3; `usb_out` returned `-1` with no headset; the `headphone` bench output opened at 48 kHz stereo and accepted frames. Films: 640 × 360 H.264 with MP3 (16 s) and AAC (12 s) played; `tg dev snap` showed the picture and running timecode; the view mod took and returned video plane 4; AAC decoded through the N3's `libavcodec.so` and MP3 through dr_mp3. The owner opens films from the N3's menu and listens with a USB-C headset. **Not yet validated:** HD or 60 fps films and long ones on N3, A/V sync by ear, a headset plugged in or out while something plays. **Bluetooth is absent** on this N3 firmware (no bluetoothd, libsbc, HCI adapter or ttyBT0); no wlan0 was present for Wi-Fi |
+| N3: the menu, Music's cards and films laid over DJI's screen by display-hook alone, without a lock between them, and all memory given back when they close | host-tested (`mods/analog/test/n3-sheets.test.ts`, `n3-menu.test.ts`, `mods/music/test/n3.test.ts`, also under ASan and UBSan), with [the faults of the first version](#n3-analog-receiver) put back in to see that the tests notice them; looked at on one N3 through display-hook's mirror (2026-12-26); **not yet validated:** the panels themselves, memory and processor load, a transmitter |
+| CLI: two goggles with the same ADB serial number on one computer | host-tested (`host/cli/test/adb.test.ts`) |
 | HDZero: frames decoded in strips while they arrive, on the CPU and DSP engines | host-tested (`mods/hdzero/test/strips_test.c`, `scale_test.c`); CPU engine **validated on hardware** in Narrow (2026-12-24, one 540p60 camera); Wide and the DSP engine: **not yet validated** |
+| HDZero: each symbol levelled, a shorter channel average, symbols between the picture's told apart in fades, a gain that follows a take-off | host-tested (`mods/hdzero/test/strength_test.c`, `pilots_test.c`, `agc_test.c`) and [in simulation](#hdzero-cpu-reception-an-aircraft-in-flight); with a camera on the air: **not yet validated** |
 | HDZero: CPU reception without the radio's 500 kHz shift, wider carrier search, 6-bit samples of four antennas in Narrow | host-tested (`mods/hdzero/test/carrier_test.c`); Narrow **[validated on hardware](#hdzero-cpu-reception-carrier-and-sample-width)** on the bench, also from Auto (2026-12-24, one 540p60 camera on L4); Wide and Search: **not yet validated** |
 | Channel pickers that repaint only what moved; popup frames shown at once by core.display | host-tested (`device/core/settings/test/pane_driver.c`); **not yet validated** on hardware |
 | Analog: no screensaver; the UI starting with analog on and no O4 aircraft; the radio staying off O4's channels while the picture is paused | **validated on hardware** (2026-12-08, over USB): a forced screensaver closed 3 of 3 times, 5 of 5 starts, 6 of 6 pauses; 24 analog sessions in a row; 3 of 3 session stops left the stock radio and its service running. With an O4 Pro on, switching there and back and the channel list by hand. Not repeated without the cable |
@@ -1458,6 +2016,7 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Changes to Screen Cast and PC Display made after the runs above (review fixes): the takeover's SIGKILL reaches only the holder that got SIGTERM; a later HELO for the same stream gets its own INFO, one for another stream sees its INFO and the reason, and an earlier session's QUIT read with a later HELO is ignored; the drone source's first frame is reserved for INFO; no record follows one sent in part; the web app refuses a second video pipe in one page; a cast whose bridge goes silent or whose USB write fails ends as failed; `tg screencast` picks the goggles (or `--serial`) and exits non-zero on a USB failure mid-cast or an output not written out; the lock never names a dead holder, a holder that cannot write its name lets go, and the takeover waits up to a second for a holder still naming itself; a bridge without its ready marker gives the interface back; the NV12 rate is an average with at most one frame of burst (N+1 frames in any N periods); a stop during the drone source's first-frame wait skips the fallback channel; STAT's interval ends when the counters were read; the web panel gives up a pending start when it goes away | host-tested (`device/lib/usbvideo/test`, `mods/screencast/test`, `host/core/test/link-video.test.ts`, `host/cli/test/screencast-sink.test.ts`); **not yet validated** on hardware. Not host-tested (no harness): a drone fallback channel starts with an empty queue and drops an earlier subscription's frames; PC Display resets a stale 3D timing before any thread, keeps the GUI until it has the video interface (a `-1` bridge that cannot open it exits) and bounds its stop's last writes |
 | Network mod (`mods/network`), hotspot (`mode=ap`): hostapd as `wifi`, dnsmasq, the holder process, the state file | **validated on hardware** (RAM push, SELinux enforcing, no denials from the session): `tg network` saved and read back the settings and refused a short password, channel 14, an unknown mode, a quote in the name and an unknown flag before the goggles were contacted; `tg config network` hid the password. More → Network brought the hotspot up (WPA2, channel 11, 802.11n); a phone joined it, got 192.168.4.53 from dnsmasq with no default route and pinged 192.168.4.1. More → Network again took it down: no hostapd, dnsmasq or holder left, no state file, `wlan0` down |
 | Network mod, join (`mode=join`): wpa_supplicant as `wifi`, busybox udhcpc with the program itself as its script | **validated on hardware** on a WPA2 home network: More → Network had an address by DHCP in about 8 s, no default route added, ping both ways; `network status --json` up; `network up ap` while joined refused (exit 1), a plain `network up` changed nothing (`changed=0`); `network down` left no wpa_supplicant, udhcpc or holder and `wlan0` down; a second `down` said already down; `up` with the mode off exited 3 and touched nothing. Earlier runs of the same `wifi*.c` code: a wrong password ended the bring-up after 20 s with nothing left running; the menu entry chosen again during bring-up and SIGTERM during association and during DHCP left no daemon and `wlan0` down; `dji_network` kept its pid and start time |
+| Network mod 0.3.1, join: the reason a network could not be joined | **validated on hardware** (2026-12-25, Goggles 3 01.00.1600, the program run by hand): with a router that answers probe requests but no authentication (a second receiver on its channel heard the goggles ask 14 times in four attempts, wpa_supplicant ended each with status 16) "is there, but its router does not let the goggles in"; with a name that is not in range "was not found". A wrong password, which ends in the handshake, is host-tested only |
 | Network mod: refusing while DJI's own Wi-Fi runs (a hostapd or wpa_supplicant not ours); the CLI contract (`up`, `down`, `down --holder`, `status`, `toggle`, holder, state file, zombie holders, a dead holder's interface); daemons recorded through failed starts; the DHCP lease renewal | host-tested (`mods/network/test/network.test.ts`); DJI's Wi-Fi was not turned on during the hardware runs. The network panel was checked only by `svelte-check`; in a browser against real goggles it is **not yet tested**. The `usb-ethernet` link is not implemented |
 | Network mod, changes after the hardware runs above | **validated on hardware** for the hotspot (permissive (#59), RAM push of a `feat/network-band` build that contains this branch, goggles' own Wi-Fi off): hostapd and dnsmasq came up with their sockets in `sockets/` in the run directory, and `network signal` no longer touched DJI's `/data/misc/wifi/sockets` (its mtime unchanged); `down --holder` with a wrong start time left the link up, with the right one took it down with nothing left. **Not yet tested on hardware**: a join, the DHCP lease renewal (`udhcpc -r` at half the lease, the link dropped when it runs out), bring-up commands stopping on SIGTERM |
 | Network mod, limits seen on hardware | Under SELinux enforcing (before #59), `network status` run from the ADB shell (`su`) read the state as down because it could not see the holder. Hotspot (`mode=ap`) was also joined from a Pixel 6 Pro (WPA2, channel 11), which got an address and pinged the goggles |

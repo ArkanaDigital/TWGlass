@@ -1,0 +1,700 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- What phone.c serves to a phone's browser: a shelf of the films chosen on this phone, which sends the pieces of one the
+     goggles ask for, and their remote control. All in one small file: the goggles' Wi-Fi leads nowhere else. -->
+<html lang="en" data-page="00000000">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a1220">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Goggles">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Movies on your goggles</title>
+<link rel="apple-touch-icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAMAAAAKE/YAAAAAJ1BMVEUKEiApKi5HQz6Hc1Wni2PTrXXlu3zvw4FpXlDrwH+hoqPW1dD28+y1PJerAAADOklEQVR42u2b65KrIBCE5TKIie//vGd3a1OVNRjnQhg91d9/tTN2AJlmmgAAAAAAAAAAAAAAAAAAAAAAAAAAwP9IiClnKmX+CKVQzimGnopjpnkIlGOnGqdBin91pw71TmUeTElWY9DsAJlMUpfZhaUaNM9u1AtqVquOi6foovM1za6QaqybnVGMfKF4iy7heoXWlJr8RYtdHecTIB1ActNlucYQuq96Q6y59PBHwx1Uj/XWW9X9qFDJ7I/weofMue6+rnftDNx4ucFoad6rWr+5KRdpyWjqpKrzr+gv2aFPrZPpcq671geqhXwgXal2RFepaJ21q0k0KWfU9QmFtbdrB7KIZv/i9Q9ya2eL6KJckf8VLffIxh9FdPGiHHrW1SZ7M9Quoou1g/z6isgj20nNS7RIdk/Rk0m0xCPnEf0lO15Q9LrGK4quFxR9u5492JY+j2jJBHMW0aLZ5RyihYumM4i+S5en/qIVHwLuojVfis6idR+3rqK1ux+OotUbNo6ib/r9Pg/Rd8MGk5vom8EZbqIn60awi+gJoiH62Nox1hoVURk30U+xFnHkxEl03GwiyhI+PkNeo2maw7lFt5M4gqSMg+hk7hgPFx3yfvOVa5HRosPbdjqFM4oOBxEAnuqxosNhbIGleuymOiNqwWj7jO0EZE4UIn9WtLRRxMzhHI58pkaRsCXHTvAJbyRrycman/yQ1lHr19T8lLWZBXknEv16mWhRQz/PArLEZrYUAvUw9OHvN0YnBCGVKEwdvgmRGkMq/DjQzkxIOaWdkwS7M6M1DsQOXrU1P75WYuarDubgFTfi1vTG85q/+VXQcEiPiBsrTNh80MsraRf7qQD9woT62GZSTvEdYpvqgGxSL0w6xL6VT8rm2ccSRdaFvqnja1OEvlWl3nuOqgKqPCJ1/OfEEY7+edDSxdBKWyuPjIjLQz3f26AjRe+/tgON0Sw7cHb0PiWrwWI6Jsc/2ne8yRg63uto5OMViLNXF3j/RvMhyol3XLUwLViPK9DluOqPSd7rJsG/pr6/U+p0MPjR+WkdwS5EX6tVYQVqJtre5wNHsAEAAAAAAAAAAAAAAAAAAAAAAIAL8w88GLS4+GrTCwAAAABJRU5ErkJggg==">
+<style>
+  :root { --night: #0a1220; --sheet: #132944; --edge: #34445a; --gold: #efc381; --lit: #ffc45e; --text: #f6f3ec; --soft: #b0bac9; --ink: #131720; --amber: #ffb020 }
+  * { box-sizing: border-box }
+  html { color-scheme: dark; -webkit-text-size-adjust: 100%; background: var(--night) }
+  body { margin: 0; color: var(--text); font: 400 17px/1.45 system-ui, sans-serif; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none }
+  [hidden] { display: none !important }
+  main { position: relative; width: min(100%, 520px); min-height: 100svh; margin: 0 auto; display: flex; flex-direction: column;
+    padding: calc(24px + env(safe-area-inset-top)) calc(20px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(20px + env(safe-area-inset-left)) }
+  h1, h2, p { margin: 0 }
+  h1 { font-size: 32px; line-height: 1.15; font-weight: 700; letter-spacing: -.02em }
+  h2 { font-size: 24px; line-height: 1.2; font-weight: 650; letter-spacing: -.01em; text-wrap: balance }
+  p { color: var(--soft); text-wrap: pretty }
+  button, .button { display: inline-flex; align-items: center; justify-content: center; font: 600 17px/1.2 system-ui, sans-serif; color: var(--ink); background: var(--gold);
+    border: 0; border-radius: 16px; padding: 18px 24px; margin: 0; cursor: pointer; touch-action: manipulation }
+  button:active, .button:active { background: var(--lit) }
+  button.plain { background: none; color: var(--soft); font-weight: 500; padding: 13px 14px }
+  button.plain:active { background: var(--sheet) }
+  :focus-visible, input:focus-visible + label { outline: 3px solid var(--lit); outline-offset: 2px }
+  input[type=file] { position: absolute; opacity: 0; pointer-events: none; width: 1px; height: 1px }
+  .glyph { width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round }
+  .warn { color: var(--amber) }
+
+  /* the shelf */
+  #shelf { gap: 18px }
+  header { display: grid; grid-template: minmax(48px, auto) / 1fr auto; align-items: center }
+  #link { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: 15px }
+  #link svg { width: 26px; height: 18px }
+  #link.on svg { color: var(--gold) }
+  #edit { margin-right: -14px; color: var(--gold) }
+  #empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; padding: 12px 8px }
+  .way { width: 100%; max-width: 320px }
+  .way circle { fill: var(--gold); animation: go 1.5s infinite ease-in-out }
+  @keyframes go { 0%, 70%, 100% { opacity: .22 } 30% { opacity: 1 } }
+  #films { list-style: none; margin: 0 -8px; padding: 0 }
+  #films li { display: flex; align-items: center }
+  .film { flex: 1; min-width: 0; display: grid; grid-template-columns: 116px 1fr; gap: 14px; justify-content: start; padding: 9px 8px; border-radius: 14px; background: none; color: inherit; font-weight: 400; text-align: left }
+  .film:active { background: var(--sheet) }
+  .poster { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; border-radius: 9px; overflow: hidden; background: var(--sheet); color: var(--edge) }
+  .poster .glyph { width: 40px; height: 28px }
+  .poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: var(--sheet) }
+  .poster i { position: absolute; left: 0; bottom: 0; height: 4px; width: var(--at, 0); background: var(--gold) }
+  .film b { font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+  .film small { display: block; margin-top: 3px; font-size: 15px; line-height: 1.3; color: var(--soft) }
+  .film.now small { color: var(--gold) }
+  .film.away .poster img { opacity: .35 }
+  .hands { display: none }
+  .editing .hands { display: flex }
+  .editing .film { grid-template-columns: 72px 1fr }
+  #films li:first-child .hands button:first-child { visibility: hidden }
+  #keeping { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; align-items: center; padding: 16px; border: 1px solid var(--edge); border-radius: 14px; font-size: 15px; line-height: 1.4 }
+  #keeping span { color: var(--soft) }
+  #keep { appearance: none; -webkit-appearance: none; width: 52px; height: 32px; margin: 0; border-radius: 16px; background: var(--edge); cursor: pointer; transition: background .15s }
+  #keep::before { content: ""; display: block; width: 26px; height: 26px; margin: 3px; border-radius: 50%; background: var(--text); transition: transform .15s }
+  #keep:checked { background: var(--gold) }
+  #keep:checked::before { transform: translateX(20px) }
+  details { border-top: 1px solid var(--edge); font-size: 15px }
+  summary { list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 0; color: var(--text); font-weight: 550; cursor: pointer }
+  summary::-webkit-details-marker { display: none }
+  summary .glyph { width: 18px; color: var(--soft); transition: transform .15s }
+  [open] > summary .glyph { transform: rotate(90deg) }
+  details p { padding: 0 0 16px }
+  details p b { color: var(--text); font-weight: 600 }
+  footer { position: sticky; bottom: 0; margin: auto -20px calc(-16px - env(safe-area-inset-bottom)); padding: 28px 20px calc(16px + env(safe-area-inset-bottom)); display: grid; gap: 10px;
+    background: linear-gradient(transparent, var(--night) 28px); pointer-events: none }
+  footer > * { pointer-events: auto }
+  footer .button { gap: 8px }
+  #films:not(:empty) ~ footer .button { background: var(--night); color: var(--gold); box-shadow: inset 0 0 0 1.5px var(--edge) }
+  #films:not(:empty) ~ footer .button:active { background: var(--sheet) }
+  #bar { position: relative; overflow: hidden; display: flex; align-items: center; background: var(--sheet); border-radius: 16px }
+  #bar button { color: var(--text) }
+  #bar .plain:active { background: var(--edge) }
+  #open { flex: 1; min-width: 0; display: block; text-align: left; padding: 12px 6px 12px 16px }
+  #open b, #open small { display: block; font-size: 16px; line-height: 1.35; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  #open small { font-size: 14px; font-weight: 400; color: var(--gold) }
+  #bar-do { min-width: 56px }
+  #bar-do svg { width: 26px; height: 26px; fill: currentColor }
+  #bar i { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--gold); transform-origin: left; animation: run 5s linear forwards }
+  @keyframes run { from { transform: scaleX(0) } }
+
+  /* the goggles' own stick, and what they show */
+  #remote { align-items: center; justify-content: space-between; gap: 10px; text-align: center; overflow: hidden }
+  #glow { position: absolute; top: 0; left: -20%; width: 140%; height: 62%; opacity: .45; pointer-events: none; -webkit-mask: linear-gradient(transparent, #000 25%, transparent); mask: linear-gradient(transparent, #000 25%, transparent) }
+  #remote > * { position: relative }
+  #remote > #glow { position: absolute }
+  .visor { width: auto; max-width: 100%; height: clamp(84px, 20svh, 176px); view-transition-name: film }
+  #title { font-size: 21px; line-height: 1.25; font-weight: 650; letter-spacing: -.01em; text-wrap: balance; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+  #stick { width: min(74vw, 36svh, 300px); touch-action: manipulation }
+  #stick g { cursor: pointer }
+  #stick .rim { fill: #0d1828e6; stroke: var(--edge); stroke-width: 2 }
+  #stick .loud { fill: none; stroke: var(--gold); stroke-width: 7; stroke-linecap: round; transition: stroke-dasharray .15s }
+  #stick .rest { fill: none; stroke: #22314a; stroke-width: 7 }
+  #stick .hit { fill: transparent }
+  #stick .mark { fill: none; stroke: var(--text); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round }
+  #stick text { fill: var(--soft); font: 600 13px system-ui, sans-serif; text-anchor: middle }
+  #stick .knob { fill: var(--gold) }
+  #stick .act { fill: var(--ink) }
+  #stick g:active .hit { fill: #ffffff12 }
+  #stick g:active .knob { fill: var(--lit) }
+  #stick g:focus-visible { outline: none }
+  #stick g:focus-visible .hit, #stick g:focus-visible .knob { stroke: var(--lit); stroke-width: 4 }
+  .line { width: 100%; display: grid; grid-template-columns: 1fr 1fr; font-variant-numeric: tabular-nums; font-size: 15px; color: var(--soft); text-align: left }
+  .line span:last-child { text-align: right }
+  #place { grid-column: 1 / -1; appearance: none; -webkit-appearance: none; width: 100%; height: 36px; margin: 0; background: none; cursor: pointer }
+  #place::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--gold) var(--at, 0%), var(--edge) 0) }
+  #place::-moz-range-track { height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--gold) var(--at, 0%), var(--edge) 0) }
+  #place::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; margin-top: -9px; border-radius: 50%; background: var(--text); border: 0 }
+  #place::-moz-range-thumb { width: 26px; height: 26px; border-radius: 50%; background: var(--text); border: 0 }
+  #hint { min-height: 2.8em; font-size: 14px; line-height: 1.4 }
+  nav { width: 100%; display: grid; grid-template-columns: 1fr 1fr 1fr }
+  nav button.plain { color: var(--text) }
+  #awake { position: fixed; width: 1px; height: 1px; opacity: .01; pointer-events: none }
+
+  ::view-transition-group(film) { animation-duration: .32s; animation-timing-function: cubic-bezier(.2, .8, .2, 1) }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .2s }
+  @media (prefers-reduced-motion: reduce) {
+    .way circle { animation: none }
+    ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important }
+  }
+</style>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="goggles" viewBox="0 0 52 36"><path fill="currentColor" stroke="none" fill-rule="evenodd" d="M4 12q0-8 8-8h28q8 0 8 8v14q0 8-8 8h-6q-3 0-5-3-3-4-6 0-2 3-5 3h-6q-8 0-8-8zm6 2v11q0 3 3 3h3q2 0 3-2 7-8 14 0 1 2 3 2h3q3 0 3-3V14q0-4-4-4H14q-4 0-4 4z"/></symbol>
+  <symbol id="more" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="off" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+</svg>
+
+<main id="shelf">
+  <header>
+    <h1>Movies</h1>
+    <button id="edit" class="plain" hidden>Edit</button>
+    <p id="link" role="status"><svg aria-hidden="true"><use href="#goggles"/></svg><span id="goggles-are">Looking for your goggles</span></p>
+  </header>
+  <p id="note" role="status"></p>
+  <section id="empty" hidden>
+    <svg class="way" viewBox="0 0 340 130" aria-hidden="true">
+      <rect x="19" y="14" width="56" height="102" rx="12" fill="none" stroke="#f6f3ec" stroke-width="6"/><path d="M40 103h14" stroke="#f6f3ec" stroke-width="4" stroke-linecap="round"/>
+      <g id="dots"></g>
+      <use href="#goggles" x="222" y="28" width="110" height="76" color="#f6f3ec"/>
+    </svg>
+    <h2>Watch films from this phone on your goggles</h2>
+    <p>MP4, MOV or MKV. For subtitles, choose the .srt files together with the films.</p>
+  </section>
+  <ul id="films"></ul>
+  <label id="keeping" hidden>Keep copies on this phone<input type="checkbox" id="keep" checked><span id="room"></span></label>
+  <div id="help">
+    <details id="slow" hidden>
+      <summary>Does a film take minutes to arrive?<svg class="glyph" aria-hidden="true"><use href="#more"/></svg></summary>
+      <p>An iPhone converts most of its own recordings first, which takes long and costs quality. To send them as they are, open <b>Options</b> in the photo picker (it may be behind the three dots) and choose <b>Current</b> under Format. Your iPhone remembers it.</p>
+    </details>
+    <details id="app" hidden>
+      <summary>Keep this page as an app<svg class="glyph" aria-hidden="true"><use href="#more"/></svg></summary>
+      <p id="app-how"></p>
+    </details>
+  </div>
+  <footer>
+    <div id="bar" hidden><button id="open" class="plain"><b id="bar-name"></b><small id="bar-what"></small></button><button id="bar-do" class="plain"></button></div>
+    <!-- the last type is for iPhones, which know neither .mkv nor .srt and let nobody choose them without it -->
+    <input type="file" id="file" aria-label="Add films" multiple accept="video/*,.mp4,.m4v,.mov,.mkv,.srt,.vtt,application/octet-stream"><label class="button" for="file"><svg class="glyph" aria-hidden="true"><use href="#plus"/></svg>Add films</label>
+  </footer>
+</main>
+
+<main id="remote" hidden>
+  <canvas id="glow" width="16" height="9" aria-hidden="true"></canvas>
+  <svg class="visor" viewBox="8 -14 324 168" aria-hidden="true">
+    <clipPath id="lens"><path d="M42 46q0-22 22-22h212q22 0 22 22v66q0 26-26 26h-34q-17 0-27-14-41-48-82 0-10 14-27 14H68q-26 0-26-26z"/></clipPath>
+    <path d="M70 12L60-8M270 12l10-20" stroke="#34445a" stroke-width="9" stroke-linecap="round"/>
+    <path fill="#22314a" d="M30 50H20q-8 0-8 8v44q0 8 8 8h10zM310 50h10q8 0 8 8v44q0 8-8 8h-10z"/>
+    <path fill="#132944" stroke="#34445a" stroke-width="2" d="M30 42q0-30 30-30h220q30 0 30 30v76q0 32-32 32h-46q-18 0-29-14-33-44-66 0-11 14-29 14H62q-32 0-32-32z"/>
+    <g clip-path="url(#lens)"><path fill="#0a1220" d="M40 20h260v120H40z"/><image id="frame" x="42" y="15" width="256" height="144" preserveAspectRatio="xMidYMid slice"/><path fill="#fff" fill-opacity=".07" d="M40 20h150L90 140H40z"/></g>
+  </svg>
+  <h1 id="title"></h1>
+  <svg id="stick" viewBox="0 0 300 300">
+    <circle class="rim" cx="150" cy="150" r="130"/>
+    <circle class="rest" cx="150" cy="150" r="143"/>
+    <circle class="loud" id="loud" cx="150" cy="150" r="143" pathLength="100" stroke-dasharray="0 100" transform="rotate(90 150 150)"/>
+    <g role="button" tabindex="0" data-do="louder" aria-label="Louder"><path class="hit" d="M150 150L58 58A130 130 0 0 1 242 58z"/><path class="mark" d="M150 43v24M138 55h24"/></g>
+    <g role="button" tabindex="0" data-do="back" aria-label="Back ten seconds"><path class="hit" d="M150 150L58 242A130 130 0 0 1 58 58z"/><path class="mark" d="M60 134l-13 12 13 12"/><text x="54" y="184">10 s</text></g>
+    <g role="button" tabindex="0" data-do="on" aria-label="On ten seconds"><path class="hit" d="M150 150L242 58A130 130 0 0 1 242 242z"/><path class="mark" d="M240 134l13 12-13 12"/><text x="246" y="184">10 s</text></g>
+    <g role="button" tabindex="0" data-do="softer" aria-label="Softer"><path class="hit" d="M150 150L242 242A130 130 0 0 1 58 242z"/><path class="mark" d="M138 246h24"/></g>
+    <g role="button" tabindex="0" id="play" aria-label="Pause"><circle class="knob" cx="150" cy="150" r="58"/><path class="act" id="act"/></g>
+  </svg>
+  <div class="line"><input type="range" id="place" min="0" max="1000" value="0" aria-label="Place in the film"><span id="at">0:00</span><span id="length"></span></div>
+  <p id="hint" role="status"></p>
+  <nav><button id="back" class="plain">Movies</button><button id="stop" class="plain">Stop</button><button id="next" class="plain">Next film</button></nav>
+</main>
+<video id="awake" muted playsinline aria-hidden="true" tabindex="-1"></video>
+<script>
+"use strict";
+const PIECE = 512 * 1024, ROUNDS = 3;
+const PART = 16 << 20;          // a copy is made in parts: it can stop, and go on another day
+const MOST = 8e9;               // shortcut: a fixed limit for all copies, until a page without https may ask how much room there is
+const NEXT_MS = 5000;
+const FIND = "Open Movies from phone on them, and join the Wi-Fi they show.";
+const PAUSE = "M130 126h13v48h-13zM157 126h13v48h-13z", PLAY = "M134 122l42 28-42 28z";
+const $ = (id) => document.getElementById(id), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const set = (e, text) => { if (e.textContent !== text) e.textContent = text; };
+const el = (tag, is, ...inside) => { const e = Object.assign(document.createElement(tag), is); e.append(...inside); return e; };
+const memo = (() => { try { return localStorage ?? {}; } catch { return {}; } })();       // a browser may refuse it
+
+let films = [];             // the shelf: { id, order, name, size, text, length, at, poster, used, kept }; and `file`, while this page is open
+let film = null;            // the one on the goggles: { of, file, id, broken }
+let coming = null;          // the one that follows it by itself
+let wanted = null;          // the one that is to be chosen again
+let now = null, seen = 0;   // the goggles' last answer, and when it came
+let lost = 0, met = false, dragged = false, away = false, editing = false;
+let told = "";              // what became of a choice, until the next one
+
+/* ---- what stays on the phone ------------------------------------------------------------------------------------ */
+
+let opened = null;
+const db = () => opened ??= new Promise((done, no) => {
+  const q = indexedDB.open("films", 1);
+  q.onupgradeneeded = () => { q.result.createObjectStore("films", { keyPath: "id" }); q.result.createObjectStore("parts"); };
+  q.onsuccess = () => done(q.result);
+  q.onerror = () => no(q.error);
+});
+async function store(name, what, again = true) {
+  try {
+    const d = await db();
+    return await new Promise((done, no) => {
+      const t = d.transaction(name, "readwrite"), q = what(t.objectStore(name));
+      t.oncomplete = () => done(q.result);
+      t.onabort = () => no(t.error ?? q.error);
+    });
+  } catch (why) {
+    if (why?.name === "QuotaExceededError") throw why;
+    opened = null;
+    if (!again) throw why;
+    return store(name, what, false);            // iPhones cut the connection of a page in the background
+  }
+}
+function save(e) {
+  const { file, full, peeked, ...rest } = e;
+  if (films.includes(e)) store("films", (s) => s.put(rest)).catch(() => {});
+}
+const parts = (e) => Math.ceil(e.size / PART), partsOf = (e) => IDBKeyRange.bound([e.id], [e.id, []]);
+const has = (e) => !!e.file || e.kept === parts(e), keeps = () => memo.keep !== "no";
+const used = () => films.reduce((n, e) => n + Math.min(e.size, e.kept * PART), 0);
+
+async function copyOf(e) {
+  if (e.kept !== parts(e)) return null;
+  const got = await store("parts", (s) => s.getAll(partsOf(e))).catch(() => null);
+  const whole = got && new Blob(got, { type: "video/mp4" });        // without a type iPhones open no film
+  if (whole?.size === e.size) return whole;
+  if (whole) forget(e);                         // the browser has made room for something else
+  return null;
+}
+async function forget(e) {
+  e.kept = 0;
+  save(e);
+  await store("parts", (s) => s.delete(partsOf(e))).catch(() => {});
+}
+/** Lets go of the copy that was not needed the longest. */
+async function makeRoom(e) {
+  const old = films.filter((f) => f !== e && f !== film?.of && f.kept).sort((a, b) => a.used - b.used)[0];
+  if (old) { await forget(old); old.full = true; paint(old); }
+  return !!old;
+}
+
+/** A browser forgets which file was chosen when its page is closed. Copies of them are what makes the shelf last. */
+let copying = null;
+async function copy() {
+  if (copying) return;
+  for (let bad = 0; keeps() && (copying = films.find((e) => e.file && !e.full && e.kept < parts(e)));) {
+    const e = copying, n = e.kept;
+    if (film && now?.waits) { await sleep(1000); continue; }        // the goggles come first
+    if (e.size > MOST || (used() + PART > MOST && !await makeRoom(e))) { e.full = true; continue; }
+    try {
+      const part = new Blob([await e.file.slice(n * PART, (n + 1) * PART).arrayBuffer()]);      // of a slice Safari keeps the whole file
+      await store("parts", (s) => s.put(part, [e.id, n]));
+      if (!films.includes(e) || !keeps()) { await forget(e); continue; }
+      e.kept = n + 1;
+      bad = 0;
+      save(e);
+    } catch (why) {
+      const none = why?.name === "QuotaExceededError";
+      if (none ? await makeRoom(e) : ++bad < 4) { if (!none) await sleep(1000); continue; }
+      e.full = true;
+      bad = 0;
+      await forget(e);
+    }
+    paint(e);
+  }
+  copying = null;
+}
+
+/* ---- the film for the goggles -------------------------------------------------------------------------------------- */
+
+async function post(to, body) {
+  const r = await fetch(to, { method: "POST", body });
+  if (!r.ok) throw new Error(String(r.status));
+  return Number(await r.text());
+}
+
+/** Asks which piece is wanted, sends it, and has the next one's number for an answer: -1 none for now, -2 no more. */
+async function send(mine) {
+  let n = -1, piece, bad = 0;
+  while (film === mine && n !== -2) {
+    const from = mine.file;
+    try {
+      piece = n < 0 ? undefined : await from.slice(n * PIECE, (n + 1) * PIECE).arrayBuffer();
+      bad = 0;
+    } catch {
+      if (from !== mine.file || ++bad < 5) { await sleep(300); continue; }
+      const copy = from === mine.of.file ? await copyOf(mine.of) : null;
+      mine.of.file = null;
+      if (copy) { mine.file = copy; bad = 0; continue; }
+      mine.broken = true;
+      if (film === mine) tell("what=stop");
+      return;
+    }
+    try { n = await post(n < 0 ? `take?film=${mine.id}` : `piece?film=${mine.id}&n=${n}`, piece); }
+    catch { n = -1; await sleep(300); }
+  }
+}
+
+/** A name no longer than the goggles' files may have. Its end stays, which tells subtitles from films. */
+function fit(name) {
+  const start = [...name], end = start.splice(-20).join("");
+  while (new TextEncoder().encode(start.join("") + end).length > 250) start.pop();
+  return start.join("") + end;
+}
+
+/** `id`: the goggles have it already, from before this page was loaded anew */
+async function play(e, id = 0) {
+  const mine = film = { of: e, file: null, id, broken: false };
+  now = coming = null;
+  away = false;
+  told = "";
+  lit(e);
+  turn();
+  mine.file = e.file ?? await copyOf(e);
+  if (film !== mine) return;
+  if (!mine.file) { film = null; told = `${title(e)} is not on this phone any more. Choose it again.`; turn(); return; }
+  for (let i = 0; film === mine && !mine.id; i++) {
+    if (i) await sleep(700);
+    try {
+      mine.id = await post(`film?size=${e.size}&name=${encodeURIComponent(fit(e.name))}` + (e.text ? `&text=${encodeURIComponent(fit(e.text.name))}` : ""), e.text?.data);
+    } catch { if (i > 8 && film === mine) { film = null; told = "The goggles did not take this film. Try it once more."; show(); } }
+  }
+  if (film !== mine) return;
+  now = null;               // it was about the film before
+  memo.film = `${mine.id} ${e.id}`;
+  e.used = Date.now();
+  save(e);
+  for (let i = 0; i < ROUNDS; i++) send(mine);
+}
+
+const tell = (what) => { if (film?.id) post(`do?film=${film.id}&${what}`).then(look1, () => {}); };
+const after = (e) => films.slice(films.indexOf(e) + 1).find(has);
+
+/** The goggles are done with it. */
+function ended() {
+  const { of: e, broken } = film, next = now.through && after(e);
+  film = null;
+  told = broken ? "This phone does not let the page read that film any more. Choose it again." : now.why;
+  if (now.through) e.at = 0;
+  save(e);
+  if (!next) return;
+  coming = next;
+  sleep(NEXT_MS).then(() => { if (coming === next) play(next); });
+}
+
+/**
+ * The phone has kept this page, so that it opens without the goggles too. They may have another one by now. And in another
+ * Wi-Fi something else may have their address, a radio's settings for one: a browser has to show that, the app has not.
+ */
+let leaving = false;
+function fresh(theirs) {
+  const again = performance.getEntriesByType("navigation")[0]?.type === "reload";
+  if (leaving || again || film || films.some((e) => e.file) || theirs === document.documentElement.dataset.page || (!theirs && app)) return;
+  leaving = true;
+  location.reload();
+}
+
+async function look1() {
+  const id = film?.id;
+  try {
+    const r = await fetch("now", { signal: AbortSignal.timeout?.(4000) });
+    if (!met && !/json/.test(r.headers.get("content-type"))) fresh();
+    const got = await r.json();
+    if (film?.id !== id) return;                // another one was chosen meanwhile
+    now = film && !id ? null : got;
+    seen = performance.now();
+    if (!met) fresh(got.page);
+    met = true;
+    lost = 0;
+    if (!id) { /* nothing of this phone's is on them */ }
+    else if (now.film !== id) {
+      film = null;
+      told = now.over ? "The goggles have closed that film." : "Another film was chosen for the goggles.";
+    } else if (now.over) {
+      ended();
+    } else if (now.length) {
+      film.of.length = now.length;
+      if (Math.abs(film.of.at - now.at) > 5) { film.of.at = now.at; save(film.of); }
+    }
+  } catch { lost++; }
+  show();
+}
+
+/* ---- what is seen -------------------------------------------------------------------------------------------------- */
+
+const title = (e) => { const s = e.name.replace(/\.[^.]*$/, ""); return s.includes(" ") ? s : s.replace(/[._]/g, " "); };     // as the goggles write it
+const clock = (s) => {
+  s = Math.max(0, Math.floor(s));
+  const two = (n) => String(n).padStart(2, "0"), h = Math.floor(s / 3600);
+  return h ? `${h}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
+};
+const long = (s) => s < 59.5 ? `${Math.max(1, Math.round(s))} s` : s < 3570 ? `${Math.round(s / 60)} min` : `${Math.floor((s + 30) / 3600)} h ${Math.floor((s + 30) / 60) % 60} min`;
+const bytes = (n) => n < 1e9 ? `${Math.ceil(n / 1e6)} MB` : `${(n / 1e9).toFixed(1)} GB`;
+
+const rows = new Map();     // of the films' ids
+function row(e) {
+  const glyph = (what) => `<svg class="glyph" aria-hidden="true"><use href="#${what}"/></svg>`;
+  const hand = (what, name, act) => el("button", { className: "plain", innerHTML: glyph(what), ariaLabel: `${name} ${title(e)}`, onclick: act });
+  const r = { picture: el("img", { alt: "", hidden: true }), done: el("i", {}), about: el("small", {}) };
+  r.poster = el("span", { className: "poster", innerHTML: glyph("goggles") }, r.picture, r.done);
+  r.film = el("button", { onclick: () => pick(e) }, r.poster, el("span", {}, el("b", { textContent: title(e) }), r.about));
+  r.all = el("li", {}, r.film, el("span", { className: "hands" }, hand("up", "Move up", () => up(e)), hand("off", "Remove", () => remove(e))));
+  rows.set(e.id, r);
+  return r;
+}
+function paint(e) {
+  const r = rows.get(e.id) ?? row(e), on = film?.of === e;
+  r.film.className = on ? "film now" : has(e) ? "film" : "film away";
+  r.poster.style.viewTransitionName = on ? "film" : "";
+  if (e.poster && r.picture.hidden) { r.picture.src = e.poster; r.picture.hidden = false; }
+  r.done.style.setProperty("--at", e.at > 5 ? `${e.at / e.length * 100}%` : "0");
+  set(r.about, editing ? bytes(e.size) : on ? "On your goggles" : !has(e) ? "Choose it again to watch it" : copying === e && e.kept ? `Kept for next time: ${Math.floor(e.kept / parts(e) * 100)} %`
+    : !e.length ? bytes(e.size) : e.at > 5 ? `${long(e.length - e.at)} left` : long(e.length));
+}
+function shelf() {
+  $("films").replaceChildren(...films.map((e) => { paint(e); return rows.get(e.id).all; }));
+  show();
+}
+
+/** The film's light falls on the page. */
+function lit(e) {
+  const pen = $("glow").getContext("2d");
+  pen.clearRect(0, 0, 16, 9);
+  $("frame").setAttribute("href", e.poster || "");
+  if (e.poster) { const i = new Image(); i.onload = () => pen.drawImage(i, 0, 0, 16, 9); i.src = e.poster; }
+}
+
+function show() {
+  const on = !!film && !away, playing = now ? now.playing : true;
+  $("shelf").hidden = on;
+  $("remote").hidden = !on;
+  keepAwake(!!film || !!coming);
+  document.title = film && playing ? title(film.of) : "Movies on your goggles";
+
+  $("empty").hidden = films.length > 0;
+  $("edit").hidden = !films.length;
+  $("keeping").hidden = !editing;
+  $("films").className = editing ? "editing" : "";
+  set($("edit"), editing ? "Done" : "Edit");
+  set($("goggles-are"), lost > 2 ? "Your goggles do not answer" : met ? "Goggles connected" : "Looking for your goggles");
+  $("link").className = lost > 2 ? "warn" : met ? "on" : "";
+  set($("note"), lost > 2 ? FIND : told);
+  $("note").hidden = !$("note").textContent;
+  if (editing) set($("room"), keeps() ? `A film can then be played again without choosing it. ${bytes(used())} of at most ${bytes(MOST)} are taken.` : "Films have to be chosen again each time this page is opened.");
+  for (const e of films) paint(e);
+
+  const next = film ? after(film.of) : null, bar = film?.of ?? coming, length = now?.length || 0;
+  const at = dragged ? $("place").value / 1000 * length : Math.min(length, (now?.at || 0) + (now?.playing && !now.waits ? Math.min(2, (performance.now() - seen) / 1000) : 0));
+  $("bar").hidden = !bar;
+  if (bar) {
+    set($("bar-name"), title(bar));
+    set($("bar-what"), !film ? "Follows in a moment" : length ? `${clock(at)} of ${clock(length)}` : "Opening…");
+    const does = !film ? "Not now" : playing ? "Pause" : "Play";
+    if ($("bar-do").ariaLabel !== does) {
+      $("bar-do").ariaLabel = does;
+      $("bar-do").innerHTML = film ? `<svg viewBox="120 120 60 60" aria-hidden="true"><path d="${playing ? PAUSE : PLAY}"/></svg>` : "Not now<i></i>";
+    }
+  }
+  if (!film) return;
+  set($("title"), title(film.of));
+  $("act").setAttribute("d", playing ? PAUSE : PLAY);
+  $("play").setAttribute("aria-label", playing ? "Pause" : "Play");
+  $("loud").setAttribute("stroke-dasharray", `${now?.volume || 0} 100`);
+  $("loud").style.opacity = now?.volume ? 1 : 0;
+  set($("at"), clock(at));
+  set($("length"), length ? clock(length) : "");
+  if (!dragged) $("place").value = length ? at / length * 1000 : 0;
+  $("place").disabled = !length;
+  $("place").setAttribute("aria-valuetext", clock(at));
+  $("place").style.setProperty("--at", `${$("place").value / 10}%`);
+  set($("hint"), lost > 2 ? `The goggles do not answer. ${FIND}`
+    : now?.waits ? "Sending the film to the goggles…" : "Keep this page open and the screen on: the film comes from here.");
+  $("hint").className = lost > 2 ? "warn" : "";
+  $("next").style.visibility = next ? "" : "hidden";
+}
+/** from the shelf to the remote control or back: the film's picture goes along */
+function turn() {
+  if (film) paint(film.of);
+  if (document.startViewTransition) document.startViewTransition(show); else show();
+}
+
+/* ---- the shelf's films ------------------------------------------------------------------------------------------------ */
+
+/** Its length and a picture out of it. Not every film can be opened by the phone's own browser. */
+const peek = (file) => new Promise((done) => {
+  const v = el("video", { muted: true, playsInline: true, preload: "auto" }), url = URL.createObjectURL(file), got = {};
+  const end = () => { clearTimeout(late); v.removeAttribute("src"); v.load(); URL.revokeObjectURL(url); done(got); };
+  const late = setTimeout(end, 8000);
+  v.onloadedmetadata = () => { if (v.duration < 1e6) got.length = v.duration; v.currentTime = Math.min(60, v.duration * .1); };
+  v.onseeked = async () => {
+    const w = v.videoWidth, h = v.videoHeight, k = Math.max(320 / w, 180 / h), c = el("canvas", { width: 320, height: 180 }), pen = c.getContext("2d");
+    for (let i = 0; i < 20 && !got.poster; i++) {           // the first picture an iPhone draws is empty
+      if (i) await sleep(100);
+      pen.drawImage(v, 160 - w * k / 2, 90 - h * k / 2, w * k, h * k);
+      if (pen.getImageData(0, 0, 1, 1).data[3]) got.poster = c.toDataURL("image/jpeg", .7);
+    }
+    end();
+  };
+  v.onerror = end;
+  v.src = url;
+  v.load();                 // without being told to, iPhones read no more than its head
+});
+async function look() {
+  for (const e of films) {
+    if (e.poster || e.peeked || !has(e)) continue;
+    e.peeked = true;
+    const from = e.file ?? await copyOf(e);
+    if (!from) continue;
+    Object.assign(e, await peek(from).catch(() => ({})));
+    save(e);
+    paint(e);
+    if (film?.of === e) lit(e);
+  }
+}
+
+async function add(files) {
+  const bare = (f) => f.name.replace(/\.[^.]*$/, "").toLowerCase(), isText = (f) => /\.(srt|vtt)$/i.test(f.name);
+  const chosen = files.filter((f) => !isText(f)), texts = files.filter((f) => isText(f) && f.size < 2e6), got = [];
+  for (const file of chosen) {
+    let e = wanted?.name === file.name ? wanted : films.find((f) => f.name === file.name && f.size === file.size);
+    if (!e) {
+      const last = films.at(-1), id = Math.max(Date.now(), ...films.map((f) => f.id + 1));
+      films.push(e = { id, order: (last?.order ?? 0) + 1, name: file.name, size: file.size, text: null, length: 0, at: 0, poster: "", used: id, kept: 0 });
+    } else if (e.size !== file.size) {
+      e.size = file.size;
+      await forget(e);
+    }
+    e.file = file;
+    e.full = false;
+    got.push(e);
+  }
+  for (const t of texts) {
+    const e = chosen.length === 1 && texts.length === 1 ? got[0] : films.filter((f) => bare(t).startsWith(bare(f))).sort((a, b) => b.name.length - a.name.length)[0];
+    if (e) { e.text = { name: t.name, data: await t.arrayBuffer() }; if (!got.includes(e)) told = `${title(e)} has subtitles now.`; }
+    else told = "Those are only subtitles. Choose the film together with them.";
+    if (e && !got.includes(e)) save(e);
+  }
+  wanted = null;
+  for (const e of got) save(e);
+  shelf();
+  if (got.length && !film) play(got[0]);
+  look();
+  copy();
+}
+function pick(e) {
+  if (editing) return;
+  if (film?.of === e) { away = false; turn(); return; }
+  if (!has(e)) { wanted = e; $("file").click(); return; }
+  wake();
+  play(e);
+}
+function up(e) {
+  const i = films.indexOf(e), above = films[i - 1];
+  if (!above) return;
+  [e.order, above.order] = [above.order, e.order];
+  [films[i - 1], films[i]] = [e, above];
+  save(e);
+  save(above);
+  shelf();
+}
+function remove(e) {
+  if (film?.of === e) { tell("what=stop"); film = null; }
+  if (coming === e) coming = null;
+  films = films.filter((f) => f !== e);
+  rows.delete(e.id);
+  store("films", (s) => s.delete(e.id)).catch(() => {});
+  store("parts", (s) => s.delete(partsOf(e))).catch(() => {});
+  if (!films.length) editing = false;
+  shelf();
+}
+
+/* ---- the screen stays on ------------------------------------------------------------------------------------------------ */
+
+/**
+ * With its screen off a phone stops sending. The browsers' own way to keep it on needs https, and a film with sound would
+ * draw the headphones from the goggles to the phone. A film that comes over a connection does it in silence, so the page
+ * calls itself.
+ */
+async function call() {
+  const dark = document.createElement("canvas"), pen = dark.getContext("2d"), a = new RTCPeerConnection(), b = new RTCPeerConnection();
+  dark.width = dark.height = 16;
+  let n = 0;
+  setInterval(() => { pen.fillStyle = n++ % 2 ? "#000" : "#111"; pen.fillRect(0, 0, 16, 16); }, 500);
+  a.onicecandidate = (e) => { if (e.candidate) b.addIceCandidate(e.candidate); };
+  b.onicecandidate = (e) => { if (e.candidate) a.addIceCandidate(e.candidate); };
+  b.ontrack = (e) => { $("awake").srcObject = new MediaStream([e.track]); };
+  a.addTrack(dark.captureStream(2).getTracks()[0]);
+  await a.setLocalDescription();
+  await b.setRemoteDescription(a.localDescription);
+  await b.setLocalDescription();
+  await a.setRemoteDescription(b.localDescription);
+}
+let called = false;
+function keepAwake(on) {
+  const v = $("awake");
+  if (on && !called) { called = true; call().catch(() => {}); }
+  if (v.srcObject && v.paused === on) on ? v.play().catch(() => {}) : v.pause();
+}
+/** a phone that saves its battery lets a film begin only once a tap has asked for it */
+const wake = () => { $("awake").play().catch(() => {}); };
+
+/* ---- buttons -------------------------------------------------------------------------------------------------------------- */
+
+function pause() {
+  const on = !(now ? now.playing : true);
+  if (now) now.playing = on;
+  tell(`what=${on ? "play" : "pause"}`);
+  show();
+}
+$("file").addEventListener("click", wake);
+$("file").addEventListener("change", (e) => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  told = "";
+  add(files);
+});
+$("file").addEventListener("cancel", () => { wanted = null; });
+$("edit").addEventListener("click", () => { editing = !editing; show(); });
+$("keep").checked = keeps();
+$("keep").addEventListener("change", () => {
+  memo.keep = $("keep").checked ? "yes" : "no";
+  if (keeps()) { for (const e of films) e.full = false; copy(); } else for (const e of films) forget(e);
+  show();
+});
+$("open").addEventListener("click", () => { if (film) { away = false; turn(); } else play(coming); });
+$("bar-do").addEventListener("click", () => { if (film) pause(); else { coming = null; show(); } });
+$("back").addEventListener("click", () => { away = true; turn(); });
+$("stop").addEventListener("click", () => tell("what=stop"));
+$("next").addEventListener("click", () => { const next = after(film.of); if (next) play(next); });
+for (const g of document.querySelectorAll("#stick g")) {
+  const act = () => { navigator.vibrate?.(12); if (g.id === "play") pause(); else tell(`what=${g.dataset.do}`); };
+  g.addEventListener("click", act);
+  g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); act(); } });
+}
+$("place").addEventListener("input", () => { dragged = true; show(); });
+// put back where it was it has not changed, for a browser
+for (const e of ["pointerup", "pointercancel"]) $("place").addEventListener(e, () => { setTimeout(() => { dragged = false; }, 100); });
+$("place").addEventListener("change", () => {
+  const to = $("place").value / 1000 * (now?.length || 0);
+  dragged = false;
+  if (now) { now.at = to; seen = performance.now(); }
+  tell(`to=${Math.round(to * 1000)}`);
+});
+
+/* ---- the beginning ---------------------------------------------------------------------------------------------------------- */
+
+const apple = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const app = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
+$("dots").innerHTML = Array.from({ length: 9 }, (_, i) => `<circle cx="${97 + i * 14}" cy="65" r="4" style="animation-delay:${i * 90}ms"/>`).join("");
+$("slow").hidden = !apple;
+$("app").hidden = app;
+$("app-how").textContent = apple ? "Tap Share, then Add to Home Screen. Do that before you add films: the app has its own shelf, and its own Format to choose in the photo picker." : "Open your browser's menu and tap Add to Home screen.";
+
+(async () => {
+  const kept = await store("films", (s) => s.getAll()).catch(() => []), [id, of] = (memo.film ?? "").split(" ").map(Number);
+  films = [...kept.sort((a, b) => a.order - b.order), ...films];
+  $("slow").open = !films.length;
+  shelf();
+  await look1();
+  const e = films.find((f) => f.id === of);
+  if (e && !film && now?.film === id && !now.over && has(e)) play(e, id);
+  look();
+  for (;;) { await sleep(500); await look1(); }
+})();
+setInterval(() => { if (film && now?.playing && !dragged) show(); }, 250);
+</script>
+</html>

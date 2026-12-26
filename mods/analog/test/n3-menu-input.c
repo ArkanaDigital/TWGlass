@@ -149,17 +149,41 @@ static void hdzero(void) {
     for (int live = 0; live <= 1; live++) {
         focus(AM_CAT_ANALOG, R_QUICK);
         settings.mode = live; // Searching has no video surface yet.
-        am_status_parse("hdz_continuous=1\ndie=Sparrow2-HDZero-RX\n", &status);
+        const char *l4 = "hdz_continuous=1\ndie=Sparrow2-HDZero-RX\nhdz_mhz=5473\n";
+        am_status_parse(l4, &status);
         am_settings_t saved = settings;
         for (size_t i = 0; i < sizeof openers / sizeof *openers; ++i) {
             am_open_session(&ui, &settings, &status, openers[i], ms);
-            assert(ui.hdzero && ui.quick && ui.direct && ui.quick_tile == Q_EXIT);
-            assert(KEY(OK) == AM_RES_NONE && ui.confirm_until && strstr(ui.toast, "HDZero"));
-            assert(KEY(RIGHT) == AM_RES_NONE && !ui.confirm_until);
-            assert(KEY(UP) == AM_RES_NONE && KEY(LEFT) == AM_RES_NONE && KEY(DOWN) == AM_RES_NONE);
-            assert(ui.quick_tile == Q_EXIT && !ui.scan_running && !ui.channel_panel);
-            assert(KEY(OK) == AM_RES_NONE && KEY(BACK) == AM_RES_CLOSE);
+            assert(ui.hdzero && ui.quick && ui.direct && ui.quick_tile == (i ? Q_BAND : Q_EXIT));
+            assert(ui.chan_band == 6 && ui.chan_ch == 3 && KEY(BACK) == AM_RES_CLOSE);
         }
+
+        // Every channel of HDZero, and no other: L4 to L8, and up to E1, F1.
+        am_open_session(&ui, &settings, &status, TG_KEY_UP_CODE, ms);
+        assert(KEY(OK) == AM_RES_NONE && !ui.action[0]); // It is on that channel.
+        KEY(RIGHT); KEY(DOWN); assert(ui.chan_band == 6 && ui.chan_ch == 7);
+        KEY(UP); KEY(LEFT); KEY(UP); assert(ui.chan_band == 2 && ui.chan_ch == 0);
+        KEY(UP); assert(ui.chan_band == 3 && ui.chan_ch == 0);
+        KEY(RIGHT); KEY(DOWN); assert(ui.chan_ch == 3); // F4, not F8
+        assert(am_pending(&ui, &settings, &status) && KEY(OK) == AM_RES_HDZERO);
+        assert(!strcmp(ui.action, "hdzero-channel 5800") && ui.quick && !am_pending(&ui, &settings, &status));
+        assert(KEY(OK) == AM_RES_NONE && !ui.action[0]);
+        KEY(UP); status.armed = 1;
+        assert(KEY(OK) == AM_RES_NONE && !ui.action[0] && strstr(ui.toast, "armed"));
+        status.armed = 0;
+
+        // Search asks first and runs once.
+        KEY(LEFT); KEY(LEFT);
+        assert(ui.quick_tile == Q_SEARCH && KEY(OK) == AM_RES_NONE && strstr(ui.toast, "Search"));
+        assert(KEY(OK) == AM_RES_HDZERO && !strcmp(ui.action, "hdzero-search") && status.hdz_search);
+        assert(KEY(OK) == AM_RES_NONE && !ui.confirm_until && ui.quick && !ui.scan_running && !ui.channel_panel);
+        am_hdzero_select(&ui, 0); // from a receiver that names no channel
+        assert(ui.chan_band == 3 && ui.chan_ch == 0);
+        am_hdzero_select(&ui, 5621);
+        assert(ui.chan_band == 6 && ui.chan_ch == 7);
+        KEY(LEFT);
+        assert(ui.quick_tile == Q_EXIT && KEY(OK) == AM_RES_NONE && strstr(ui.toast, "exit HDZero"));
+        am_status_parse(l4, &status);
         am_open_session(&ui, &settings, &status, TG_KEY_BACK_CODE, ms);
         assert(KEY(OK) == AM_RES_NONE);
         ms = ui.confirm_until;
@@ -200,7 +224,7 @@ static void hdzero_start(void) {
     for (size_t i = 0; i < sizeof blocked / sizeof *blocked; ++i) {
         am_status_parse(blocked[i], &status);
         const int *rows = am_visible_rows(AM_CAT_MODS, &settings, &status, &n);
-        assert(rows[n-1] == R_OPEN_WARNINGS);
+        assert(rows[n-1] == R_MUSIC_FILMS);
     }
     am_status_parse(idle, &status);
     am_open_session(&ui, &settings, &status, TG_KEY_LEFT_CODE, ms);
@@ -250,6 +274,19 @@ static void confirmations(void) {
     assert(KEY(OK) == AM_RES_NONE && KEY(OK) == AM_RES_APPLY);
     assert(ui.scan_running && !ui.quick && !strcmp(ui.action, "search common"));
     assert(am_expire(&ui, ui.scan_start + 8000) && !ui.scan_running);
+}
+
+static void music_entries(void) {
+    focus(AM_CAT_MODS, R_MUSIC_PLAYER);
+    assert(KEY(OK) == AM_RES_MUSIC && !strcmp(ui.action, "show"));
+    focus(AM_CAT_MODS, R_MUSIC_SONGS);
+    assert(KEY(OK) == AM_RES_MUSIC && !strcmp(ui.action, "songs"));
+    focus(AM_CAT_MODS, R_MUSIC_FILMS);
+    assert(KEY(OK) == AM_RES_MUSIC && !strcmp(ui.action, "films"));
+    assert(am_row_meta(R_MUSIC_PLAYER, &settings, &status).kind == AM_RK_ACTION);
+    assert(!strcmp(am_row_meta(R_MUSIC_PLAYER, &settings, &status).label, "Music"));
+    assert(!strcmp(am_row_meta(R_MUSIC_SONGS, &settings, &status).label, "Songs"));
+    assert(!strcmp(am_row_meta(R_MUSIC_FILMS, &settings, &status).label, "Movies"));
 }
 
 static void snapshots(void) {
@@ -314,6 +351,15 @@ static void picture(void) {
     focus(AM_CAT_ANALOG, R_BANDWIDTH);
     KEY(OK); KEY(UP); KEY(OK);
     assert(settings.rx_bw == 10 && !strcmp(ui.action, "set-rxbw 10"));
+    char value[32];
+    settings.mode = 1;
+    settings.rx_bw = 20;
+    am_status_parse("rx_mhz=10\n", &status);
+    am_row_value(R_BANDWIDTH, &settings, &status, &ui, value, sizeof value);
+    assert(!strcmp(value, "20 > 10 MHz"));
+    am_status_parse("rx_mhz=20\n", &status);
+    am_row_value(R_BANDWIDTH, &settings, &status, &ui, value, sizeof value);
+    assert(!strcmp(value, "20 MHz"));
     settings.video_mode = 1;
     assert(KEY(OK) == AM_RES_NONE && ui.depth == AM_DEPTH_SUB);
     focus(AM_CAT_ANALOG, R_ASPECT);
@@ -352,7 +398,7 @@ static void picture(void) {
 
 int main(void) {
     ms = am_now_ms();
-    navigation(0); navigation(1); channels(); shortcuts(); hdzero(); hdzero_start(); confirmations();
+    navigation(0); navigation(1); channels(); shortcuts(); hdzero(); hdzero_start(); music_entries(); confirmations();
     snapshots(); picture();
     focus(AM_CAT_HUD, R_HUD_SIZE);
     assert(KEY(RIGHT) == AM_RES_APPLY && settings.hud_size == G3H_SIZE_LARGE);

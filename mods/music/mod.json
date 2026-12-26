@@ -1,0 +1,52 @@
+{
+  "schema": 3,
+  "sdk": "^1.2.0",
+  "id": "music",
+  "name": "Music",
+  "version": "0.5.0",
+  "summary": "Plays the music and films on your SD card or a USB drive, and films from your phone, to Bluetooth or USB-C headphones, music also in flight.",
+  "description": "Goggles 3 have no speaker, so the sound goes to Bluetooth earbuds and headphones of any make, or to headphones in the USB-C socket. Copy MP3 files into the Music folder of the SD card. Pair headphones in TWGlass → Mods → Music. Hold the stick left on the home screen or over the live picture and the player opens at the bottom, left or right edge: the stick then plays, pauses, skips and sets the volume, and the player closes by itself while the music goes on. Films: copy MP4 or MKV files (H.264 or H.265) into the Movies folder and open TWGlass → Mods → Music → Movies; subtitles come from the film or from an .srt file beside it. Or plug a USB drive (exFAT or FAT32) into the goggles: its songs and films join the lists. Or open Movies from phone: your iPhone or Android phone then sends a film from its browser, over Wi-Fi, with the Network mod. Close a film before you switch your aircraft on. Bluetooth uses 2.4 GHz, as O4 can: its effect on the video link has not been measured.",
+  "authors": [{ "name": "ArkanaDigital" }],
+  "license": "AGPL-3.0-or-later",
+  "links": { "source": "https://github.com/ArkanaDigital/TWGlass/tree/main/mods/music" },
+  "platforms": { "zv902": "1.0.1600" },
+  "requires": { "core.display": "^1.2.0" },
+  "default": false,
+  "maturity": "beta",
+  "capabilities": [
+    "starts the goggles' own Bluetooth chip and services for headphones (with corrections, in a copy in RAM); they stay loaded until power-off, the radio only while Music is on",
+    "plays to USB-C headphones through DJI's audio service",
+    "a process of its own while Music is on, and an MP3 decoder in it",
+    "a film takes the whole screen, the buttons and DJI's video and AAC decoders, and keeps the goggles awake until it is closed",
+    "mounts a USB drive in the goggles' socket, read-only, while Music is open or on",
+    "while Movies from phone is open, has the Network mod switch Wi-Fi on and serves a page to phones in it, on port 80",
+    "holding the stick left on the home screen or in flight opens the player"
+  ],
+  "assets": ["assets/*"],
+  "build": {
+    "preload": { "src": ["awake.c"] },
+    "bins": { "music": { "src": ["src/*.c"], "use": ["ui"], "libs": ["dl", "m"] } }
+  },
+  "menu": [
+    { "label": "Music", "subtitle": "Plays the songs on the SD card or a USB drive",
+      "run": "music", "args": ["toggle"], "priority": 270, "kind": "toggle", "state": "music/music.pid" },
+    { "label": "Music player", "page_label": "Player", "subtitle": "Or hold the stick left, also in flight",
+      "run": "music", "args": ["show"], "priority": 271, "key": "left_hold" },
+    { "label": "Songs", "subtitle": "Choose what plays", "run": "music", "args": ["songs"], "priority": 272 },
+    { "label": "Movies", "subtitle": "Films from the SD card or a USB drive", "run": "music", "args": ["films"], "priority": 273 },
+    { "label": "Movies from phone", "subtitle": "Chosen on your iPhone or Android, over Wi-Fi", "run": "music", "args": ["phone"], "priority": 274 },
+    { "label": "Pair headphones", "subtitle": "Bluetooth earbuds and headphones of any make",
+      "run": "music", "args": ["pair"], "priority": 275 }
+  ],
+  "config": {
+    "position": { "type": "enum", "label": "Player position", "default": "Bottom", "options": ["Bottom", "Left", "Right"], "live": true, "help": "The edge of the picture the player opens at." },
+    "shuffle": { "type": "bool", "label": "Shuffle", "default": false, "live": true, "help": "Off: by file name." },
+    "volume": { "type": "int", "label": "Volume at start", "default": 40, "min": 0, "max": 100, "step": 5, "unit": "%", "live": true, "help": "Each time Music is switched on. The stick changes it from there." }
+  },
+  "home": {
+    "order": 40, "glyph": "music", "idle": "Off", "hint": "Switch it on, or hold the stick left", "card": true,
+    "footer": "Music", "pills": ["music"],
+    "logs": [{ "label": "Music", "file": "music.log" }]
+  },
+  "page": { "status": true }
+}

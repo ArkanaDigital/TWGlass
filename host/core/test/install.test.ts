@@ -524,6 +524,7 @@ test("the mods count as running at the loader's early report; finalize still wai
 
 test("a start that looks fine early but never gets healthy is still rolled back", async () => {
   const dev = await goggles();
+  dev.env.TG_TEST_HEALTH_MS = "5000";   // the late crash comes after a second, on a busy computer after more
   const first = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
   writeFileSync(join(dev.root, "ui.mode"), "late-crash");
   let early = false;

@@ -16,13 +16,13 @@ import { hiddenSettings, type Manifest } from "../../core/src/mod/manifest.ts";
 import { defaultSelection } from "../../core/src/plan.ts";
 import { installPersist, persistState, removePersist } from "../../core/src/persist.ts";
 import { markerPath, markerPresent, removeMarker } from "../../core/src/g2root.ts";
-import { identify, rootTarget, targets } from "../../core/src/targets.ts";
+import { identify, platform, rootTarget, targets } from "../../core/src/targets.ts";
 import { encodePng } from "../../core/src/png.ts";
 import { collectReport } from "../../core/src/report.ts";
 import { panelShot, screenshot, type Shot } from "../../core/src/screen.ts";
 import { requirePermissive, stayedEnforcing } from "../../core/src/selinux.ts";
 import { sessionView } from "../../core/src/session.ts";
-import { adbAvailable, adbDevices, connectDevice, type AdbDevice } from "./adb.ts";
+import { adbAvailable, adbDevices, connectDevice, usbModel, type AdbDevice } from "./adb.ts";
 import { build, discoverMods, findNdk, ndkMissing } from "./build.ts";
 import { DEV, ROOT, register, type Args, type Out } from "./registry.ts";
 import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
@@ -659,10 +659,13 @@ register("adb", {
     const findDji = async (): Promise<USBDevice | undefined> => {
       const devs = await usb.getDevices();
       const dji = devs.filter((x) => x.vendorId === device.usb.vid);
-      const matches = ser ? dji.filter((x) => x.serialNumber === ser) : dji;
+      const model = platform(ser?.replace(/^device:/, "") ?? "");   // as adb names it: device:e3t_zv300
+      const matches = ser ? dji.filter((x) => x.serialNumber === ser || (model && usbModel(x, model))) : dji;
       if (ser && !matches.length) throw new Error("no DJI USB device matches the requested serial; no device was switched");
       if (ser && matches.length > 1) throw new Error("several DJI USB devices match the requested serial; no device was switched");
-      return matches.find((x) => /goggle/i.test(x.productName ?? "")) ?? matches[0];
+      const goggles = matches.filter((x) => /goggle/i.test(x.productName ?? ""));
+      if (goggles.length > 1) throw new Error("several goggles on USB: choose one with --serial=device:e3t_zv300 (Goggles N3) or device:e3t_zv902 (Goggles 3)");
+      return goggles[0] ?? matches[0];
     };
     /** The model's contract root entry, or a sentence saying why there is none. */
     const modelRoot = async (dev: AdbDevice) => {

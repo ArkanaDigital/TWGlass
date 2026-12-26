@@ -9,7 +9,7 @@ import { tmpDir } from "../../../host/leftovers.ts";
 import { linuxC } from "../../../host/testing.ts";
 
 const card = process.env.HDZ_TEST_540P60;
-linuxC.test("N3 decodes single-antenna IQ44 through the host Sparrow2 Q15 reference and S2SYM pipe", {
+linuxC.test("N3 decodes single-antenna packets through the host Sparrow2 Q15 reference and S2SYM pipe", {
   skip: card ? false : "set HDZ_TEST_540P60 to a generated 15.36 MS/s CS16 test card (at least 205 ms)",
 }, async t => {
   assert.ok(card && existsSync(card), "missing synthetic test card");
@@ -62,7 +62,7 @@ linuxC.test("N3 decodes single-antenna IQ44 through the host Sparrow2 Q15 refere
   const picture = await replay(-1);
   await replay(80);
 
-  // Both decoders see precisely the same IQ44 packets from the test card.
+  // Both decoders see precisely the same packets from the test card.
   const preview = join(tmp, "cpu");
   execFileSync(bin, ["narrow", "iqp", "15360000", iqp, preview], { timeout: 5000 });
   const expected = readFileSync(preview);

@@ -312,6 +312,7 @@ export interface N3AnalogEntry {
 export function n3MenuFlags(root: string) {
   const { confirmMs, quickIdleMs } = targets.zv300.analog.menu;
   return ["-I", join(root, "device/sdk"), "-I", join(root, "device/lib/ui"), "-I", join(root, "mods/analog"),
+    "-I", join(root, "mods/analog/n3/analog-n3/mods/mods/sdr-view"),
     `-DAM_FONTS=${JSON.stringify(join(root, "device/lib/ui/font"))}`,
     `-DAM_CONFIRM_MS=${confirmMs}`, `-DAM_QUICK_IDLE_MS=${quickIdleMs}`];
 }
@@ -386,7 +387,8 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, decoder
   };
   const daemon = freestanding("s2_sdr_daemon", [
     ...iqp,
-    "-mcpu=cortex-a53", "-mno-outline-atomics", "-O3", "-Wall", "-Wextra",
+    // All four cores. Without its dot product the HDZero decoder falls behind the radio.
+    "-mcpu=cortex-a55", "-mno-outline-atomics", "-O3", "-Wall", "-Wextra",
     // The optional receiver reuses its own ELF for the decoder child. The
     // stock Analog target stays freestanding and has no decoder dependency.
     ...(decoder ? ["-fstack-protector-strong"] : ["-fno-stack-protector", "-ffreestanding", "-fno-builtin", "-nostdlib"]), "-static", "-Wl,--build-id=none",
@@ -413,10 +415,12 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, decoder
   const mods = [
     ["libodji_loader.so", ["mods/loader/loader.c"], []],
     ["mod_analog_menu.so", ["mods/mods/analog-menu/analog_menu.c"], n3MenuFlags(root)],
-    ["mod_sdr_view.so", ["mods/mods/sdr-view/sdr_view.c"], n3MenuFlags(root)],
+    // The G3 viewer's scaler, 7 ms of a field's 16.7 on an N3 core with these flags.
+    ["mod_sdr_view.so", ["mods/mods/sdr-view/sdr_view.c", "../../view/picture.c"],
+      [...n3MenuFlags(root), "-O3", "-mcpu=cortex-a55"]],
     ["mod_display_hook.so", ["mods/mods/display-hook/display_hook.c"], []],
     ["mod_input_guard.so", ["mods/mods/input-guard/input_guard.c"], []],
-    ["mod_switch_aircraft.so", ["mods/mods/switch-aircraft/switch_aircraft.c"], []],
+    ["mod_switch_aircraft.so", ["mods/mods/switch-aircraft/switch_aircraft.c"], [`-DTG_ROOT=${JSON.stringify(root)}`]],
     ["mod_sounds.so", ["mods/mods/sounds/sounds.c"], []],
     ["mod_background.so", ["mods/mods/background/background.c"], []],
     ["mod_cal_hide.so", ["mods/mods/cal-hide/cal_hide.c"], []],
@@ -430,6 +434,37 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, decoder
     checkElf(tc.readelf, out, name);
     outputs.set(name, { data, mode: 0o644, role: "vendor", remote: `${cfg.vendorDir}/${name}` });
   }
+
+  // Music on the N3: the G3 mod's program, songs, films and drawing, with N3 sound and display.
+  const music = join(root, "mods/music");
+  const musicBin = join(tmp, "tw-music");
+  const musicSongs = ["song", "player", "usb", "drive", "parts", "screen", "films", "film_play",
+    "film_decoder", "film_picture", "film_notes", "film_file", "subtitles", "film"];
+  const musicSrc = [
+    join(music, "n3/main_n3.c"), join(music, "n3/tgc.c"), join(music, "n3/bt_n3.c"),
+    join(music, "n3/ui_n3.c"), join(music, "n3/phone_stub.c"), join(music, "n3/film_sound_n3.c"),
+    ...musicSongs.map((f) => join(music, `src/${f}.c`)), join(root, "device/lib/ui/draw.c"),
+  ];
+  run(tc.cc, [tc.target, "-O2", "-std=gnu11", "-Wall", "-Wextra", "-Wno-unused-parameter", "-fstack-protector-strong",
+    "-D_FORTIFY_SOURCE=2", "-DTG_MUSIC_N3", `-DMUSIC_FONTS=${JSON.stringify(join(root, "device/lib/ui/font"))}`,
+    "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
+    "-Wl,-z,max-page-size=4096", "-Wl,--build-id=none", "-Wl,-z,relro,-z,now",
+    "-I", join(music, "n3/include"), "-I", join(music, "src"), "-I", join(music, "gen"),
+    "-I", join(root, "device/sdk"), "-I", join(root, "device/runtime/common"), "-I", join(root, "device/lib/ui"),
+    "-o", musicBin, ...musicSrc, "-ldl", "-lm"]);
+  run(tc.strip, ["--strip-all", musicBin]);
+  checkElf(tc.readelf, musicBin, "tw-music");
+  outputs.set("tw-music", { data: readFileSync(musicBin), mode: 0o755, role: "vendor", remote: `${cfg.vendorDir}/tw-music` });
+
+  // The companion mod in dji_glasses: shows the canvas and film frames, keeps the UI layer clear for a film.
+  const viewOut = join(tmp, "mod_music_view.so");
+  run(tc.cc, [tc.target, "-O2", "-Wall", "-Wextra", "-Wno-unused-function", "-Wno-unused-variable",
+    "-fPIC", "-fvisibility=hidden", "-I", join(src, "mods"), "-I", join(music, "n3/include"), "-I", join(music, "gen"),
+    "-I", join(src, "mods/mods/sdr-view"), "-I", join(root, "device/sdk"),
+    "-shared", "-o", viewOut, join(music, "n3/music_view.c"), "-ldl"]);
+  checkElf(tc.readelf, viewOut, "mod_music_view.so");
+  outputs.set("mod_music_view.so", { data: patchN3AnalogBinary(readFileSync(viewOut)), mode: 0o644, role: "vendor",
+    remote: `${cfg.vendorDir}/mod_music_view.so` });
 
   const rfSwitch = readFileSync(join(src, "sdr/s2_rf_switch.sh"));
   const bootSh = readFileSync(join(src, "n3boot/odji_boot.sh"));

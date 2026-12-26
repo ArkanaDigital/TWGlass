@@ -4,9 +4,9 @@
 
 #define TG_NAME "TWGlass"
 #define TG_SDK_MAJOR 1
-#define TG_SDK_MINOR 1
+#define TG_SDK_MINOR 2
 #define TG_SDK_PATCH 0
-#define TG_SDK_VERSION "1.1.0"
+#define TG_SDK_VERSION "1.2.0"
 #define TG_INDEX_FORMAT 1
 
 #define TG_PATH_VENDOR_MOUNT "/vendor"
@@ -235,8 +235,8 @@
 #define TG_TEMP_PACK_WARM 40
 #define TG_TEMP_PACK_HOT 45
 #define TG_TEMP_HYSTERESIS 2
-#define TG_HOME_GLYPHS_COUNT 10
-#define TG_HOME_GLYPHS { "signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings" }
+#define TG_HOME_GLYPHS_COUNT 11
+#define TG_HOME_GLYPHS { "signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings", "music" }
 #define TG_HOME_STATUS "status"
 #define TG_HOME_STATUS_MAX 2048
 #define TG_HOME_ORDER 500

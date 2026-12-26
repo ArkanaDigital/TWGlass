@@ -5,6 +5,53 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 ## Unreleased
 
+### Music 0.5.0
+
+- Films from a phone stay on a shelf in its browser: they need not be chosen again, the next one follows by itself, and
+  the page can be kept as an app that opens without the goggles too ([README](mods/music/README.md#from-a-phone)).
+- A phone's film begins sooner.
+
+### Network 0.3.2
+
+- The hotspot is called `twglass` and its password is `twglass1`, unless you set your own.
+
+### Music 0.4.0
+
+- Films from an iPhone or an Android phone, sent by its browser over Wi-Fi while they play, with the Network mod
+  ([README](mods/music/README.md#from-a-phone)).
+- A film that a phone stored lying or upside down is shown the way it was held.
+
+### Music 0.3.0
+
+- Songs and films from a USB drive in the goggles' socket, exFAT or FAT32 ([README](mods/music/README.md#usb-drive)).
+
+### Music 0.2.0
+
+- Films from the SD card's `Movies` folder: MP4 and MKV with H.264 or H.265, subtitles beside or inside them, three ways
+  to fill the screen, a fast search, and each film goes on where it was left ([README](mods/music/README.md#films)).
+
+### Network 0.3.1
+
+- A network that could not be joined: the goggles say whether it was not found, its router does not let them in, or the
+  password is wrong.
+
+### Music 0.1.0
+
+- New mod: the SD card's MP3 files on Bluetooth or USB-C headphones, also in flight ([README](mods/music/README.md)).
+
+### SDK 1.2.0
+
+- Manifest: `"key": "left_hold"` on one `menu` entry of a mod: the joystick held left on the home screen opens it.
+- The glyph `music` for `home` and `pills`, and `TG_ICON_MUSIC` in the UI toolkit.
+- UI toolkit: `tg_ui_held` tells the repeat of a held key from a press.
+- UI toolkit: `tg_ui_present_over` lays the canvas of a full-screen app over a moving picture and shows both at a given time.
+
+### core.display 1.2.0
+
+- The console key: with a mod installed whose menu entry has `"key": "left_hold"`, LEFT held for half a second opens
+  that entry, and a short push opens the console when it is let go. Without such a mod LEFT opens the console at the
+  press, as before.
+
 ### TWGlass · 2026-12-14
 
 ArkanaDigital created this derivative from the integrated tinkerglass tree at `eccc27d`.

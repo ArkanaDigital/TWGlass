@@ -19,6 +19,13 @@ static const unsigned short AM_BAND_FREQ[11][8] = {
     { 4990, 5020, 5050, 5080, 5110, 5140, 5170, 5200 },
 };
 
+/* HDZero's channels are all in this chart. It calls them the same, only row D is its L. */
+static inline int hdzero_channel(int band, int ch)
+{
+    static const unsigned char has[11] = { [2] = 0x01, [3] = 0x0b, [4] = 0xff, [6] = 0xf8 };
+    return has[band] >> ch & 1;
+}
+
 /* the next tunable channel of the band in that direction, wrapping; c itself if none */
 static inline int analog_channel_step(int b, int c, int dir, int (*tunable)(int, int))
 {

@@ -21,7 +21,7 @@ after(() => rmSync(TMP, { recursive: true, force: true }));
 const EV_SYN = 0, EV_KEY = 1, EV_MSC = 4;
 const OK = 28, BACK = 158, UP = 108, LEFT = 106, POWER = 116;
 const SYN = `ev ${EV_SYN} 0 0`;
-const key = (code: number, value: number) => `ev ${EV_KEY} ${code} ${value}`;
+const key = (code: number, value: number, ms = 0) => `ev ${EV_KEY} ${code} ${value} ${ms}`;
 
 /** Run a script; returns the kept events of each "read" as "type code value" lines. */
 function run(lines: string[]): string[][] {
@@ -71,22 +71,43 @@ test("UI shown with claimed keys: only those are kept from the UI, the others pa
 
 test("the console's key on the home screen: its press fires, the press, repeats and release are dropped", () => {
   const [r] = run([`trigger ${LEFT}`, key(LEFT, 1), SYN, key(LEFT, 2), key(LEFT, 2), key(OK, 1), key(OK, 0), key(LEFT, 0), SYN, "read"]);
-  assert.deepEqual(r, ["0 0 0", `1 ${OK} 1`, `1 ${OK} 0`, "0 0 0", "fired 1"], "other keys pass");
+  assert.deepEqual(r, ["0 0 0", `1 ${OK} 1`, `1 ${OK} 0`, "0 0 0", "tap"], "other keys pass");
 });
 
 test("the console's key with a shown GUI whose lease claims other keys: it fires, the claimed key is still dropped", () => {
   const [r] = run([`claim ${UP}`, `trigger ${LEFT}`, key(LEFT, 1), key(UP, 1), key(UP, 0), key(LEFT, 0), SYN, "read"]);
-  assert.deepEqual(r, ["0 0 0", "fired 1"]);
+  assert.deepEqual(r, ["0 0 0", "tap"]);
 });
 
 test("a trigger press stays ours after the trigger is disarmed (the home screen left meanwhile)", () => {
   const [first, rest] = run([`trigger ${LEFT}`, key(LEFT, 1), "read", "trigger 0", key(LEFT, 2), key(LEFT, 0), "read"]);
-  assert.deepEqual(first, ["fired 1"]);
+  assert.deepEqual(first, ["tap"]);
   assert.deepEqual(rest, [], "neither the repeat nor the release reaches the UI");
 });
 
 test("disarmed: the key goes to the UI; a press the UI got keeps its repeats and release when armed later", () => {
   const [ui, later] = run([key(LEFT, 1), "read", `trigger ${LEFT}`, key(LEFT, 2), key(LEFT, 0), key(LEFT, 1), "read"]);
   assert.deepEqual(ui, [`1 ${LEFT} 1`]);
-  assert.deepEqual(later, [`1 ${LEFT} 2`, `1 ${LEFT} 0`, "fired 1"], "the next press is a trigger again");
+  assert.deepEqual(later, [`1 ${LEFT} 2`, `1 ${LEFT} 0`, "tap"], "the next press is a trigger again");
+});
+
+test("with something to open on a hold: a tap asks when it is let go, a hold as soon as it is long enough", () => {
+  const armed = ["hold 500", `trigger ${LEFT}`];
+  const [press, tap] = run([...armed, key(LEFT, 1, 0), key(LEFT, 2, 250), "read", key(LEFT, 2, 283), key(LEFT, 0, 300), "read"]);
+  assert.deepEqual([press, tap], [[], ["tap"]]);
+  const [early, held, rest] = run([...armed, key(LEFT, 1, 0), key(LEFT, 2, 499), "read", key(LEFT, 2, 532), "read",
+    key(LEFT, 2, 565), key(LEFT, 0, 900), "read"]);
+  assert.deepEqual([early, held, rest], [[], ["hold"], []], "once, and its release asks for nothing more");
+  const [quiet] = run([...armed, key(LEFT, 1, 0), key(LEFT, 0, 700), "read"]);
+  assert.deepEqual(quiet, ["hold"], "a key that sends no repeats");
+});
+
+test("a hold asks for nothing once the home screen was left, and the next press starts anew", () => {
+  const [, gone, next] = run(["hold 500", `trigger ${LEFT}`, key(LEFT, 1, 0), "read", "trigger 0", key(LEFT, 2, 600), key(LEFT, 0, 650), "read",
+    `trigger ${LEFT}`, key(LEFT, 1, 2000), key(LEFT, 0, 2100), "read"]);
+  assert.deepEqual([gone, next], [[], ["tap"]]);
+});
+
+test("the entry a hold opens comes from the settings file's hold line", () => {
+  assert.deepEqual(run(["entry hold|my_mod|my_mod.2", "entry open|my_mod|my_mod.0|hold", "entry hold|cut"]), [["my_mod.2"], [], []]);
 });

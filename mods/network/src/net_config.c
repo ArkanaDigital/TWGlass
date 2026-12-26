@@ -14,8 +14,8 @@
 #include "tg_contract.h"
 #include "tg_network_contract.h"
 
-#define DEFAULT_SSID "tinkerglass"
-#define DEFAULT_PSK "tinkerglass"
+#define DEFAULT_SSID "twglass"
+#define DEFAULT_PSK "twglass1"     /* WPA2 takes no password under TG_WIFI_PSK_MIN characters */
 #define DEFAULT_CHANNEL 6
 static const int CHANNELS_5G[] = { 36, 40, 44, 48 };
 #define CONFIG_MAX 8192

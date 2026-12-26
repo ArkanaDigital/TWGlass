@@ -65,6 +65,8 @@ pixels to 1440 × 1072. Larger modes use the 4:3 window for this setting.
 Shape changes apply live. **Reception HUD**, **HUD position** and **HUD size**
 control the antenna and channel display independently of the HDZero OSD.
 The web panel shows link quality and decoded and submitted frame rates.
+The goggles do not go to sleep while HDZero is open, with a signal or without.
+Switch them off after flying.
 
 ## Recording
 
@@ -124,13 +126,13 @@ optional preview contains the first picture as NV12 at the reported
 dimensions. Use a new filename. The command removes its temporary
 directory after replay. A disconnected USB cable can interrupt cleanup.
 
-N3 IQP takes an uninterrupted 15.36 MS/s Narrow stream from one antenna.
-Each little-endian `iqp_frame_hdr` from the pinned receiver is followed by
-exactly `n` IQ44 bytes, with signed I in the high nibble and Q in the low
-nibble. The shift may change per packet. A pause, lost samples, a sequence
-gap or a different antenna ends a file replay. During streaming the decoder
-discards the incomplete picture, resets synchronization and starts again at
-the next complete packet. Separate snapshots cannot form a continuous stream.
+N3 IQP takes an uninterrupted 15.36 MS/s Narrow stream from one antenna, in
+packets of 8 KiB: the little-endian `iqp_frame_hdr` of the pinned receiver,
+then 4,088 pairs of signed 8-bit I and Q ([radio_iqp.h](n3/radio_iqp.h)).
+The shift may change per packet. A pause, lost samples, a sequence gap or a
+different antenna ends a file replay. During streaming the decoder discards
+the incomplete picture, resets synchronization and starts again at the next
+complete packet. Separate snapshots cannot form a continuous stream.
 For live IQP with the panel enabled, a picture worker runs the NV12 decoder
 and submits frames to SHM3. While it draws, only the newest complete frame
 waits. A gap cancels pending work. The worker keeps the panel for the whole
@@ -138,9 +140,8 @@ stream. It starts on a status screen. If IQ continues without a fresh
 picture, the last one stays for 1.5 s as on G3, then the status screen
 replaces it and the tracker keeps processing samples. `notices` counts the
 status screens, the first included.
-[pack.c](n3/pack.c) produces bench input from a
-continuous CS16 recording on a little-endian host. Build it with the pinned
-receiver's `view/` directory on the include path.
+[pack.c](n3/pack.c) packs a continuous 15.36 MS/s CS16 recording as the radio
+does, on a little-endian host.
 
 Use `-` to feed IQP over USB or `- --symbols` for S2SYM. This tests the
 decoder with supplied symbols. For S2SYM the frontend fills in nominal
@@ -152,14 +153,15 @@ input waits. `cpu_ms` is the decoder's CPU time. `thread_ms` gives for
 each thread the milliseconds it ran and the milliseconds it waited for a
 CPU. A wait near the run time means the decoder was kept off the cores,
 not that it needs more of them. In a live session the four sample threads
-run SCHED_FIFO 2 within the Analog decoder's CPU budget and the picture
-thread stays at nice -15: short of CPU, the N3 shows fewer pictures
-instead of losing samples. `over_budget` counts the seconds in which a
-sample thread used up that budget and finished at nice -15. `shift` counts
-the radio's packets per scale 0 to 12: a packet's largest raw sample was at
-most `10 << scale`. `level` gives the spread and the offset of the samples
-in 4-bit steps, from one packet in 64; the synthetic test card reads 3.29
-and 0.11. `carrier_hz` and `snr_db` are the tracker's carrier offset and
+run SCHED_FIFO 2 and the picture thread stays at nice -15: short of CPU, the
+N3 shows fewer pictures instead of losing samples. DJI's kernel ends programs
+whose real-time threads fill a core, so the sample threads of a core share
+60 ms of every 100 ms ([budget.h](n3/budget.h)). `over_budget` counts how
+often one of them finished such a window at nice -15. `shift` counts
+the radio's packets per scale 0 to 8: a packet's largest raw sample was at
+most `127 << scale`. `level` gives the spread and the offset of the samples
+in 8-bit steps, from one packet in 128; the synthetic test card reads 27.18
+and 1.50. `carrier_hz` and `snr_db` are the tracker's carrier offset and
 signal-to-noise ratio at the end of the run. With `--panel` each complete frame goes straight to the idle
 presenter, without replay or artificial pacing. The normal N3 Analog build
 does not advertise a continuous IQ source.
@@ -190,17 +192,29 @@ to be available after a reboot, check **Start at power-on**.
 To switch back, clear the checkbox and choose **Keep Analog only**.
 
 **Bench only.** This interrupts DJI video and control. Verify disarm yourself
-and provide airflow to the goggles and transmitter. Continuous operation and
-pictures from a live transmitter still need N3 hardware tests.
+and provide airflow to the goggles and transmitter. One N3 has shown a camera on
+L4 at 60 pictures a second for 45 s. Not tested: longer sessions, a camera on
+any other channel, and DJI video and control with an aircraft afterwards.
 
-1. Leave the N3 idle in DJI mode. Set the transmitter to **L4 (5473 MHz),
-   540p60 Narrow**. Live reception uses the CPU. The Analog DSP handles FM.
+1. Leave the N3 idle in DJI mode. Set the transmitter to **540p60 Narrow** on
+   L4 to L8, R1 to R8, E1, F1, F2 or F4. The N3 tuner does not reach L1 to L3.
+   The first start uses L4, later ones the last channel. Live reception uses
+   the CPU. The Analog DSP handles FM.
 2. From the DJI wallpaper, press **Left → Mods → HDZero FPV**. Press **OK**
    twice after checking disarm. The receiver runs until you exit or the
    stream fails. It has no computer or external USB dependency.
    **Start HDZero** in the web app sends the same request. Its acknowledgement
    confirms a session, not a picture. Check the goggles for moving video.
-3. Press **Back → OK → OK** on the goggles or choose **Stop HDZero** in the
+   The **HDZERO** row in DJI's **Switch Aircraft** menu starts it too,
+   without the confirmation.
+3. Press **Up** for the bar with **Exit HDZero**, **Search**, **Band** and
+   **Channel**. **Left / Right** select, **Up / Down** change the band or the
+   channel and **OK** tunes. **OK** twice on **Search** looks for a camera on
+   all channels and stays on yours if there is none.
+   Beside the picture stand channel, antenna, link quality, level and the
+   goggles' battery, and in it the flight controller's OSD. The goggles stay on
+   while HDZero is open, with a signal or without. Switch them off after flying.
+4. Press **Back → OK → OK** on the goggles or choose **Stop HDZero** in the
    web app. A second **Back** cancels the dialog. Verify DJI video and control
    before relying on them.
 
@@ -232,7 +246,8 @@ Verify DJI video and control after the session.
 A stream reports complete `packets`, `gaps` and `resets` alongside frame
 counts and the last acquisition scores (`cp` and `pilots`). The frontend
 counts rejected picture candidates in `dropped`. The decoder counts
-incomplete callbacks in `partial`, superseded pending pictures in `replaced`
+pictures more than a row short, which it still shows, in `partial`, superseded
+pending pictures in `replaced`
 and stale IQ packets removed on restart in `discarded`. The short diagnostic
 requires eight seconds of elapsed time and input samples within the 250 ms
 idle allowance. It also checks final lock and a picture submitted to the
@@ -259,7 +274,8 @@ from the upstream `sparrow2-rxdfe-dsp` branch at revision `2fe579a`. The archive
 includes the upstream license, notices and sources for both DSP assets.
 The [build helper](../../host/cli/src/hdzero.ts) verifies SHA-256 before extraction.
 It stages the decoder, receive code and DSP assets in the temporary build tree,
-applies the CP startup and symbol tracking fixes, then overlays this directory.
+applies the CP startup, symbol tracking and [flight reception](../../docs/safety.md#hdzero-cpu-reception-an-aircraft-in-flight)
+fixes, then overlays this directory.
 The AP uses the M7 single-precision FPU and sends gain and antenna levels in
 reserved packet fields. This keeps the 480-byte symbol format unchanged.
 The viewer, launcher, UI integration and safety checks are maintained here.

@@ -56,6 +56,8 @@ export interface AnalogStatus {
   conc_pct?: number;
   ant_active?: string;
   dual_fallback?: number;
+  /** Receiver width in use: 20 MHz needs both antennas and falls back to 10. */
+  rx_mhz?: number;
   tuned_band?: number;
   tuned_ch?: number;
   scan_mask?: string;
@@ -193,6 +195,15 @@ function parentDir(path: string) {
   return i <= 0 ? "/" : path.slice(0, i);
 }
 
+/** Android's own label for /data/local/tmp (shell_data_file, met on some units) gives this root shell (su) nothing
+ *  there under the N3's enforcing policy. The log-export handler's domain may change the label. */
+async function openFolders(dev: AnalogDevice, root: (command: string) => Promise<RootReply>) {
+  const r = await dev.sh(`ls -d ${shq(cfg.stateDir)} ${shq(cfg.sharedDir)} 2>&1`);
+  if (!/permission denied/i.test(r.out)) return;
+  const label = "u:object_r:system_data_file:s0";
+  await rceRun(root, `chcon -R ${label} ${cfg.stateDir} ${cfg.sharedDir}; chcon ${label} ${parentDir(cfg.stateDir)}`);
+}
+
 async function ensureDirs(dev: AnalogDevice) {
   await shOk(dev, `umask 022; mkdir -p ${shq(cfg.stageDir)} ${shq(cfg.backupDir)} ${shq(cfg.stateDir)} ` +
     `${shq(cfg.stateDir + "/themes")} ${shq(cfg.stateDir + "/bg")} ${shq(cfg.sharedDir)}; chmod 777 ${shq(cfg.sharedDir)}`);
@@ -238,6 +249,7 @@ export async function installAnalog(dev: AnalogDevice, manifest: AnalogManifest,
   if (firmware && firmware !== manifest.firmware)
     throw new Error(`Analog receiver needs firmware ${manifest.firmware}; this N3 reports ${firmware}.`);
   const log = opts.log ?? (() => {});
+  await openFolders(dev, opts.root);
   await stopRuntime(dev, opts.root, opts.stopWaitMs ?? 5500);
   await ensureDirs(dev);
   const wanted = manifest.entries.filter((e) => opts.mode === "permanent" || e.role !== "boot");
@@ -386,7 +398,7 @@ function parseStatus(text: string): AnalogStatus {
     if (i <= 0) continue;
     const key = line.slice(0, i).trim(), raw = line.slice(i + 1).trim();
     if (["link", "armed", "signal_db", "temp_c", "frames", "uptime_s", "recording", "fps",
-      "dec_us", "conc_pct", "dual_fallback", "tuned_band", "tuned_ch"].includes(key)) {
+      "dec_us", "conc_pct", "dual_fallback", "rx_mhz", "tuned_band", "tuned_ch"].includes(key)) {
       const n = Number(raw);
       out[key] = /^-?\d+$/.test(raw) && Number.isSafeInteger(n) ? n : undefined;
     } else if (key === "version" || key === "ant_active" || key === "scan_mask" || key === "die") out[key] = raw;
@@ -412,6 +424,7 @@ export async function inspectAnalog(dev: AnalogDevice, manifest: AnalogManifest,
   const gpsR = await dev.sh(`md5sum ${shq(cfg.gps)} 2>/dev/null`);
   const gpsMd5 = gpsR.out.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
   const gps: AnalogState["gps"] = gpsMd5 === gate.stock ? "stock" : gpsMd5 === gate.patched ? "patched" : "unknown";
+  if (dev.root && vendor.some((e) => hashes.has(e.remote))) await openFolders(dev, dev.root).catch(() => {});
   const dis = await dev.sh(`test -f ${shq(cfg.killSwitch)} && echo 1 || echo 0`);
   const { text: statusText, status, running, switching } = await readAnalogStatus(dev);
   const verified = firmware === profile.firmware && abi === profile.analog.decoder.abi && gps !== "unknown";
@@ -600,6 +613,7 @@ export async function startAnalog(dev: AnalogDevice, root: (command: string) => 
 
 export async function stopAnalog(dev: AnalogDevice, root: (command: string) => Promise<RootReply>, settleMs?: number) {
   await checkModel(dev);
+  await openFolders(dev, root);
   await stopRuntime(dev, root, settleMs);
 }
 
@@ -616,6 +630,7 @@ export async function removeAnalog(dev: AnalogDevice, manifest: AnalogManifest,
     throw new Error("Cannot verify the GPS library. Receiver files and backup left in place.");
   let rw = false;
   let gpsStage: string | null = null;
+  await openFolders(dev, opts.root);
   await ensureDirs(dev);
   try {
     const settle = opts.settleMs ?? 5500;

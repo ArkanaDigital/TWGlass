@@ -34,7 +34,7 @@ function bench(opts: { abi?: string; old?: boolean; noIQ?: boolean; busy?: boole
         const i = reads++;
         events.push("status");
         if (local) return ok("hdz_onboard=1\ndie=Sparrow2-HDZero-RX\n");
-        return ok((opts.old ? "" : "hdz_continuous=1\nhdz_standalone=1\n") + `hdz_iqp=${opts.noIQ ? 0 : 1}\ndie=Stock-O4-Digital\nlink=0\narmed=0\nrecording=${+(uploaded && !!opts.busy)}\n` +
+        return ok((opts.old ? "" : "hdz_continuous=1\nhdz_standalone=1\n") + `hdz_iqp=${opts.noIQ ? 1 : 2}\ndie=Stock-O4-Digital\nlink=0\narmed=0\nrecording=${+(uploaded && !!opts.busy)}\n` +
           `tuned_band=4\ntuned_ch=${i === 2 ? 1 : 3}\nuptime_s=${i === 4 ? 3 : i}\n`);
       }
       if (cmd.startsWith("if test -d ")) return ok("0");

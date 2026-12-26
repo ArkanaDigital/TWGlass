@@ -253,7 +253,7 @@
         message = "Starting HDZero on the goggles…";
         await startN3HDZero(dev);
         analogState = await inspectAnalog(dev, manifest);
-        message = "N3 accepted the request. Check L4 video in the goggles.";
+        message = "N3 accepted the request. Check the picture in the goggles.";
       } else if (kind === "hdzero" && hdManifest) {
         const { decoder } = hdManifest;
         message = "Checking the HDZero decoder…";
@@ -517,7 +517,7 @@
       {#snippet summary()}
         {#if lost}The goggles stopped responding. Check the USB cable. TWGlass will retry automatically.
         {:else if analogState?.switching}{runtimeBlock}
-        {:else if onboard && /^hdz_tuning=1$/m.test(analogState?.statusText ?? "")}Tuning HDZero to L4. Wait for the receiver to finish.
+        {:else if onboard && /^hdz_tuning=1$/m.test(analogState?.statusText ?? "")}Starting HDZero. Wait for the receiver to finish.
         {:else if onboard && !analogState?.running}Waiting for the HDZero receiver to respond.
         {:else if onboard}HDZero runs on the goggles. Check the picture before disconnecting USB.
         {:else if video?.mode === "HDZero"}USB diagnostic active. Keep USB connected until DJI mode returns.
@@ -599,7 +599,7 @@
           {#if hdManifest}
             {@const unverified = analogState.installState === "unknown"}
             <div class="card mod">
-              <ModHeader name="HDZero FPV" version="Beta" summary="N3 · L4 ({hd.channelMHz} MHz) · CPU · 540p60 Narrow">
+              <ModHeader name="HDZero FPV" version="Beta" summary="N3 · 17 channels · CPU · 540p60 Narrow">
                 <span class="pill" class:ok={hdInstalled} class:idle={!hdInstalled}>{unverified ? "Unavailable" : hdInstalled ? "Installed" : "Optional"}</span>
               </ModHeader>
               {#if unverified}
@@ -607,7 +607,7 @@
               {:else if analogState.switching}
                 <p class="small muted" role="status">HDZero controls are paused while the goggles switch video sources.</p>
               {:else}
-                <p class="small muted">After installation, unplug USB and open <strong>Left → Mods → HDZero FPV</strong> on the goggles. Press OK twice to start. Bench only, pending a live transmitter test.</p>
+                <p class="small muted">After installation, unplug USB and open <strong>Left → Mods → HDZero FPV</strong> on the goggles. Press OK twice to start. Up opens the channels and Search, Back the exit. Bench only: the N3 does not report an armed aircraft.</p>
                 <label class="check">
                   <input type="checkbox" bind:checked={wantHDZero} disabled={busy || analogState.switching || video?.mode === "HDZero"} />
                   Include HDZero with Analog FPV
@@ -657,6 +657,7 @@
                 metrics={video.live ? [
                   { label: "Signal", value: status.signal_db != null ? `${status.signal_db} dB` : "—" },
                   { label: "Antenna", value: status.ant_active || "—" },
+                  { label: "Bandwidth", value: status.rx_mhz ? `${status.rx_mhz} MHz` : "—" },
                   { label: "Decode time", value: status.dec_us != null ? `${(status.dec_us / 1000).toFixed(2)} ms` : "—",
                     title: "Mean decoder time per field" },
                   { label: "Frame rate", value: status.fps != null ? `${status.fps} fps` : "—" },
@@ -666,7 +667,7 @@
                   <button class="primary" disabled={busy || video.mode === "Analog"} onclick={() => analogAction("set", { mode: "Analog" })}>Start Analog</button>
                   <button disabled={busy || video.mode === "DJI"} onclick={() => analogAction("return")}>Return to DJI O4</button>
                 </div>
-                <p class="small muted">Picking a channel starts Analog. The first start or a bandwidth change takes about 45 seconds.</p>
+                <p class="small muted">Picking a channel starts Analog, which takes about 5 seconds.</p>
                 <div class="fields">
                   {#each Object.entries(analogSettings).filter(([id]) => id !== "mode") as [id, setting] (id)}
                     {@const current = settings[id] ?? ""}

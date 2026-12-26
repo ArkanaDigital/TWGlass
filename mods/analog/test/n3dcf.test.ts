@@ -1,4 +1,4 @@
-// The N3 receiver's DC tracker at a recalibration pulse of the radio (s2_dcf.h, as the hook's CP lane uses it).
+// The N3 receiver's DC tracker against the radio's own correction once a millisecond (s2_dcf.h, as the hook uses it).
 // Run: pnpm test (or tsx --test mods/analog/test/n3dcf.test.ts)
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -21,7 +21,7 @@ before(() => {
 });
 after(() => rmSync(BIN, { recursive: true, force: true }));
 
-test("a recalibration pulse: old DC before it, new DC behind it, few extra segments", () => {
+test("the DC follows the radio's correction, and its place in the millisecond is found", () => {
   const r = spawnSync(join(BIN, "n3dcf_test"), { encoding: "utf8" });
   assert.equal(r.status, 0, `the C test failed:\n${r.stdout ?? ""}${r.stderr ?? ""}`);
 });

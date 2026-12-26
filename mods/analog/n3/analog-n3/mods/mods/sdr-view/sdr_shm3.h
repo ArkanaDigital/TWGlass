@@ -34,6 +34,8 @@
 #define SHM3_FMT_PARITY   2u    /* that field occupies the odd frame lines */
 #define SHM3_FMT_NEAREST  4u    /* nearest-neighbour scaling (RAW CLR) */
 #define SHM3_FMT_UI       8u    /* 640x360 UI canvas: legacy exact 3x integer path */
+#define SHM3_FMT_NV12     16u   /* HDZero 540p as decoded: 720x536 NV12, BT.601, full range */
+#define SHM3_FMT_CALM     32u   /* the setting temporal_filter: still areas may be mixed with the frame before */
 
 /* present_mode / scaler_mode (menu ANALOG FPV rows) */
 #define SHM3_PRESENT_FIELD 0u   /* tear-free: flip once per complete field (default) */
@@ -41,6 +43,8 @@
 #define SHM3_SCALER_SMOOTH 0u   /* bilinear */
 #define SHM3_SCALER_SHARP  1u   /* Catmull-Rom horizontal + bilinear vertical */
 #define SHM3_SCALER_NATIVE2X 2u /* 4:3 NTSC: exact 2x2 pixels, 1280x960 centred (PAL / other sizes: smooth) */
+#define SHM3_SOURCE_ANALOG 0u
+#define SHM3_SOURCE_HDZERO 1u
 
 typedef struct {
     volatile unsigned gen;          /* field id (never 0 once written) */
@@ -69,9 +73,10 @@ typedef struct {
                 unsigned hud_meta;              /* same packing as SHM2 reserved3 */
                 unsigned present_mode;          /* SHM3_PRESENT_* */
     /* 0x050 */ unsigned scaler_mode;           /* SHM3_SCALER_* */
-                volatile unsigned ovl_gen;      /* bumped whenever ovl[] changes */
+                volatile unsigned ovl_gen;      /* odd while a video frame's ovl[] is being drawn */
                 unsigned long long frame_ts_us; /* CLOCK_MONOTONIC of the last commit */
-    /* 0x060 */ unsigned reserved[8];
+    /* 0x060 */ unsigned source;                /* SHM3_SOURCE_* */
+                unsigned reserved[7];
     /* 0x080 */ sdr_shm3_slot_t slot[SHM3_NSLOTS];
     /* 0x140 */ unsigned reserved2[48];
     /* 0x200 */ unsigned ovl[SHM3_OVL_W * SHM3_OVL_H];

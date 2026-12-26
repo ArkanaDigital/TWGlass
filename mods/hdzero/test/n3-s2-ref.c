@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Host-only Narrow reference. Feed the pinned Sparrow2 demodulator with the
-// N3's single-antenna IQ44 format. Its Q15 kernels run in software here.
+// N3's single-antenna packets. Its Q15 kernels run in software here.
 #include <assert.h>
 #include <math.h>
 #include <stdint.h>
@@ -11,6 +11,7 @@
 #include "hdz_tables.h"
 #include "s2_hdz_demod.h"
 #include "../n3/radio_iqp.h"
+#include "../n3/resample8.h"
 
 // Find the prefix and fractional carrier offset on the 17 MS/s grid.
 static size_t acquire(const hdz_cf_t *x, double *omega) {
@@ -53,27 +54,27 @@ static void transform(const hdz_cf_t *x, size_t pos, double omega, float gain, i
 }
 
 int main(int argc, char **argv) {
-    enum { PACKETS = 384, PROBE = 16, BINS = HDZ_N * 2 };
+    enum { PACKETS = 768, PROBE = 16, BINS = HDZ_N * 2 };
     assert(argc == 3);
     FILE *in = fopen(argv[1], "rb");
     FILE *cpu = fopen(argv[2], "wbx");
-    hdz_resampler_t rs;
-    assert(in && cpu && !hdz_resampler_init(&rs, 15360000, 0, HDZ_BAND_NARROW));
-    hdz_cf_t *x = malloc(hdz_resampler_capacity(&rs, PACKETS * HDZ_PAIRS) * sizeof *x);
+    static rs8_t rs;
+    static const hdz_cf_t none[RS8_OFFSETS];
+    rs8_init(&rs);
+    assert(in && cpu);
+    hdz_cf_t *x = malloc(PACKETS * RS8_OUT * sizeof *x);
     assert(x);
     size_t n = 0;
     for (unsigned i = 0; i < PACKETS; ++i) {
-        uint32_t card[HDZ_PAIRS], antenna[2 * HDZ_PAIRS] = {0}, packet[HDZ_PACKET_BYTES / 4];
+        uint32_t card[HDZ_PAIRS], ring[4 * HDZ_PAIRS] = {0}, packet[HDZ_PACKET_BYTES / 4];
         assert(fread(card, sizeof *card, HDZ_PAIRS, in) == HDZ_PAIRS);
-        for (unsigned j = 0; j < HDZ_PAIRS; ++j) antenna[2*j] = card[j];
-        hdz_radio_packet(packet, i, antenna, HDZ_PAIRS, NULL);
+        for (unsigned j = 0; j < HDZ_PAIRS; ++j) ring[4*j] = card[j];
+        hdz_radio_packet(packet, i, ring, HDZ_PAIRS, NULL);
         assert(fwrite(packet, sizeof packet, 1, cpu) == 1);
-        n += hdz_resampler_process_iq44(&rs, (uint8_t *)packet + HDZ_HEADER_BYTES,
-                                         HDZ_PAIRS, packet[1] >> 24, x + n);
+        n += rs8_process(&rs, (int8_t *)packet + HDZ_HEADER_BYTES, packet[1] >> 24, none, x + n);
     }
     fclose(in);
     assert(!fclose(cpu));
-    hdz_resampler_free(&rs);
     assert(n > 33 * HDZ_T);
     double power = 0, omega = 0;
     for (size_t j = 0; j < n; ++j) power += x[j].re*x[j].re + x[j].im*x[j].im;

@@ -74,6 +74,7 @@ typedef struct {
     uint32_t ch_idx;        /* 0..7  -> channel 1..8 */
     int32_t  sig_db;        /* live RSSI in dBm */
     int      cvbs_ok;       /* 1 = video locked, 0 = no signal */
+    int      bars;          /* 1..4: a digital link's quality; 0: from sig_db */
     int      bat_pct;       /* 0..100 live goggles battery %, or -1 if unavailable */
     int      recording;     /* 1 = DVR recording active */
     uint32_t dvr_sec;       /* DVR recording elapsed seconds */
@@ -93,6 +94,7 @@ typedef struct {
     uint8_t  sh_b[G3H_MAIN_CAP];
     int      main_w, main_h, main_x, main_y, main_valid;
     int      rec_x, rec_y, rec_valid;
+    unsigned changes;       /* of what is drawn */
     g3h_params_t last_main;
     int      last_rec_on, last_rec_is43, last_rec_banner, last_rec_font;
     uint32_t last_rec_sec;
@@ -116,6 +118,7 @@ static inline void g3h_unpack_params(uint32_t shm_flags, uint32_t hud_meta,
         out->recording    = (hud_meta >> 10) & 1u;
         out->dvr_sec      = (hud_meta >> 11) & 0x1fffu;
         out->show_banner  = (int)((hud_meta >> 26) & 1u);
+        out->bars         = (int)((hud_meta >> 28) & 7u);
 
         out->hud_font     = (int)((shm_flags >> 8)  & 3u);
         out->hud_size     = (int)((shm_flags >> 10) & 3u);
@@ -835,6 +838,24 @@ static uint32_t g3h_bat_rgb(int pct, int color_id)
     return 0xffffffu;
 }
 
+/* A lying cell, filled as far as it is charged, and the percentage beside it, centred on x. */
+static void g3h_draw_battery(uint32_t *buf, int w, int h, float x, float y, float k, int pct, const char *text, int font, uint32_t rgb)
+{
+    const float cw = 26.0f * k, ch = 13.0f * k, gap = 7.0f * k, size = 16.0f * k;
+    const float left = x - (cw + gap + g3h_measure_text_font(text, size, font)) * 0.5f, in = 2.6f * k;
+    const float cell[4][2] = { { left, y }, { left + cw, y }, { left + cw, y + ch }, { left, y + ch } };
+    const float tip[4][2] = { { left + cw, y + 4.0f * k }, { left + cw + 2.4f * k, y + 4.0f * k },
+                              { left + cw + 2.4f * k, y + ch - 4.0f * k }, { left + cw, y + ch - 4.0f * k } };
+    g3h_draw_poly(buf, w, h, cell, 4, 0u, 0.0f, rgb, 0.92f, 0.8f * k);
+    g3h_draw_poly(buf, w, h, tip, 4, rgb, 0.92f, rgb, 0.0f, 0.0f);
+    if (pct > 0) {
+        const float right = left + in + (cw - 2.0f * in) * (float)(pct > 100 ? 100 : pct) / 100.0f;
+        const float fill[4][2] = { { left + in, y + in }, { right, y + in }, { right, y + ch - in }, { left + in, y + ch - in } };
+        g3h_draw_poly(buf, w, h, fill, 4, rgb, 0.92f, rgb, 0.0f, 0.0f);
+    }
+    g3h_draw_text_font(buf, w, h, left + cw + gap, y - 1.5f * k, text, size, 1.40f * k, font, rgb, 1.0f);
+}
+
 static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
 {
     const int side = p->hud_side;
@@ -844,6 +865,7 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
     const int col_i = (p->hud_color >= 0 && p->hud_color < G3H_COL_COUNT) ? p->hud_color : 0;
 
     if (side == G3H_SIDE_OFF) {
+        c->changes += c->main_valid;
         c->main_valid = 0;
     } else {
         int need_main = (!c->main_valid ||
@@ -859,6 +881,7 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
                          c->last_main.ch_idx       != p->ch_idx       ||
                          (p->cvbs_ok && c->last_main.sig_db != p->sig_db) || /* "NO SIG": dBm not drawn */
                          c->last_main.cvbs_ok      != p->cvbs_ok      ||
+                         c->last_main.bars         != p->bars         ||
                          c->last_main.bat_pct      != p->bat_pct);
         if (need_main) {
             uint32_t mask = 0u;
@@ -868,7 +891,7 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
 
             const int is_dual   = (p->ant_sel >= 5u);
             const int is_auto   = (p->ant_sel == 0u);
-            const int bars      = g3h_calc_bars(p->sig_db, p->cvbs_ok);
+            const int bars      = p->cvbs_ok && p->bars ? p->bars : g3h_calc_bars(p->sig_db, p->cvbs_ok);
             const uint32_t acc  = g3h_accent_rgb(col_i, bars, p->cvbs_ok, is_dual);
             const uint32_t bcol = g3h_bat_rgb(p->bat_pct, col_i);
             const uint32_t txt_hi = (col_i == G3H_COL_NGREEN) ? 0xd0ffdeu : 0xffffffu;
@@ -886,8 +909,8 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
             g3h_fmt_bat(p->bat_pct, bat_s);
 
             if (use_side_mid) {
-                /* 4:3 pillarbox dock laid out like TWGlass on G3: compact icon, signal rows, channel,
-                 * signal dB; no battery duplicate (the stock UI owns it). */
+                /* 4:3 pillarbox dock laid out like TWGlass on G3: compact icon, signal rows, channel, signal dB.
+                 * Below them the goggles' battery: DJI's own stands behind the picture here. */
                 static const float SCALE[G3H_SIZE_COUNT] = { 0.72f, 0.84f, 1.00f, 1.16f };
                 const float k = SCALE[sz_i];
                 int row_ant[4], row_count = 0;
@@ -897,7 +920,7 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
                 }
                 const float foot = (row_count ? 94.0f + 30.0f * (float)row_count : 84.0f) * k;
                 int W = (int)(146.0f * k + 0.5f);
-                int H = (int)(foot + 58.0f * k + 0.5f);
+                int H = (int)(foot + 94.0f * k + 0.5f);
                 if (W > 232) W = 232;
                 if (H > 376) H = 376;
                 memset(c->fg_tmp, 0, (size_t)W * (size_t)H * 4u);
@@ -926,6 +949,7 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
                 float dbw = g3h_measure_text_font(db_s, 13.5f * k, font);
                 g3h_draw_text_font(c->fg_tmp, W, H, mid - dbw * 0.5f, foot + 36.0f * k,
                                    db_s, 13.5f * k, 1.20f * k, font, txt_lo, 0.90f);
+                g3h_draw_battery(c->fg_tmp, W, H, mid, foot + 64.0f * k, k, p->bat_pct, bat_s, font, bcol);
                 g3h_bake_shadow(c->fg_tmp, c->main_px, c->sh_a, c->sh_b, W, H);
                 c->main_w = W;
                 c->main_h = H;
@@ -977,11 +1001,13 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
             }
             c->last_main  = *p;
             c->main_valid = 1;
+            c->changes++;
         }
     }
 
     /* ---- Top-Right Stock DJI Pulsing Red REC Indicator ---- */
     if (!p->recording || side == G3H_SIDE_OFF) {
+        c->changes += c->rec_valid;
         c->rec_valid = 0;
     } else {
         int need_rec = (!c->rec_valid ||
@@ -1017,6 +1043,7 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
             c->last_rec_font   = font;
             c->last_rec_sec    = p->dvr_sec;
             c->rec_valid       = 1;
+            c->changes++;
         }
     }
 }
@@ -1053,7 +1080,8 @@ static inline void g3h_blend_sprite_row(uint32_t *line_1920, int x0, int x1,
         if (r > 255u) r = 255u;
         if (g > 255u) g = 255u;
         if (b > 255u) b = 255u;
-        dst[i] = 0xff000000u | (r << 16) | (g << 8) | b;
+        a += ((bg >> 24) * ia + 127u) / 255u;   /* also over nothing: the picture may lie on the layer below */
+        dst[i] = (a << 24) | (r << 16) | (g << 8) | b;
     }
 }
 

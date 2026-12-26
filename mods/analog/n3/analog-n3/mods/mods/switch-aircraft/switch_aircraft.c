@@ -1,22 +1,16 @@
 /*
- * mod_switch_aircraft — Adds native "Analog FPV" entry into DJI Goggles 3's
- * Stock "Status -> Switch Aircraft" menu (DuStatusMenuUavSwitchMenu).
+ * mod_switch_aircraft: the ANALOG and HDZERO rows in the stock "Status > Switch Aircraft" menu
+ * (Goggles N3, fw 01.00.0900). The same two rows as on Goggles 3 (mods/analog/aircraft_switch.c and
+ * mods/hdzero/aircraft.c in this repository), in RAM only.
  *
- * How it works (100% volatile RAM-only, zero /system or /vendor writes):
- *   - Resolves exported Embedded Wizard symbols from already-loaded libew_gls.so:
- *       * __vmt_DuStatusMenuUavSwitchItemMenuDataSource (slot 11 Size, slot 12 At)
- *       * DuStatusMenuUavSwitchDataSource_OnGetToSetUavType (GOT +0x6cc0a38)
- *       * DuStatusMenuUavSwitchDataSource_OnSetToSetUavType (GOT +0x6cc0a40)
- *       * DuStatusMenuUavSwitchDataSource_DismissCurrentMenu
- *   - Runtime-verifies every function pointer before patching anything.
- *   - Appends 1 extra item ("Analog FPV") cloned from a live stock aircraft row
- *     so it renders natively with DJI styling, font, icon, and radio checkmark.
- *   - Clicking "Analog FPV" plays DJI's native confirm sound, dismisses the
- *     Switch Aircraft menu, and sends "set-mode analog" to s2_sdr_daemon (which
- *     displays the volatile setup popup and transitions to live Analog FPV).
- *   - Clicking any stock DJI aircraft while Analog mode is active sends
- *     "set-mode digital" (which displays the revert popup and hardware-resets
- *     Sparrow2 back to stock DJI O4 digital RF).
+ * The menu is one radio group fed by DuStatusMenuUavSwitchItemMenuDataSource. It asks that class for its tiles
+ * (vtable slots Size and At), and reads and sets the chosen row through two GOT slots of
+ * DuStatusMenuUavSwitchDataSource. Those four pointers are replaced, after each one was compared with the exported
+ * function that belongs there:
+ *   Size  the stock rows, ANALOG, and HDZERO when the receiver's build has it
+ *   At    the extra indices return a copy of a stock tile with its own title and picture
+ *   get   the row of the receiver that runs
+ *   set   an extra row starts its receiver and closes the menus; a stock aircraft ends the receiver that runs
  *
  * License: GPL-3.0-or-later. Original code for OpenDJI.
  */
@@ -41,40 +35,55 @@
 
 #include "../../api.h"
 
+#ifndef SA_DIR          /* the host test has its own */
 #define SA_DIR          "/data/local/tmp/odji"
-#define SA_CMD_FILE     SA_DIR "/analog.cmd"
-#define SA_LOG_FILE     SA_DIR "/switch-aircraft.log"
 #define SA_CANVAS_FILE  "/tmp/odji-sdr-canvas.bin"
-#define SA_POPUP_FILE   "/tmp/odji-rf-popup.txt"
+#define SA_POPUP_FILE   "/tmp/odji-rf-popup.txt"        /* there while s2_rf_switch.sh runs */
+#endif
+#define SA_CMD_FILE     SA_DIR "/analog.cmd"
+#define SA_STATUS_FILE  SA_DIR "/analog.status"
+#define SA_LOG_FILE     SA_DIR "/switch-aircraft.log"
 
-/* Default Goggles 3 (e3t_zv902, fw 01.00.1400/1600) libew_gls.so offsets.
- * At runtime, sa_worker() dynamically resolves VMT slots, GOT slots (via
- * PT_DYNAMIC DT_ANDROID_RELA APS2 / DT_RELA), and AArch64 struct field offsets
- * so mod_switch_aircraft.so adapts automatically across firmware versions; these
- * verified constants serve as fallbacks only. */
+/* Of libew_gls.so in fw 01.00.0900. sa_worker() reads the slots, the GOT places and the field offsets from the loaded
+ * library itself; these stand in for what it does not find, and the pointer checks refuse a wrong one. */
 #define SA_VMT_SLOT_SIZE        11
 #define SA_VMT_SLOT_AT          12
-#define SA_VMT_ELF_VADDR        0x6c94ec0UL
-#define SA_GOT_GET_DELTA        (0x6cc0a38UL - SA_VMT_ELF_VADDR) /* +0x2bb78 */
-#define SA_GOT_SET_DELTA        (0x6cc0a40UL - SA_VMT_ELF_VADDR) /* +0x2bb80 */
+#define SA_VMT_ELF_VADDR        0x61f6500UL
+#define SA_GOT_GET_DELTA        (0x6318b08UL - SA_VMT_ELF_VADDR)
+#define SA_GOT_SET_DELTA        (0x6318b10UL - SA_VMT_ELF_VADDR)
 #define SA_DS_OFF_CUR_IDX       0x230
 #define SA_DS_OFF_LUT_COUNT     0x26c
 #define SA_DS_OFF_SYNCING       0x271
-#define SA_ITEM_SIZE            0x98
-#define SA_DT_ANDROID_RELA      0x6000000fUL
-#define SA_DT_ANDROID_RELASZ    0x60000010UL
+#define SA_DT_ANDROID_RELA      0x60000011UL
+#define SA_DT_ANDROID_RELASZ    0x60000012UL
 #define SA_R_AARCH64_GLOB_DAT   1025u
 
 static int g_off_cur_idx   = SA_DS_OFF_CUR_IDX;
 static int g_off_lut_count = SA_DS_OFF_LUT_COUNT;
 static int g_off_syncing   = SA_DS_OFF_SYNCING;
-static size_t g_item_size  = SA_ITEM_SIZE;
+
+/* MxBindableMenuItemData */
+#define SA_TILE_VALUE 32        /* MxBindableMenuItemIndexedImageValue: the picture */
+#define SA_TILE_TITLE 128
+#define SA_TILE_IDENT 136       /* accessibility id */
+#define SA_TILE_TYPE  144
+#define SA_TILE_TYPE_UAV_SWITCH 0x17
+/* The picture of a tile. The files are the ones of Goggles 3: "NC01", width, height, then RGBA. */
+#define SA_TILE_W 200
+#define SA_TILE_H 120
+#define SA_EMBED(name, file) \
+    __asm__(".pushsection .rodata\n.balign 4\n.global " #name "\n.hidden " #name \
+            "\n" #name ":\n.incbin \"" TG_ROOT "/" file "\"\n.popsection\n")
+SA_EMBED(sa_analog_picture, "mods/analog/assets/tile.rgba");
+SA_EMBED(sa_hdzero_picture, "mods/hdzero/assets/tile.rgba");
+extern const unsigned char sa_analog_picture[], sa_hdzero_picture[];
 
 typedef int   (*sa_size_fn)(void *ds);
 typedef void *(*sa_at_fn)(void *ds, int idx);
 typedef int   (*sa_get_uav_fn)(void *self);
 typedef void  (*sa_set_uav_fn)(void *self, int idx);
-typedef void  (*sa_dismiss_fn)(void *self);
+typedef struct { void *obj; void *fn; } sa_slot_t;      /* Embedded Wizard's slot, passed by value */
+typedef enum { SA_DJI, SA_ANALOG, SA_HDZERO } sa_mode_t;
 
 static volatile int g_run = 0;
 static pthread_t g_thread;
@@ -83,23 +92,26 @@ static sa_size_fn      g_orig_size;
 static sa_at_fn        g_orig_at;
 static sa_get_uav_fn   g_orig_get_uav;
 static sa_set_uav_fn   g_orig_set_uav;
-static sa_dismiss_fn   g_dismiss;
+static struct {
+    void *dismiss;              /* closes the menus as a finished switch does */
+    void *refuse;               /* the same as a failed one: the UI then says so */
+    const void *value_class, *bitmap_class;
+    void *(*new_str)(const char *);
+    void *(*share_str)(void *);
+    void *(*new_obj)(const void *cls, long arg);
+    void *(*copy_tile)(void *tile);
+    void  (*post)(sa_slot_t slot, void *sender);
+    void  (*set_bitmap)(void *value, void *bitmap);
+    void *(*create_bmp)(int, uint64_t, uint64_t, int);
+    void *(*lock_bmp)(void *, int, uint64_t, uint64_t, int, int);
+    void  (*unlock_bmp)(void *);
+    /* Optional: DJI's own summary for the OSD, whether an aircraft is connected and has its motors on. */
+    void *(*auto_object)(const void *obj, const void *cls);
+    const void *osd, *osd_class;
+    int   (*connected)(void *);
+    int   (*motors)(void *);
+} g_ew;
 
-/* Cloned MxBindableMenuItemData for the "Analog FPV" row */
-static uint8_t g_analog_item[256] __attribute__((aligned(8)));
-
-/* Static immutable Embedded Wizard 11.00 XString literals (0x4557 header + UTF-16LE + NUL).
- * Unlike EwNewStringAnsi() (which allocates on EW's GC heap list and gets freed by
- * EwDisposeStrings() even after EwShareString(), crashing VerifyString()->EwPanic() on
- * subsequent Switch Aircraft popup opens!), static literals live outside EW's heap lists
- * (EwCanMarkString()==0), always pass VerifyString() ([-1] == 0x4557), and are 100%
- * immune to EW garbage collection and rapid menu clicking forever! */
-static uint16_t g_ew_title_buf[] __attribute__((aligned(4))) = {
-    0x4557u, 'A','n','a','l','o','g',' ','F','P','V', 0u
-};
-static uint16_t g_ew_tag_buf[] __attribute__((aligned(4))) = {
-    0x4557u, 'a','n','a','l','o','g','_','f','p','v', 0u
-};
 static uint64_t g_last_switch_ms = 0u;
 
 static void sa_log(const char *fmt, ...)
@@ -115,16 +127,31 @@ static void sa_log(const char *fmt, ...)
     fclose(f);
 }
 
-static int sa_is_analog_active(void)
+/* The receiver's status file, about one second old. */
+static sa_mode_t sa_mode(int *has_hdzero)
 {
-    struct stat st;
-    return stat(SA_CANVAS_FILE, &st) == 0;
+    char text[1024] = "\n";
+    int fd = open(SA_STATUS_FILE, O_RDONLY | O_CLOEXEC);
+    ssize_t n = fd >= 0 ? read(fd, text + 1, sizeof text - 2) : -1;
+    if (fd >= 0) close(fd);
+    text[n > 0 ? n + 1 : 0] = 0;
+    if (has_hdzero) *has_hdzero = strstr(text, "\nhdz_standalone=1\n") != NULL;
+    if (strstr(text, "\ndie=Sparrow2-HDZero-RX\n")) return SA_HDZERO;
+    if (strstr(text, "\ndie=Sparrow2-Analog-RX\n") || access(SA_CANVAS_FILE, F_OK) == 0) return SA_ANALOG;
+    return SA_DJI;
 }
 
 static int sa_is_rf_switching(void)
 {
     struct stat st;
     return stat(SA_POPUP_FILE, &st) == 0;
+}
+
+/* UI thread. The receiver takes the radio, so not from an aircraft that flies. */
+static int sa_flying(void)
+{
+    void *s = g_ew.motors ? g_ew.auto_object(g_ew.osd, g_ew.osd_class) : NULL;
+    return s && (g_ew.connected(s) & 0xff) && (g_ew.motors(s) & 0xff);
 }
 
 static uint64_t sa_now_ms(void)
@@ -169,8 +196,7 @@ static int sa_patch_ptr(void **slot, void *expected, void *replacement, const ch
     }
     *slot = replacement;
     __builtin___clear_cache((char *)slot, (char *)slot + sizeof(void *));
-    /* Keep PROT_READ|PROT_WRITE: __vmt lives on a shared writable .data page
-     * alongside DuStatusMenugUavSwitchDataSource, so never strip PROT_WRITE! */
+    /* Left writable: read-only data on the N3, but on Goggles 3 the page holds the UI's variables too. */
     sa_log("patched %s (%p -> %p)", name, expected, replacement);
     return 1;
 }
@@ -255,9 +281,8 @@ static int sa_decode_aps2_got(const uint8_t *buf, size_t len,
     return found;
 }
 
-/* Decode AArch64 field offsets from exported EW getter/setter/size prologues + VMT. */
-static void sa_decode_field_offsets(const uint32_t *get_fn, const uint32_t *set_fn,
-                                    const uint32_t *size_fn, const uint32_t *item_vmt)
+/* Decode AArch64 field offsets from exported EW getter/setter/size prologues. */
+static void sa_decode_field_offsets(const uint32_t *get_fn, const uint32_t *set_fn, const uint32_t *size_fn)
 {
     if (get_fn) {
         for (int i = 0; i < 4; i++) {
@@ -285,10 +310,6 @@ static void sa_decode_field_offsets(const uint32_t *get_fn, const uint32_t *set_
                 if (imm >= 0x100 && imm <= 0x800) { g_off_syncing = imm; break; }
             }
         }
-    }
-    if (item_vmt && item_vmt[0] == 0x434c4153u /* "CLAS" */) {
-        uint32_t sz = item_vmt[8];
-        if (sz >= 0x40u && sz <= 0xf8u && (sz & 7u) == 0u) g_item_size = (size_t)sz;
     }
 }
 
@@ -374,98 +395,143 @@ static int sa_phdr_cb(struct dl_phdr_info *info, size_t sz, void *data)
 
 /* ---- Hooked Switch Aircraft DataSource methods ------------------------- */
 
+/* A ResourcesBitmap with the picture, premultiplied BGRA as the UI has it */
+static void *sa_picture(const unsigned char *file)
+{
+    if (!g_ew.set_bitmap || !g_ew.create_bmp || !g_ew.lock_bmp || !g_ew.unlock_bmp || !g_ew.bitmap_class) return NULL;
+    const uint64_t size = SA_TILE_W | (uint64_t)SA_TILE_H << 32;
+    unsigned char *raw = g_ew.create_bmp(0, size, 0, 1);
+    unsigned char *lk = raw ? g_ew.lock_bmp(raw, 0, 0, size, 0, 1) : NULL;
+    if (!lk) return NULL;
+    unsigned char *px = *(unsigned char **)lk;
+    const int dx = *(int *)(lk + 8), dy = *(int *)(lk + 12), ok = px && dx == 4 && dy >= SA_TILE_W * 4;
+    const unsigned char *s = file + 12;
+    for (int y = 0; ok && y < SA_TILE_H; y++) {
+        unsigned char *d = px + (long)y * dy;
+        for (int x = 0; x < SA_TILE_W; x++, s += 4, d += 4) {
+            for (int c = 0; c < 3; c++) d[c] = (unsigned char)((s[2 - c] * s[3] + 127) / 255);
+            d[3] = s[3];
+        }
+    }
+    g_ew.unlock_bmp(lk);
+    unsigned char *o = ok ? g_ew.new_obj(g_ew.bitmap_class, 0) : NULL;
+    if (!o) return NULL;
+    *(void **)(o + 40) = raw;           /* what ResourcesBitmap_Init() writes */
+    memcpy(o + 48, raw + 12, 4);
+    memcpy(o + 52, raw + 20, 4);
+    memcpy(o + 56, raw + 4, 8);
+    return o;
+}
+
+/* Built anew for every list: EW collects the strings and objects that no live object refers to. */
+static void *sa_tile(void *ds, int n, const char *name, const unsigned char *file)
+{
+    char *stock = NULL;
+    for (int i = 0; i < n && !stock; i++) {
+        char *t = g_orig_at(ds, i);
+        if (t && *(int32_t *)(t + SA_TILE_TYPE) == SA_TILE_TYPE_UAV_SWITCH) stock = t;
+    }
+    if (!stock) return NULL;
+    void *title = g_ew.new_str(name);
+    void *value = g_ew.new_obj(g_ew.value_class, 0);
+    void *picture = value ? sa_picture(file) : NULL;
+    if (picture) g_ew.set_bitmap(value, picture);
+    char *tile = title && value ? g_ew.copy_tile(stock) : NULL;
+    if (!tile) return NULL;
+    title = g_ew.share_str(title);
+    *(void **)(tile + SA_TILE_TITLE) = title;
+    *(void **)(tile + SA_TILE_IDENT) = title;
+    *(void **)(tile + SA_TILE_VALUE) = value;
+    return tile;
+}
+
 static int hook_uav_size(void *ds)
 {
-    if (!g_orig_size) return 0;
-    int n = g_orig_size(ds);
-    return (n > 0) ? (n + 1) : n;
+    int n = g_orig_size(ds), hdzero;
+    sa_mode(&hdzero);
+    return n > 0 ? n + 1 + hdzero : n;
 }
 
 static void *hook_uav_at(void *ds, int idx)
 {
-    if (!g_orig_at || !g_orig_size) return NULL;
     int n = g_orig_size(ds);
-    if (idx >= 0 && idx < n) {
-        return g_orig_at(ds, idx);
-    }
-    if (idx == n && n > 0) {
-        /* Clone from the last stock aircraft row (typically O4/O3 Air Unit) so
-         * Value/Icon/VMT pointers always belong to the current live DataSource. */
-        void *tmpl = g_orig_at(ds, n - 1);
-        if (!tmpl) tmpl = g_orig_at(ds, 0);
-        if (!tmpl) return NULL;
-
-        memcpy(g_analog_item, tmpl, g_item_size);
-        uint64_t *fields = (uint64_t *)g_analog_item;
-
-        /* Re-assert 0x4557 shared/const header defensively and point to static UTF-16LE chars */
-        g_ew_title_buf[0] = 0x4557u;
-        g_ew_tag_buf[0]   = 0x4557u;
-        fields[16] = (uint64_t)(uintptr_t)&g_ew_title_buf[1]; /* +0x80 Title */
-        fields[17] = (uint64_t)(uintptr_t)&g_ew_tag_buf[1];   /* +0x88 Tag   */
-        return g_analog_item;
-    }
-    return g_orig_at(ds, 0);
+    if (n <= 0 || idx < n) return g_orig_at(ds, idx);
+    void *tile = idx == n ? sa_tile(ds, n, "ANALOG", sa_analog_picture)
+               : idx == n + 1 ? sa_tile(ds, n, "HDZERO", sa_hdzero_picture) : NULL;
+    if (!tile) sa_log("row %d: tile not built", idx);
+    return tile;                        /* the radio group skips NULL */
 }
 
 static int hook_get_uav(void *self)
 {
-    if (!self || !g_orig_get_uav) return 0;
-    int lut_count = *(int *)((char *)self + g_off_lut_count);
-    if (lut_count > 0 && sa_is_analog_active()) {
-        return lut_count; /* highlight "Analog FPV" radio button when active */
-    }
-    return g_orig_get_uav(self);
+    int n = *(int *)((char *)self + g_off_lut_count);
+    sa_mode_t mode = sa_mode(NULL);
+    return n > 0 && mode != SA_DJI ? n + (mode == SA_HDZERO) : g_orig_get_uav(self);
 }
 
 static void hook_set_uav(void *self, int idx)
 {
-    if (!self || !g_orig_set_uav) return;
-
-    int lut_count = *(int *)((char *)self + g_off_lut_count);
-    uint8_t syncing = *(uint8_t *)((char *)self + g_off_syncing);
-    int cur_digital_idx = *(int *)((char *)self + g_off_cur_idx);
-
-    /* Internal drone-sync callback: never hijack */
-    if (syncing) {
+    const int n = *(int *)((char *)self + g_off_lut_count);
+    const sa_mode_t mode = sa_mode(NULL);
+    const int extra = n > 0 && idx >= n;
+    /* The UI's own update of the row, or DJI's aircraft on DJI's radio */
+    if (*((uint8_t *)self + g_off_syncing) || (!extra && mode == SA_DJI)) {
         g_orig_set_uav(self, idx);
         return;
     }
-
-    /* User selected our injected "Analog FPV" row in Switch Aircraft */
-    if (lut_count > 0 && idx == lut_count) {
-        uint64_t now = sa_now_ms();
-        sa_log("user selected Analog FPV in Switch Aircraft (idx=%d)", idx);
-        if (g_dismiss) g_dismiss(self);
-        if (!sa_is_analog_active() && !sa_is_rf_switching() &&
-            (now == 0u || now - g_last_switch_ms >= 600u)) {
+    const uint64_t now = sa_now_ms();
+    const int ready = !sa_is_rf_switching() && now - g_last_switch_ms >= 600u;
+    void *close = g_ew.dismiss;
+    if (extra) {
+        const sa_mode_t want = idx == n ? SA_ANALOG : SA_HDZERO;
+        if (mode == SA_DJI && ready && !sa_flying()) {
             g_last_switch_ms = now;
-            sa_send_cmd("set-mode analog");
+            sa_send_cmd(want == SA_ANALOG ? "set-mode analog" : "hdzero-start");
+        } else if (mode != want) {
+            sa_log("row %d refused: %s", idx, mode != SA_DJI ? "the other receiver runs" : ready ? "the aircraft is armed" : "the radio is switching");
+            close = g_ew.refuse;
         }
-        return;
-    }
-
-    /* User selected a stock DJI aircraft while Analog mode is currently active */
-    if (idx >= 0 && idx < lut_count && sa_is_analog_active()) {
-        uint64_t now = sa_now_ms();
-        sa_log("user selected stock aircraft idx=%d while in Analog -> reverting RF", idx);
-        if (!sa_is_rf_switching() && (now == 0u || now - g_last_switch_ms >= 600u)) {
+    } else {
+        if (ready) {
             g_last_switch_ms = now;
             sa_send_cmd("set-mode digital");
         }
-        if (idx == cur_digital_idx) {
-            if (g_dismiss) g_dismiss(self);
+        if (idx != *(int *)((char *)self + g_off_cur_idx)) {
+            g_orig_set_uav(self, idx);
             return;
         }
-        g_orig_set_uav(self, idx);
-        return;
     }
-
-    /* Normal DJI-to-DJI aircraft switch */
-    g_orig_set_uav(self, idx);
+    /* Posted, not called: the pressed row is still on the stack. */
+    g_ew.post((sa_slot_t){ self, close }, self);
 }
 
 /* ---- Late installer thread (waits until libew_gls.so is dlopen'd) ------ */
+
+static void sa_resolve(void *ew)
+{
+#define SYM(field, name) (*(void **)(&g_ew.field) = dlsym(ew, name))
+    SYM(dismiss, "DuStatusMenuUavSwitchDataSource_DismissCurrentMenu");
+    SYM(refuse, "DuStatusMenuUavSwitchDataSource_DismissCurrentMenuWithFailure");
+    SYM(value_class, "__vmt_MxBindableMenuItemIndexedImageValue");
+    SYM(bitmap_class, "__vmt_ResourcesBitmap");
+    SYM(new_str, "EwNewStringAnsi");
+    SYM(share_str, "EwShareString");
+    SYM(new_obj, "EwNewObjectIndirect");
+    SYM(copy_tile, "MxBindableMenuItemData_CreateCopy");
+    SYM(post, "EwPostSignal");
+    SYM(set_bitmap, "MxBindableMenuItemIndexedImageValue_OnSetBitmap");
+    SYM(create_bmp, "EwCreateBitmap");
+    SYM(lock_bmp, "EwLockBitmap");
+    SYM(unlock_bmp, "EwUnlockBitmap");
+    SYM(auto_object, "EwGetAutoObject");
+    SYM(osd, "DuOSDgCommonStatus");
+    SYM(osd_class, "__vmt_DuOSDCommonStatus");
+    SYM(connected, "DuOSDCommonStatus_OnGetIsUavConnectedProp");
+    if (g_ew.auto_object && g_ew.osd && g_ew.osd_class && g_ew.connected)
+        SYM(motors, "DuOSDCommonStatus_OnGetIsMotorUpProp");
+#undef SYM
+    if (!g_ew.motors) sa_log("this UI does not tell whether an aircraft is armed");
+}
 
 static void *sa_worker(void *arg)
 {
@@ -483,28 +549,24 @@ static void *sa_worker(void *arg)
         g_orig_at      = (sa_at_fn)dlsym(ew, "DuStatusMenuUavSwitchItemMenuDataSource_At");
         g_orig_get_uav = (sa_get_uav_fn)dlsym(ew, "DuStatusMenuUavSwitchDataSource_OnGetToSetUavType");
         g_orig_set_uav = (sa_set_uav_fn)dlsym(ew, "DuStatusMenuUavSwitchDataSource_OnSetToSetUavType");
-        g_dismiss      = (sa_dismiss_fn)dlsym(ew, "DuStatusMenuUavSwitchDataSource_DismissCurrentMenu");
+        sa_resolve(ew);
 
-        if (!vmt || !g_orig_size || !g_orig_at || !g_orig_get_uav || !g_orig_set_uav) {
+        if (!vmt || !g_orig_size || !g_orig_at || !g_orig_get_uav || !g_orig_set_uav || !g_ew.dismiss || !g_ew.refuse ||
+            !g_ew.value_class || !g_ew.new_str || !g_ew.share_str || !g_ew.new_obj || !g_ew.copy_tile || !g_ew.post) {
             sa_log("missing symbols in libew_gls.so (vmt=%p size=%p at=%p get=%p set=%p)",
                    (void *)vmt, (void *)g_orig_size, (void *)g_orig_at,
                    (void *)g_orig_get_uav, (void *)g_orig_set_uav);
             return NULL;
         }
 
-        /* Dynamically resolve VMT slots, struct field offsets, and GOT slots from live
-         * libew_gls.so ELF metadata so this mod works across regional/future firmwares;
-         * verified 01.00.1600 constants serve as safe fallbacks. */
         int slot_size = sa_find_vmt_slot(vmt, 4, 40, (void *)g_orig_size);
         int slot_at   = sa_find_vmt_slot(vmt, 4, 40, (void *)g_orig_at);
         if (slot_size < 0) slot_size = SA_VMT_SLOT_SIZE;
         if (slot_at   < 0) slot_at   = SA_VMT_SLOT_AT;
 
-        const uint32_t *item_vmt = (const uint32_t *)dlsym(ew, "__vmt_MxBindableMenuItemData");
         sa_decode_field_offsets((const uint32_t *)g_orig_get_uav,
                                 (const uint32_t *)g_orig_set_uav,
-                                (const uint32_t *)g_orig_size,
-                                item_vmt);
+                                (const uint32_t *)g_orig_size);
 
         uint8_t *vmt_base = (uint8_t *)vmt;
         void **got_get = (void **)(vmt_base + SA_GOT_GET_DELTA);
@@ -537,14 +599,14 @@ static void *sa_worker(void *arg)
             return NULL;
         }
 
-        int ok = 1;
-        ok &= sa_patch_ptr(&vmt[slot_size], (void *)g_orig_size, (void *)hook_uav_size, "UavSwitch.Size");
-        ok &= sa_patch_ptr(&vmt[slot_at],   (void *)g_orig_at,   (void *)hook_uav_at,   "UavSwitch.At");
-        ok &= sa_patch_ptr(got_get, (void *)g_orig_get_uav, (void *)hook_get_uav, "UavSwitch.OnGetToSetUavType");
-        ok &= sa_patch_ptr(got_set, (void *)g_orig_set_uav, (void *)hook_set_uav, "UavSwitch.OnSetToSetUavType");
-        sa_log("Switch Aircraft 'Analog FPV' hook %s (vmt=%p slots=%d/%d off=0x%x/0x%x/0x%x sz=0x%zx)",
+        /* Size last: the list must not grow before the others know the extra rows. */
+        int ok = sa_patch_ptr(got_get, (void *)g_orig_get_uav, (void *)hook_get_uav, "UavSwitch.OnGetToSetUavType") &&
+                 sa_patch_ptr(got_set, (void *)g_orig_set_uav, (void *)hook_set_uav, "UavSwitch.OnSetToSetUavType") &&
+                 sa_patch_ptr(&vmt[slot_at],   (void *)g_orig_at,   (void *)hook_uav_at,   "UavSwitch.At") &&
+                 sa_patch_ptr(&vmt[slot_size], (void *)g_orig_size, (void *)hook_uav_size, "UavSwitch.Size");
+        sa_log("Switch Aircraft rows %s (vmt=%p slots=%d/%d off=0x%x/0x%x/0x%x)",
                ok ? "ACTIVE" : "PARTIAL", (void *)vmt, slot_size, slot_at,
-               g_off_cur_idx, g_off_lut_count, g_off_syncing, g_item_size);
+               g_off_cur_idx, g_off_lut_count, g_off_syncing);
         return NULL;
     }
     sa_log("timed out waiting for libew_gls.so");
@@ -572,7 +634,7 @@ static void sa_exit(void)
 
 static const odji_mod_t MOD = {
     .name          = "switch-aircraft",
-    .version       = "0.2.0",
+    .version       = "0.3.0",
     .api_version   = ODJI_MOD_API_VERSION,
     .init          = sa_init,
     .exit          = sa_exit,

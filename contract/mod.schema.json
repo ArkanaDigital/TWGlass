@@ -232,6 +232,10 @@
           "type": "string",
           "pattern": "^[^\\t\\r\\n|\\u0000]{1,24}$"
         },
+        "key": {
+          "description": "A shortcut on DJI's home view, also in flight. left_hold: the joystick held left opens this entry (a short press still opens the console). One entry of a mod at most (checked at runtime).",
+          "enum": ["left_hold"]
+        },
         "state": {
           "description": "A toggle's state file, <mod dir>/<file> in the run tree; runtime requires it exactly on toggles.",
           "type": "string",

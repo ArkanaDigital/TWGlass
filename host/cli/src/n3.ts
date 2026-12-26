@@ -6,10 +6,10 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import type { RootReply } from "../../core/src/blackbox.ts";
 import { device } from "../../core/src/contract.ts";
-import { sleep } from "../../core/src/device.ts";
-import { platform, rootTarget, targets } from "../../core/src/targets.ts";
+import { shOk, sleep } from "../../core/src/device.ts";
+import { platform, rootTarget, targets, type Platform } from "../../core/src/targets.ts";
 import * as A from "../../../mods/analog/web/n3analog.ts";
-import { AdbDevice, adbDevices, connectDevice } from "./adb.ts";
+import { AdbDevice, adbDevices, connectDevice, usbModel } from "./adb.ts";
 import { buildN3Analog, findNdk, ndkMissing } from "./build.ts";
 import { shows } from "./commands.ts";
 import { commands, DEV, ROOT, type Args, type Out } from "./registry.ts";
@@ -22,13 +22,22 @@ const say = (a: Args, out: Out) => (a.json ? () => {} : (s: string) => out(`  ${
 async function n3Device(a: Args): Promise<AdbDevice | null> {
   try {
     const want = flag(a, "serial") ?? process.env.ANDROID_SERIAL;
-    const devs = (await adbDevices()).filter((d) => d.state === "device" && (!want || d.serial === want));
+    const devs = (await adbDevices(want)).filter((d) => d.state === "device");
     if (devs.length !== 1) return null;
     const model = (await new AdbDevice(devs[0].serial).sh("getprop ro.product.device")).out;
     return platform(model) === "zv300" ? await connectDevice(devs[0].serial, { requireInstaller: false }) : null;
   } catch {
     return null;
   }
+}
+
+/** The N3 among the DJI devices on USB. With a Goggles 3 beside it, an install once sent its root commands there. */
+export function usbN3<T extends { productName?: string | null }>(dji: T[]): T {
+  if (!dji.length) throw new Error("no DJI device on USB (another program may hold it)");
+  const model = (x: T) => (Object.keys(targets) as Platform[]).find((m) => usbModel(x, m));
+  const n3 = dji.filter((x) => model(x) === "zv300" || (dji.length === 1 && !model(x)));
+  if (n3.length !== 1) throw new Error("cannot tell which DJI device on USB is the N3: leave only the Goggles N3 connected");
+  return n3[0];
 }
 
 /** The N3's root command channel (its log-export handler over USB), as `tg adb` opens it. */
@@ -38,9 +47,7 @@ async function openRoot(a: Args, out: Out) {
   });
   const { N3Root } = await import("../../core/src/usb.ts");
   const dji = (await new usbMod.WebUSB({ allowAllDevices: true }).getDevices()).filter((x) => x.vendorId === device.usb.vid);
-  const d = dji.find((x) => /goggle/i.test(x.productName ?? "")) ?? dji[0];
-  if (!d) throw new Error("no DJI device on USB (another program may hold it)");
-  return N3Root.open(d, rootTarget("zv300")!, { verify: false, log: say(a, out) });
+  return N3Root.open(usbN3(dji), rootTarget("zv300")!, { verify: false, log: say(a, out) });
 }
 
 async function withRoot<T>(a: Args, out: Out, f: (root: (c: string) => Promise<RootReply>) => Promise<T>): Promise<T> {
@@ -99,7 +106,7 @@ function describe(s: A.AnalogState): string {
   return [
     receiverSummary(s) + ", " + runtimeSummary(s),
     video.mode === "Analog"
-      ? `mode: analog ${video.channel ?? "?"}, ${video.label}, ${st.signal_db ?? "?"} dBm, ${st.fps ?? "?"} fps, antenna ${st.ant_active ?? "?"}`
+      ? `mode: analog ${video.channel ?? "?"}, ${video.label}, ${st.signal_db ?? "?"} dBm, ${st.fps ?? "?"} fps, antenna ${st.ant_active ?? "?"}, ${st.rx_mhz ?? "?"} MHz`
       : `mode: ${video.label}${video.mode === "DJI" && s.installed ? " (./tg config analog mode=Analog)" : ""}`,
     `boot start: ${bootSummary(s)}; GPS library ${s.gps}`,
   ].join("\n");
@@ -245,18 +252,13 @@ const n3: Record<string, N3Run> = {
     const bad = keys.filter((k) => !map[k]);
     if (!keys.length || bad.length) throw new Error(`usage: tg dev key <KEY>... (keys: ${Object.keys(map).join(", ")})${bad.length ? `; unknown: ${bad.join(", ")}` : ""}`);
     const hold = Number(flag(a, "hold") ?? 30) / 1000, gap = Number(flag(a, "gap") ?? 400);
-    await withRoot(a, out, async (root) => {
-      for (const k of keys) {
-        const { event: ev, code } = map[k];
-        let reply: RootReply = "busy";
-        for (let i = 0; i < 8 && reply === "busy"; i++) {
-          if (i) await sleep(300);
-          reply = await root(`cd /dev/input;sendevent ${ev} 1 ${code} 1;sendevent ${ev} 0 0 0;sleep ${hold};sendevent ${ev} 1 ${code} 0;sendevent ${ev} 0 0 0`);
-        }
-        if (reply === "busy") throw new Error(`${k}: the goggles' command channel stayed busy`);
-        await sleep(gap);
-      }
-    });
+    // Not through withRoot: its handler answers "busy" to a press that it has sent.
+    for (const k of keys) {
+      const node = `/dev/input/${map[k].event}`, code = map[k].code;
+      const ev = (v: number) => `sendevent ${node} 1 ${code} ${v} && sendevent ${node} 0 0 0`;
+      await shOk(dev, `${ev(1)} && sleep ${hold} && ${ev(0)}`);
+      await sleep(gap);
+    }
     const file = flag(a, "snap");
     if (file) writeFileSync(file, (await snap(dev)).jpeg);
     out(`pressed ${keys.join(" ")}${file ? `; ${file}` : ""}`, { ok: true, keys, file });

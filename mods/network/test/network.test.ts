@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import type { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -290,6 +291,14 @@ test("band: the network seen only outside the band is named with its channel; se
   assert.deepEqual(drive(e, "seen", "5low", "Home", res(["aa:bb:cc:dd:ee:01\t5745\t-60\t[ESS]\tHome", "aa:bb:cc:dd:ee:04\t5240\t-66\t[ESS]\tHome"])), ["rc=0"]);
   assert.deepEqual(drive(e, "seen", "5low", "Home", res(["aa:bb:cc:dd:ee:01\t5745\t-60\t[ESS]\tHome 2"])), ["rc=0"]);
   assert.deepEqual(drive(e, "seen", "5low", "Home", res([])), ["rc=0"]);
+});
+
+test("JOIN: a network that is not there, one whose router does not answer and one that refuses the password are told apart", () => {
+  const why = (state: string, band = "both") => drive(fakeRoot(), "why", band, "Home", state)[0];
+  for (const s of ["SCANNING", "DISCONNECTED", ""]) assert.match(why(s), /^rc=-1 "Home" was not found within 20 s/, s);
+  assert.match(why("SCANNING", "24"), /not found within 20 s: .* not on band=24/);
+  for (const s of ["AUTHENTICATING", "ASSOCIATING"]) assert.match(why(s, "24"), /^rc=-1 "Home" is there, but its router does not let the goggles in/, s);
+  for (const s of ["ASSOCIATED", "4WAY_HANDSHAKE", "GROUP_HANDSHAKE"]) assert.match(why(s), /^rc=-1 "Home" did not accept the password$/, s);
 });
 
 test("band: warnings for the O3's bands only", () => {
@@ -629,7 +638,7 @@ test("CLI: up join takes the configured network; an explicit mode overrides the 
   assert.equal(cli(e, "down").out.trim(), "down");
   const ap = fields(cli(e, "up", "hotspot").out);
   assert.equal(ap.mode, "hotspot");
-  assert.equal(ap.ssid, "tinkerglass", "the hotspot has its own name, not the joined network's");
+  assert.equal(ap.ssid, "twglass", "the hotspot has its own name, not the joined network's");
   cli(e, "down");
 });
 
@@ -1100,10 +1109,12 @@ test("CLI: down --holder releases only the holder up reported; a replacement lin
 
 test("CLI: a holder that exited but is not reaped (a zombie) is no holder", async () => {
   const e = fakeRoot({ conf: "mode=hotspot\n" });
-  // `network` without arguments exits at once; the shell becomes sleep, which never reaps it
-  const sh = spawn("/bin/sh", ["-c", `"${CLI}" 2>/dev/null & echo $!; exec sleep 10`]);
+  // `network` without arguments exits at once; it starts when the shell has become sleep, which never reaps it
+  const sh = spawn("/bin/sh", ["-c", `{ read go; exec "${CLI}" 2>/dev/null; } <&3 & echo $!; exec sleep 10`], { stdio: ["ignore", "pipe", "inherit", "pipe"] });
   try {
-    const zombie = Number(await new Promise<string>((ok) => sh.stdout.once("data", (d) => ok(String(d)))));
+    const zombie = Number(await new Promise<string>((ok) => sh.stdout!.once("data", (d) => ok(String(d)))));
+    await until("sleep", () => readFileSync(`/proc/${sh.pid}/comm`, "utf8").trim() === "sleep");
+    (sh.stdio[3] as Writable).end("\n");
     await until("zombie", () => existsSync(`/proc/${zombie}`) && !running(zombie));
     assert.equal(readFileSync(`/proc/${zombie}/comm`, "utf8").trim(), "network");
     writeFileSync(stateFile(e), `state=up\nlink=wifi\nmode=hotspot\npid=${zombie}\nstart=${startTime(zombie)}\ninterface=wlan0\naddress=192.168.4.1\nssid=x\nsince=1\n`);

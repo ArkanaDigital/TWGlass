@@ -6,8 +6,8 @@ Mods ask this one for a link instead of running radio code themselves.
 Two modes, `hotspot` and `join`, shown on the goggles and in the app as **Hotspot** and **Join**
 (settings, the CLI, the state file and `network up hotspot|join` use the lower-case values).
 
-- **hotspot** (the default): the goggles host a WPA2 hotspot `ap_ssid` (default `tinkerglass`, password `ap_psk`, default
-  `tinkerglass`) on 5 GHz channel 36 by default, or 2.4 GHz when **5 GHz hotspot** is off;
+- **hotspot** (the default): the goggles host a WPA2 hotspot `ap_ssid` (default `twglass`, password `ap_psk`, default
+  `twglass1`) on 5 GHz channel 36 by default, or 2.4 GHz when **5 GHz hotspot** is off;
   address `192.168.4.1/24`, DHCP 192.168.4.50 to .150 from
   dnsmasq. No gateway or DNS is handed out, so a PC keeps its own internet route.
 - **join**, Join: the goggles join the Wi-Fi network `ssid` (2.4 or 5 GHz, kept to `band`) with `psk`
@@ -35,8 +35,8 @@ the default.
 | `mode` | `hotspot` | which link the Network switch and a plain `network up` bring up: `hotspot` or `join`. It does not turn anything on or off: the switch does (below) |
 | `ssid` | empty | `join` only: the network to join, 1 to 32 bytes, no quotes, backslashes or control characters |
 | `psk` | empty | `join` only, a secret setting: empty (open) or 8 to 63 printable ASCII characters, same exclusions |
-| `ap_ssid` | `tinkerglass` | `hotspot` only: the hotspot's name, same rules as `ssid` |
-| `ap_psk` | `tinkerglass` | `hotspot` only: the hotspot's password, same rules as `psk`. Not secret: the goggles' Network page shows it, for typing it on a phone |
+| `ap_ssid` | `twglass` | `hotspot` only: the hotspot's name, same rules as `ssid` |
+| `ap_psk` | `twglass1` | `hotspot` only: the hotspot's password, same rules as `psk`. Not secret: the goggles' Network page shows it, for typing it on a phone |
 | `hotspot_5g` | on | `hotspot` only: turn off to use 2.4 GHz. A legacy `channel_5g=off` keeps 5 GHz off; a stored 5 GHz channel stays selected |
 | `channel` | `6` | 2.4 GHz hotspot channel, 1 to 13 |
 | `channel_5g` | `36` | 5 GHz hotspot channel: `36`, `40`, `44`, `48` |
@@ -214,7 +214,7 @@ that says why and what to do, until the next state change replaces it; the Netwo
 | join without a network name | Not connected | Set the network name and password in the web app |
 | another setting the program refuses | Check the settings | the program's reason |
 | DJI's Wi-Fi on | DJI's Wi-Fi is on | Turn the goggles' own Wi-Fi off first; nothing was touched |
-| the network not joined (wrong password, out of range, outside `band`) | Not connected | the program's reason |
+| the network not joined (not found, not let in by its router, wrong password, outside `band`) | Not connected | the program's reason |
 | anything else | Could not start | the program's reason |
 
 The link's `up` tells them apart by its return value (`NET_FAIL_*` in `src/net_internal.h`); the log keeps the
@@ -269,7 +269,9 @@ daemons, because `wifi_down()` stops every daemon recorded in the run directory 
 - Every bring-up command is killed by a stop (`tgd` kills the program 3 s after its SIGTERM); the
   rollback's commands are not.
 - wpa_supplicant does not scan by itself on this driver: the program asks for a scan every 6 s
-  until `wpa_state=COMPLETED`, at most 20 s ("wrong password or out of range" after that).
+  until `wpa_state=COMPLETED`, at most 20 s. The furthest state it saw gives the reason after that: never
+  associating, the network was not found; no further than that, its router does not let the goggles in (the
+  password is only asked for afterwards); a handshake that does not end, the password is wrong.
 - The DHCP "script" of udhcpc is this program itself (`udhcpc -s`): no shell script to ship, and
   the leased address is set by the same code as the hotspot's. udhcpc runs once (`-q`); the script
   must record the lease (`dhcp.lease` in the run directory) for bring-up to succeed. The holder

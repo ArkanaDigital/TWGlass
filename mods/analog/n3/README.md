@@ -24,6 +24,14 @@ The screenshots below are cropped host renders at native resolution with simulat
 - From video, **Back** selects Exit Analog. **Exit Analog** and **Search** over live video
   both require two presses of **OK** within five seconds. Search interrupts the picture.
   Keep the aircraft disarmed for bench checks. N3 does not provide reliable arming status.
+- Over HDZero the same bar has **Exit HDZero**, **Search** and HDZero's own bands and
+  channels. **Up** opens it on Band and **Back** on Exit HDZero. The console and the grid
+  belong to Analog.
+- DJI's **Switch Aircraft** menu has an **ANALOG** row, and an **HDZERO** row when HDZero is
+  installed. OK on one starts that receiver, and OK on an aircraft ends it. Both refuse while DJI
+  reports an aircraft in the air.
+- The goggles stay on while Analog or HDZero is open, with a signal or without. Switch them
+  off after flying.
 - Search opens the grid. It marks scan results in green. **Left / Right** move within
   a band and **Up / Down** select the nearest channel in the next band. The grid and bar
   skip frequencies outside the N3 tuner range. **OK** tunes and **Back** cancels.
@@ -39,11 +47,12 @@ The screenshots below are cropped host renders at native resolution with simulat
 | G3 feature | N3 behavior |
 | --- | --- |
 | Remember last mode | The current N3 power-on path resets the mode to DJI O4. System shows this as read-only. Boot auto-start loads the mod. The channel and previous preference remain saved. |
-| Bandwidth | 10 or 20 MHz for colour. B/W long range uses 10 MHz and retains the colour setting. |
+| Bandwidth | 10 or 20 MHz for colour with both antennas. 20 MHz is sharper and its colours are truer; 10 MHz reaches slightly further. One antenna and B/W long range use 10 MHz and retain the setting. |
 | Antennas | Auto, either N3 antenna, or both together. G3's four-way combination requires four inputs. |
-| Picture shape | 4:3, 16:9 and Native 2x. The N3 native scaler doubles NTSC pixels. PAL uses full height. |
+| Picture shape | 4:3, 16:9 and Native 2x, drawn with G3's scaler on the display's video layer. Native 2x doubles NTSC pixels. PAL uses full height. |
+| Color saturation | Starts at 100 % of the standard, as does the picture's detail. A saved 60 %, the earlier default, becomes 100 %. |
 | Picture preset | Custom retains manual filters. Sharp disables temporal filtering and line concealment. Rescue enables both. Auto uses the smoothed click rate with hysteresis. All three managed presets use automatic click filtering. |
-| Reception HUD and HUD size | Right, left or off, four sizes, layout, font, colour and preview. HUD changes send only the HUD settings. |
+| Reception HUD and HUD size | Right, left or off, four sizes, layout, font, colour and preview. HUD changes send only the HUD settings. Beside a 4:3 picture the card includes the goggles' battery. |
 | Click filter | Auto, single samples, median 3 or median 5. N3 processes demodulated samples. G3's phase impulse option needs earlier phase data. |
 | Channel filter | G3 filters the combined antenna signal before phase conversion. The N3 picture decoder receives samples after that stage. |
 | Steady black level and sync flywheel | The N3 decoder tracks levels and timing internally. It has no independent G3-compatible switches. |
