@@ -35,6 +35,8 @@
 #ifdef __ANDROID__
 #include <sys/system_properties.h>
 #endif
+#include <errno.h>
+#include <sys/wait.h>
 #ifdef __ARM_NEON
 #include <arm_neon.h>
 #endif
@@ -209,7 +211,8 @@ enum {
     AM_RES_SOUND_PREV = 7, /* live audio sample while scrolling pack/volume */
     AM_RES_EXIT_HDZERO= 8, /* stop the live stream without touching Analog settings */
     AM_RES_START_HDZERO=9, /* ask the installed receiver to start on its last channel */
-    AM_RES_HDZERO     = 10 /* pass ui->action to the running HDZero receiver */
+    AM_RES_HDZERO     = 10, /* pass ui->action to the running HDZero receiver */
+    AM_RES_MUSIC      = 11 /* open one of the Music program's screens */
 };
 
 typedef struct {
@@ -1031,7 +1034,8 @@ enum {
     /* System & Logs */
     R_CLEAN_LOGS, R_STATS, R_DIAG, R_SD_SAFE_INFO, R_ABOUT, R_QUICK, R_SIGNAL, R_FPS, R_TEMP,
     R_BANDWIDTH, R_PRESET, R_CLICK, R_HOLD, R_TEMPORAL,
-    R_OPEN_ANALOG, R_OPEN_HUD, R_OPEN_AUDIO, R_OPEN_DISPLAY, R_OPEN_WARNINGS, R_START_HDZERO
+    R_OPEN_ANALOG, R_OPEN_HUD, R_OPEN_AUDIO, R_OPEN_DISPLAY, R_OPEN_WARNINGS, R_START_HDZERO,
+    R_MUSIC_PLAYER, R_MUSIC_SONGS, R_MUSIC_FILMS
 };
 
 /* Row kinds:
@@ -1073,7 +1077,8 @@ static const int AM_CAT_ROWS[AM_CAT_COUNT][25] = {
     { R_THEME, R_NIGHT_STOCK, R_MENU_SIDE, R_HOME_BG, R_IDLE_BG, R_BRIGHT, -1 },
     { R_DJI_WARNS, R_HIDE_CAL, -1 },
     { R_QUICK, R_SIGNAL, R_FPS, R_TEMP, R_DVR_REC, R_MODE, -1 },
-    { R_OPEN_ANALOG, R_OPEN_HUD, R_OPEN_AUDIO, R_OPEN_DISPLAY, R_OPEN_WARNINGS, R_START_HDZERO, -1 },
+    { R_OPEN_ANALOG, R_OPEN_HUD, R_OPEN_AUDIO, R_OPEN_DISPLAY, R_OPEN_WARNINGS,
+      R_MUSIC_PLAYER, R_MUSIC_SONGS, R_MUSIC_FILMS, R_START_HDZERO, -1 },
     { R_STATS, R_DIAG, R_CLEAN_LOGS, -1 },
     { R_STARTUP, R_MENU_SIDE, R_THEME, R_SD_SAFE_INFO, R_ABOUT, -1 }
 };
@@ -1126,6 +1131,9 @@ static am_row_meta_t am_row_meta(int id, const am_settings_t *s, const am_status
     case R_OPEN_ANALOG: case R_OPEN_HUD: case R_OPEN_AUDIO: case R_OPEN_DISPLAY: case R_OPEN_WARNINGS:
         return (am_row_meta_t){ AM_CAT_NAMES[id - R_OPEN_ANALOG], AM_RK_ACTION, 0 };
     case R_START_HDZERO:  return (am_row_meta_t){ "HDZero FPV", AM_RK_ACTION, 0 };
+    case R_MUSIC_PLAYER:  return (am_row_meta_t){ "Music", AM_RK_ACTION, 0 };
+    case R_MUSIC_SONGS:   return (am_row_meta_t){ "Songs", AM_RK_ACTION, 0 };
+    case R_MUSIC_FILMS:   return (am_row_meta_t){ "Movies", AM_RK_ACTION, 0 };
     case R_SIGNAL:        return (am_row_meta_t){ "Signal", AM_RK_INFO, 0 };
     case R_TEMP:          return (am_row_meta_t){ "Chip temperature", AM_RK_INFO, 0 };
     case R_FPS:           return (am_row_meta_t){ "Frame rate", AM_RK_INFO, 0 };
@@ -2194,7 +2202,9 @@ static int am_draw_rows(uint32_t *fb, int stride, const am_theme_t *t, const am_
             static const char *const subtitle[] = {
                 "Band, picture and recording", "Signal display and placement",
                 "Volume, feedback and sound pack", "Theme, opacity and wallpapers",
-                "DJI tones and calibration notice", "540p60 Narrow, on the last channel"
+                "DJI tones and calibration notice",
+                "Edge player and USB-C sound", "MP3 files on card or USB drive",
+                "MP4 and MKV films on card or USB drive", "540p60 Narrow, on the last channel"
             };
             am_label(fb,stride,left,cy-17,m.label,3,label,sub.w-115);
             const char *hint = id == R_START_HDZERO && ui->confirm_until ?
@@ -3048,6 +3058,15 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
                 return AM_RES_NONE;
             case R_START_HDZERO:
                 return am_confirm(ui, id, now_ms) ? AM_RES_START_HDZERO : AM_RES_NONE;
+            case R_MUSIC_PLAYER:
+                snprintf(ui->action, sizeof ui->action, "show");
+                return AM_RES_MUSIC;
+            case R_MUSIC_SONGS:
+                snprintf(ui->action, sizeof ui->action, "songs");
+                return AM_RES_MUSIC;
+            case R_MUSIC_FILMS:
+                snprintf(ui->action, sizeof ui->action, "films");
+                return AM_RES_MUSIC;
             case R_MODE:
                 if (st->armed) {
                     ui->confirm_until = 0;
@@ -3664,6 +3683,44 @@ static void am_spawn_log_job(int do_clean)
     pthread_attr_destroy(&attr);
 }
 
+/* Starts /vendor/tw-music with one screen word, detached from dji_glasses and without the mods loader. */
+static void am_launch_music(const char *word)
+{
+    extern char **environ;
+    char *envp[128];
+    int en = 0;
+    for (char **e = environ; e && *e && en < 127; ++e) {
+        if (!strncmp(*e, "LD_PRELOAD=", 11) || !strncmp(*e, "ODJI_MODS_DIR=", 14) ||
+            !strncmp(*e, "ODJI_STATE_DIR=", 15)) continue;
+        envp[en++] = *e;
+    }
+    envp[en] = NULL;
+    const int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+    const pid_t pid = fork();
+    if (pid < 0) {
+        if (null >= 0) close(null);
+        am_log("music launch: fork failed: %s", strerror(errno));
+        return;
+    }
+    if (pid == 0) {
+        const pid_t inner = fork();
+        if (inner != 0) _exit(inner < 0 ? 1 : 0);
+        setsid();
+        if (null >= 0) {
+            dup2(null, 0);
+            dup2(null, 1);
+            dup2(null, 2);
+            if (null > 2) close(null);
+        }
+        for (int fd = 3; fd < 1024; ++fd) close(fd);
+        char *const argv[] = { "tw-music", (char *)word, NULL };
+        execve("/vendor/tw-music", argv, envp);
+        _exit(127);
+    }
+    if (null >= 0) close(null);
+    waitpid(pid, NULL, 0);
+}
+
 static void am_handle_result(int r)
 {
     /* A web start/stop can race the one-second status refresh. Never send
@@ -3685,6 +3742,13 @@ static void am_handle_result(int r)
     if (r == AM_RES_SOUND_PREV) {
         if (g_sound_preview && g_ui.preview_vol > 0)
             g_sound_preview(g_ui.preview_pack, g_ui.preview_vol, 1);
+        return;
+    }
+    if (r == AM_RES_MUSIC) {
+        const char *word = g_ui.action[0] ? g_ui.action : "show";
+        unlink(AM_FLAG_ON);
+        am_log("music -> %s", word);
+        am_launch_music(word);
         return;
     }
     if (g_ui.tick_kind && g_sound_tick && !(r == AM_RES_APPLY && g_ui.preview_vol > 0)) {
@@ -3921,23 +3985,158 @@ ODJI_MOD_API_EXPORT int odji_analog_menu_composite(uint32_t *fb, int stride)
     return odji_analog_menu_composite_rect(fb, stride, NULL, NULL, NULL, NULL);
 }
 
+static uint32_t *(*g_active_surface)(void);
+static int (*g_push_flip)(void (*)(uint32_t *, int, void *), void *);
+static int (*g_push_sync)(void (*)(void *), void *);
+static int (*g_pre_push_fresh)(void);
+static am_rect_t g_bk_rect;
+
+static int am_surf_index(const uint32_t *fb)
+{
+    for (int i = 0; i < g_nsurf; i++)
+        if ((uint32_t *)g_surf[i] == fb) return i;
+    return -1;
+}
+
+static int am_target_index(void)
+{
+    uint32_t *t = g_active_surface ? g_active_surface() : NULL;
+    int i = t ? am_surf_index(t) : -1;
+    if (i < 0 && g_nsurf > 0) i = 0;
+    return i;
+}
+
+static void am_bk_free_all(void)
+{
+    for (int i = 0; i < AM_MAX_SURF; i++) {
+        free(g_backup[i]);
+        g_backup[i] = NULL;
+        g_have[i] = 0;
+    }
+}
+
+static void am_bk_restore_one(int i, int clear)
+{
+    if (i < 0 || i >= g_nsurf || !g_have[i] || !g_backup[i] || !g_surf[i]) return;
+    if (!g_bk_rect.w || !g_bk_rect.h) { g_have[i] = 0; return; }
+    uint32_t *fb = (uint32_t *)g_surf[i];
+    for (int j = 0; j < g_bk_rect.h; j++)
+        memcpy(fb + (long)(g_bk_rect.y + j) * AM_FRAME_W + g_bk_rect.x,
+               g_backup[i] + (long)j * g_bk_rect.w, (size_t)g_bk_rect.w * 4u);
+    if (clear) g_have[i] = 0;
+}
+
+static void am_bk_restore_all(void)
+{
+    for (int i = 0; i < g_nsurf; i++) am_bk_restore_one(i, 1);
+}
+
+static void am_bk_prepare(const am_rect_t *p)
+{
+    if (g_bk_rect.x == p->x && g_bk_rect.y == p->y && g_bk_rect.w == p->w && g_bk_rect.h == p->h) return;
+    am_bk_restore_all();
+    am_bk_free_all();
+    g_bk_rect = *p;
+}
+
+static int am_bk_capture(int i)
+{
+    if (i < 0 || i >= g_nsurf || !g_surf[i] || !g_bk_rect.w || !g_bk_rect.h) return -1;
+    const size_t bytes = (size_t)g_bk_rect.w * (size_t)g_bk_rect.h * 4u;
+    if (!g_backup[i]) {
+        g_backup[i] = malloc(bytes);
+        if (!g_backup[i]) { g_have[i] = 0; return -1; }
+    }
+    uint32_t *fb = (uint32_t *)g_surf[i];
+    for (int j = 0; j < g_bk_rect.h; j++)
+        memcpy(g_backup[i] + (long)j * g_bk_rect.w,
+               fb + (long)(g_bk_rect.y + j) * AM_FRAME_W + g_bk_rect.x, (size_t)g_bk_rect.w * 4u);
+    g_have[i] = 1;
+    return 0;
+}
+
+static void am_paint_layer_to(uint32_t *fb)
+{
+    if (!fb || !g_canvas) return;
+    int y0 = g_layer_rect.y < 0 ? 0 : g_layer_rect.y;
+    int y1 = g_layer_rect.y + g_layer_rect.h;
+    if (y1 > AM_FRAME_H) y1 = AM_FRAME_H;
+    for (int py = y0; py < y1; py++) {
+        int rx0 = (int)g_row_x0[py], rx1 = (int)g_row_x1[py];
+        if (rx0 < rx1)
+            odji_analog_menu_blend(fb + (long)py * AM_FRAME_W + rx0,
+                                   g_canvas + (long)py * AM_FRAME_W + rx0, rx1 - rx0);
+    }
+}
+
+/* Repaint one stock surface with the current transparent menu layer. */
+static void am_paint_surface_locked(uint32_t *surf)
+{
+    if (!g_canvas || !surf) return;
+    am_layer_refresh();
+    am_rect_t p = g_layer_rect;
+    if (p.w <= 0 || p.h <= 0) return;
+    am_bk_prepare(&p);
+    int idx = am_surf_index(surf);
+    if (idx < 0) return;
+    if (g_have[idx]) am_bk_restore_one(idx, 0);
+    if (g_set.night_stock_ui)
+        am_night_tint_surface(surf, AM_FRAME_W, AM_FRAME_H);
+    if (!g_have[idx]) am_bk_capture(idx);
+    am_paint_layer_to(surf);
+}
+
 static void am_pre_push(void)
 {
     if (am_live_analog_active()) return;
-    if (g_set.night_stock_ui && g_nsurf > 0) {
-        for (int i = 0; i < g_nsurf; i++) {
-            am_night_tint_surface((uint32_t *)g_surf[i], AM_FRAME_W, AM_FRAME_H);
+    pthread_mutex_lock(&g_state_mtx);
+    if (g_on) {
+        int idx = am_target_index();
+        if (idx >= 0) am_paint_surface_locked((uint32_t *)g_surf[idx]);
+    } else {
+        int fresh = g_pre_push_fresh ? g_pre_push_fresh() : 1;
+        uint32_t *t = g_active_surface ? g_active_surface() : NULL;
+        int ti = t ? am_surf_index(t) : -1;
+        if (fresh) {
+            for (int i = 0; i < g_nsurf; i++) if (i != ti) am_bk_restore_one(i, 1);
+            if (ti >= 0) g_have[ti] = 0;
+        } else {
+            am_bk_restore_all();
         }
     }
-    am_blit();
+    pthread_mutex_unlock(&g_state_mtx);
+}
+
+static void am_pre_draw(uint32_t *surf)
+{
+    pthread_mutex_lock(&g_state_mtx);
+    int i = am_surf_index(surf);
+    if (i >= 0) am_bk_restore_one(i, 1);
+    pthread_mutex_unlock(&g_state_mtx);
+}
+
+static void am_flip_cb(uint32_t *dst, int is_back, void *unused)
+{
+    (void)is_back; (void)unused;
+    pthread_mutex_lock(&g_state_mtx);
+    if (g_on) am_paint_surface_locked(dst);
+    else am_bk_restore_all();
+    pthread_mutex_unlock(&g_state_mtx);
 }
 
 static int am_register_pre_push(void)
 {
     typedef void (*set_fn)(void (*)(void));
+    typedef void (*set_draw_fn)(void (*)(uint32_t *));
     set_fn set = (set_fn)dlsym(RTLD_DEFAULT, "odji_display_hook_set_pre_push");
     if (!set) return -1;
     set(am_pre_push);
+    set_draw_fn set_draw = (set_draw_fn)dlsym(RTLD_DEFAULT, "odji_display_hook_set_pre_draw");
+    if (set_draw) set_draw(am_pre_draw);
+    g_push_sync = (int (*)(void (*)(void *), void *))dlsym(RTLD_DEFAULT, "odji_display_hook_push_sync");
+    g_push_flip = (int (*)(void (*)(uint32_t *, int, void *), void *))dlsym(RTLD_DEFAULT, "odji_display_hook_push_flip");
+    g_active_surface = (uint32_t *(*)(void))dlsym(RTLD_DEFAULT, "odji_display_hook_get_active_surface");
+    g_pre_push_fresh = (int (*)(void))dlsym(RTLD_DEFAULT, "odji_display_hook_pre_push_fresh");
     g_repush = (int (*)(void))dlsym(RTLD_DEFAULT, "odji_display_hook_repush");
     g_sound_tick = (int (*)(int))dlsym(RTLD_DEFAULT, "odji_sounds_menu_tick");
     g_sound_preview = (int (*)(int, int, int))dlsym(RTLD_DEFAULT, "odji_sounds_preview");
@@ -3963,56 +4162,46 @@ static unsigned long g_paint_rev = 0;
 static void am_paint(int on, int was_on)
 {
     if (am_live_analog_active()) {
-        if (g_panel_valid) g_panel_valid = 0;
+        pthread_mutex_lock(&g_state_mtx);
+        am_bk_restore_all();
+        g_panel_valid = 0;
         g_paint_rev = 0;
+        g_layer_rev = 0;
+        pthread_mutex_unlock(&g_state_mtx);
         return;
     }
+    int push = 0;
     pthread_mutex_lock(&g_state_mtx);
-    am_rect_t p = am_effective_cascade_rect(&g_set, &g_ui, g_theme_count);
-    if (on && g_nsurf > 0) {
-        long now = am_now_ms();
-        if (g_panel_valid && !am_same_rect(&g_panel, &p)) {
-            am_restore_all(&g_panel);
-            g_panel_valid = 0;
-            g_paint_rev = 0;
+    if (on) {
+        am_layer_refresh();
+        g_panel = g_layer_rect;
+        g_panel_valid = g_layer_rect.w > 0 && g_layer_rect.h > 0;
+        if (g_paint_rev != g_menu_rev || !was_on) {
+            g_paint_rev = g_menu_rev;
+            g_last_render = am_now_ms();
+            push = 1;
         }
-        if (!g_panel_valid) {
-            g_panel = p;
-            g_panel_valid = 1;
-            g_paint_rev = 0;
-        }
-        am_capture_all(&g_panel);
-        unsigned long rev = g_menu_rev;
-        if (g_canvas && g_paint_rev != rev) {
-            for (int j = 0; j < g_panel.h; j++) {
-                uint32_t *row = g_canvas + (long)(g_panel.y + j) * AM_FRAME_W + g_panel.x;
-                if (g_have[0] && g_backup[0])
-                    memcpy(row, g_backup[0] + (long)j * g_panel.w, (size_t)g_panel.w * 4u);
-                else
-                    for (int i = 0; i < g_panel.w; i++) row[i] = 0xFF000000u;
-            }
-            am_draw(g_canvas, AM_FRAME_W, &g_theme, &g_set, &g_st, &g_ui, 0);
-            g_last_render = now;
-            g_paint_rev = rev;
-            g_layer_rev = 0;
-            am_blit();
-            if (g_repush) {
-                g_repush();
-                g_last_repush = now;
-            }
-        } else if (g_canvas && !g_pre_push_registered && now - g_last_render > 200) {
-            am_blit();
-            g_last_render = now;
-        }
-    } else if (!on && was_on) {
-        if (g_panel_valid) {
-            am_restore_all(&g_panel);
-            g_panel_valid = 0;
-        }
+    } else if (was_on) {
+        g_panel_valid = 0;
         g_paint_rev = 0;
-        if (g_repush) g_repush();
+        g_layer_rev = 0;
+        push = 1;
     }
     pthread_mutex_unlock(&g_state_mtx);
+    if (!push) return;
+    if (g_push_flip) {
+        g_push_flip(am_flip_cb, NULL);
+    } else {
+        pthread_mutex_lock(&g_state_mtx);
+        if (g_on) {
+            int idx = am_target_index();
+            if (idx >= 0) am_paint_surface_locked((uint32_t *)g_surf[idx]);
+        } else {
+            am_bk_restore_all();
+        }
+        pthread_mutex_unlock(&g_state_mtx);
+        if (g_repush) g_repush();
+    }
 }
 
 static void *am_worker(void *arg)
@@ -4162,7 +4351,7 @@ static void *am_worker(void *arg)
                     g_menu_rev++;
                     pthread_mutex_unlock(&g_state_mtx);
                     am_handle_result(r);
-                    if (r == AM_RES_CLOSE || r == AM_RES_APPLY_CLOSE ||
+                    if (r == AM_RES_CLOSE || r == AM_RES_APPLY_CLOSE || r == AM_RES_MUSIC ||
                         r == AM_RES_EXIT_HDZERO || r == AM_RES_START_HDZERO) {
                         on = g_on = 0;
                         break;

@@ -111,10 +111,17 @@ static int parse_number(const char *s) {
     return *end || v < 0 || v > 100 ? -1 : (int)v;
 }
 
+static int place(void) {
+    return is_set("position", "Left") ? PLACE_LEFT : is_set("position", "Right") ? PLACE_RIGHT : PLACE_BOTTOM;
+}
+
 static int obey(const char *word) {
     player_view p;
     player_look(&p);
-    if (!strcmp(word, "filmreq")) return N3_SCREEN_FILM;
+    if (!strcmp(word, "show")) return SCREEN_PLAYER;
+    else if (!strcmp(word, "songs")) return SCREEN_SONGS;
+    else if (!strcmp(word, "films")) return SCREEN_FILMS;
+    else if (!strcmp(word, "filmreq")) return N3_SCREEN_FILM;
     else if (!strcmp(word, "play")) player_play(!p.playing);
     else if (!strcmp(word, "pause")) player_play(0);
     else if (!strcmp(word, "resume")) player_play(1);
@@ -242,8 +249,10 @@ int main(int argc, char **argv) {
     log_open();
     tgc_cfg_get(TG_MUSIC_MOD, "volume", volume, sizeof volume);
     const char *folders[3] = { TG_MUSIC_FOLDER_SD, TG_MUSIC_FOLDER_INTERNAL, TG_MUSIC_DRIVE };
+    static const char *const films[] = { TG_MUSIC_FILMS_SD, TG_MUSIC_FILMS_INTERNAL, TG_MUSIC_DRIVE };
     drive_look();
     player_start(folders, 3, atoi(volume));
+    films_in(films, 3);
     say("started: %d songs", player_scan(is_set("shuffle", "true") || is_set("shuffle", "1") || is_set("shuffle", "on")));
     bt_on_key(on_key);
     bt_reconnect();
@@ -251,10 +260,7 @@ int main(int argc, char **argv) {
     /* A fresh start with "toggle" plays; a running one ends on "toggle". */
     char first[32];
     snprintf(first, sizeof first, "%s", !strcmp(word, "toggle") ? "play" : word);
-    int screen = -1;
-    if (strcmp(first, "show") && strcmp(first, "songs") && strcmp(first, "films") && strcmp(first, "phone") && strcmp(first, "pair"))
-        screen = obey(first);
-    else if (!strcmp(first, "show")) screen = -1;
+    int screen = obey(first);
     tell(1);
     while (!g_end) {
         if (screen == N3_SCREEN_FILM) {
@@ -277,7 +283,11 @@ int main(int argc, char **argv) {
             }
             continue;
         }
-        if (screen > SCREEN_NONE) { screen = -1; continue; }
+        if (screen > SCREEN_NONE) {
+            player_scan(is_set("shuffle", "true") || is_set("shuffle", "1") || is_set("shuffle", "on"));
+            screen = screen_show(screen, place(), turn);
+            continue;
+        }
         struct pollfd f[] = { { g_words, POLLIN, 0 }, { g_signals, POLLIN, 0 } };
         poll(f, 2, 200);
         screen = turn();

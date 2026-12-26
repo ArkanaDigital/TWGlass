@@ -438,8 +438,8 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, decoder
   // Music on the N3: the G3 mod's program, songs, films and drawing, with N3 sound and display.
   const music = join(root, "mods/music");
   const musicBin = join(tmp, "tw-music");
-  const musicSongs = ["song", "player", "usb", "drive", "parts", "film_play", "film_decoder",
-    "film_picture", "film_notes", "film_file", "subtitles", "film"];
+  const musicSongs = ["song", "player", "usb", "drive", "parts", "screen", "films", "film_play",
+    "film_decoder", "film_picture", "film_notes", "film_file", "subtitles", "film"];
   const musicSrc = [
     join(music, "n3/main_n3.c"), join(music, "n3/tgc.c"), join(music, "n3/bt_n3.c"),
     join(music, "n3/ui_n3.c"), join(music, "n3/phone_stub.c"), join(music, "n3/film_sound_n3.c"),
