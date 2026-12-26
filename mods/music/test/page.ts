@@ -52,8 +52,8 @@ export class Disk {
 }
 
 /** The page at `path`, opened from `base`. `net` stands between it and the goggles, on the way there and back: it may wait, or fail.
- *  The page's own waits are `hurry` times shorter. `disk`: null for a browser that keeps nothing. */
-export function openPage(path: string, base: string, net: (to: string, back: boolean) => Promise<void> = async () => {}, hurry = 1, disk: Disk | null = new Disk()) {
+ *  The page's own waits are `hurry` times shorter. `disk`: null for a browser that keeps nothing. `app`: opened from the home screen. */
+export function openPage(path: string, base: string, net: (to: string, back: boolean) => Promise<void> = async () => {}, hurry = 1, disk: Disk | null = new Disk(), app = false) {
   const all = new Map<string, ReturnType<typeof element>>(), timers = new Set<NodeJS.Timeout>();
   const $ = (id: string) => all.get(id) ?? all.set(id, element()).get(id)!;
   const keep = (t: NodeJS.Timeout) => { timers.add(t); return t.unref(); };       // a test that fails leaves its page open
@@ -62,7 +62,7 @@ export function openPage(path: string, base: string, net: (to: string, back: boo
   const html = readFileSync(path, "utf8");
   vm.runInNewContext(/<script>([^]*)<\/script>/.exec(html)![1]!, {
     document: { getElementById: $, documentElement: { dataset: { page: /data-page="(\w+)"/.exec(html)![1] } }, querySelectorAll: () => [], createElement: element, title: "" }, performance, AbortSignal, TextEncoder, encodeURIComponent, Blob,
-    navigator: { userAgent: "" }, matchMedia: () => ({ matches: false }), URL: { createObjectURL: (of: Blob) => String(of.type), revokeObjectURL() {} }, Image: element, location: { reload() { reloads++; } },
+    navigator: { userAgent: "" }, matchMedia: () => ({ matches: app }), URL: { createObjectURL: (of: Blob) => String(of.type), revokeObjectURL() {} }, Image: element, location: { reload() { reloads++; } },
     localStorage: disk?.local, indexedDB: disk?.indexedDB, IDBKeyRange: { bound: ([id]: [number]) => `[${id},` }, clearTimeout,
     setTimeout: (f: () => void, ms: number) => keep(setTimeout(f, ms / hurry)), setInterval: (f: () => void, ms: number) => keep(setInterval(f, ms / hurry)),
     fetch: async (to: string, init: RequestInit) => {

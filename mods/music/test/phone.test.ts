@@ -378,6 +378,20 @@ test("a phone keeps the page to open it without the goggles, and changes it for 
   }
 });
 
+test("where something else has the goggles' address, a browser shows that and not the kept page, and the app waits for the goggles", async () => {
+  const radio = createServer((s) => s.on("error", () => {}).once("data", () => s.end("HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<h1>Radio</h1>")));
+  await new Promise<void>((r) => radio.listen(0, "127.0.0.1", r));
+  try {
+    for (const app of [false, true]) {
+      const page = openPage(PAGE, `http://127.0.0.1:${(radio.address() as AddressInfo).port}/`, undefined, 20, undefined, app);
+      try {
+        await until(() => page.$("goggles-are").textContent === "Your goggles do not answer");
+        assert.equal(page.reloads, app ? 0 : 1);
+      } finally { page.close(); }
+    }
+  } finally { radio.close(); }
+});
+
 test("a page still open from an earlier run of the program has no say in this one's films", async () => {
   const runs = [await start(), await start()];
   try {

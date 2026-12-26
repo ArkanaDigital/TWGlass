@@ -376,16 +376,24 @@ function ended() {
   sleep(NEXT_MS).then(() => { if (coming === next) play(next); });
 }
 
-/** The phone has kept this page, so that it opens without the goggles too. They may have another one by now. */
+/**
+ * The phone has kept this page, so that it opens without the goggles too. They may have another one by now. And in another
+ * Wi-Fi something else may have their address, a radio's settings for one: a browser has to show that, the app has not.
+ */
+let leaving = false;
 function fresh(theirs) {
   const again = performance.getEntriesByType("navigation")[0]?.type === "reload";
-  if (theirs !== document.documentElement.dataset.page && !again && !film && !films.some((e) => e.file)) location.reload();
+  if (leaving || again || film || films.some((e) => e.file) || theirs === document.documentElement.dataset.page || (!theirs && app)) return;
+  leaving = true;
+  location.reload();
 }
 
 async function look1() {
   const id = film?.id;
   try {
-    const r = await fetch("now", { signal: AbortSignal.timeout?.(4000) }), got = await r.json();
+    const r = await fetch("now", { signal: AbortSignal.timeout?.(4000) });
+    if (!met && !/json/.test(r.headers.get("content-type"))) fresh();
+    const got = await r.json();
     if (film?.id !== id) return;                // another one was chosen meanwhile
     now = film && !id ? null : got;
     seen = performance.now();
@@ -670,9 +678,10 @@ $("place").addEventListener("change", () => {
 /* ---- the beginning ---------------------------------------------------------------------------------------------------------- */
 
 const apple = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const app = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
 $("dots").innerHTML = Array.from({ length: 9 }, (_, i) => `<circle cx="${97 + i * 14}" cy="65" r="4" style="animation-delay:${i * 90}ms"/>`).join("");
 $("slow").hidden = !apple;
-$("app").hidden = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
+$("app").hidden = app;
 $("app-how").textContent = apple ? "Tap Share, then Add to Home Screen. Do that before you add films: the app has its own shelf, and its own Format to choose in the photo picker." : "Open your browser's menu and tap Add to Home screen.";
 
 (async () => {
