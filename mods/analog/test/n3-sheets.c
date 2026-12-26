@@ -32,6 +32,11 @@ static int display(void *h, int plane, void *buf)
     return 0;
 }
 
+/* rand() takes other steps on another system */
+static uint32_t some = 1;
+static uint32_t chance(void) { some ^= some << 13; some ^= some >> 17; some ^= some << 5; return some; }
+static int any(int n) { return (int)(chance() % (uint32_t)n); }
+
 /* half clear, so that a second layer of it would be seen */
 static uint32_t lay(uint32_t below, uint32_t s) { return ((below >> 1) & 0x7f7f7f7fu) + ((s >> 1) & 0x7f7f7f7fu); }
 static void row(int which, uint32_t *line, int y)
@@ -51,7 +56,6 @@ static void check(void)
     }
 }
 
-static int any(int n) { return rand() % n; }
 
 static void part(uint32_t *a, uint32_t *b, int x, int y, int w, int h, uint32_t colour)
 {
@@ -65,7 +69,7 @@ static void dji(void)
     g_ew_begin_us = g_flip_us = g_switch_us = 0;                /* how long it waits: n3-display-hold.c */
     dh_ew_begin(px[back]);
     assert(g_last_buf != &frames[back] && !memcmp(px[back], own[back], sizeof own[back]));
-    part(px[back], own[back], x, y, 1 + any(W - x), 1 + any(H - y), (uint32_t)rand());
+    part(px[back], own[back], x, y, 1 + any(W - x), 1 + any(H - y), chance());
     dh_ew_end(1);
     memcpy(memory[back], px[back], sizeof px[back]);            /* its own write-back comes before its push */
     assert(!duss_hal_display_push_frame(frames, 0, &frames[back]));
@@ -75,7 +79,7 @@ static void picture(uint32_t *dst, int back, void *unused)
 {
     (void)back; (void)unused;
     const int i = dst == px[1];
-    part(px[i], own[i], 0, 100, W, 700, (uint32_t)rand());
+    part(px[i], own[i], 0, 100, W, 700, chance());
 }
 
 static void both(void *colour)
@@ -93,10 +97,12 @@ static void sheet(int which)
     memset(changed, 0, sizeof changed);
     if (!s->row || !any(4)) {
         const int x = any(W - 1), y = any(H - 1), film = !any(4);
+        const odji_sheet_t was = *s;
         *s = (odji_sheet_t){ film ? 0 : x, film ? 0 : y, film ? W : 1 + any(W - x), film ? H : 1 + any(H - y), which ? music : menu };
-        for (int i = 0; i < H; i++) shade[which][i] = (uint32_t)rand();
+        for (int i = 0; i < H; i++) shade[which][i] = chance();
+        memset(changed, !memcmp(&was, s, sizeof was), sizeof changed);      /* in another place all of it is new anyway */
     } else {
-        for (int i = s->y; i < s->y + s->h; i++) if (!any(3)) { shade[which][i] = (uint32_t)rand(); changed[i] = 1; }
+        for (int i = s->y; i < s->y + s->h; i++) if (!any(3)) { shade[which][i] = chance(); changed[i] = 1; }
     }
     assert(!odji_display_hook_sheet(which, s, changed));
 }
@@ -107,7 +113,7 @@ int main(void)
     for (int i = 0; i < 2; i++) {
         frames[i].mem = px[i];
         g_buf_map[i] = (dh_buf_map_t){ &frames[i], px[i], i };
-        for (int k = 0; k < N; k++) px[i][k] = own[i][k] = (uint32_t)rand();
+        for (int k = 0; k < N; k++) px[i][k] = own[i][k] = chance();
         memcpy(memory[i], px[i], sizeof px[i]);
     }
     g_buf_map_cnt = 2;
@@ -115,7 +121,7 @@ int main(void)
     int pushes = 0;
     for (int n = 0; n < 240; n++) {
         const int what = any(8);
-        uint32_t colour = (uint32_t)rand();
+        uint32_t colour = chance();
         const int was = shown;
         if (what < 3) dji();
         else if (what < 5) sheet(any(ODJI_SHEETS));
