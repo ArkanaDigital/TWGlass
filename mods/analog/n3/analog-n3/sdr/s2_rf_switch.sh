@@ -323,9 +323,10 @@ cmd_setup() {
     # Stage all 12 stock images into volatile Sparrow2 RAM.
     # DJI hardlinks /vendor/modem_firmware/sparrow2/*.img to whichever aircraft the user
     # last selected (O4 Lite, O4 Pro, Avata 2, O3, Neo, etc.), each with different ap/cp/l1c
-    # layouts; some of them fail the OMC slot check at 0x88c. Always stage our verified
-    # za530_lite set for volatile Analog RX when present; reverting to digital still boots
-    # the user's active aircraft from /vendor/modem_firmware/sparrow2/ untouched.
+    # layouts; the linked wa020 fails the OMC slot check at 0x88c. Always stage our verified
+    # za530_lite set for volatile Analog RX when present, including its calibration files so
+    # the CP hook matches the CP firmware (mixing /cali from another set loops USB reads);
+    # reverting to digital still boots the user's active aircraft untouched.
     MODEM_DIR="/vendor/modem_firmware/sparrow2"
     MODEM_SET="$MODEM_DIR"
     if [ -f "$MODEM_DIR/za530_lite/ap.img" ] && \
@@ -338,11 +339,11 @@ cmd_setup() {
     for spec in \
         "modem-pub_key:$MODEM_DIR/bootarea.img" \
         "modem-sparrow-scp:$MODEM_SET/scp.img" \
-        "modem-sparrow-info:/cali/sdr/nvram/share_info.bin" \
+        "modem-sparrow-info:$MODEM_SET/share_info.bin" \
         "modem-sparrow-amt:/cali/sdr/nvram/amt.bin" \
         "modem-sparrow-pwr:$MODEM_SET/pwr.bin" \
-        "modem-sparrow-cpnvram:/cali/sdr/nvram/cp_nvram.bin" \
-        "modem-sparrow-rfnvram:/cali/sdr/nvram/rf_nvram.bin" \
+        "modem-sparrow-cpnvram:$MODEM_SET/cp_nvram.bin" \
+        "modem-sparrow-rfnvram:$MODEM_SET/rf_nvram.bin" \
         "modem-sparrow-ipc:$MODEM_SET/ipc.bin" \
         "modem-sparrow-dsp:$MODEM_SET/dsp.img" \
         "modem-sparrow-l1c:$MODEM_SET/l1c.img" \
