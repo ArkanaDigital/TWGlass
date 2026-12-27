@@ -67,6 +67,7 @@ export interface AnalogStatus {
 
 export interface AnalogState {
   installState: "installed" | "different" | "missing" | "unknown";
+  previousHDZero: boolean;
   installed: boolean;
   permanent: boolean;
   gps: "stock" | "patched" | "unknown";
@@ -416,6 +417,12 @@ function parseStatus(text: string): AnalogStatus {
   return out;
 }
 
+async function vendorFilesAbsent(dev: AnalogDevice, entries: AnalogEntry[]) {
+  const empty = await dev.sh(`test -x ${shq(cfg.vendorDir)} && ` +
+    entries.map((e) => `test ! -e ${shq(e.remote)} && test ! -L ${shq(e.remote)}`).join(" && "));
+  return empty.code === 0;
+}
+
 export async function inspectAnalog(dev: AnalogDevice, manifest: AnalogManifest, gate: GpsGate = defaultGate()): Promise<AnalogState> {
   const { abi, firmware } = await checkModel(dev);
   const check = manifest.entries.filter((e) => e.role !== "theme");
@@ -440,25 +447,32 @@ export async function inspectAnalog(dev: AnalogDevice, manifest: AnalogManifest,
   const verified = firmware === profile.firmware && abi === profile.analog.decoder.abi && gps !== "unknown";
   const installed = verified && vendorOk && (gps !== "patched" || bootOk);
   let installState: AnalogState["installState"] = installed ? "installed" : "unknown";
+  let previousHDZero = false;
   if (!installed && vendor.length && verified) {
     const runtime = [...vendor, ...boot];
     const required = gps === "patched" ? runtime : vendor;
     const shared = vendor.some((e) => hashes.get(e.remote) === e.sha256);
-    // The earlier macOS Analog 9.2.0 build shares no vendor binaries with Linux CI.
-    // Recognize only the complete known build, including both boot files and radio
-    // helpers. The digest covers sorted "remote sha256" lines, no trailing newline.
-    const legacy = !shared && gps === "patched" && check.every(e => hashes.has(e.remote)) &&
-      await sha256Hex(new TextEncoder().encode(check.map(e => `${e.remote} ${hashes.get(e.remote)}`).sort().join("\n"))) === cfg.legacyAnalog920Sha256;
-    if (legacy || (shared && required.every((e) => hashes.has(e.remote)))) {
+    if (shared && required.every((e) => hashes.has(e.remote))) {
       installState = "different";
+    } else if (gps === "patched" && hashes.size) {
+      // macOS builds can share no vendor binaries with Linux CI. Match the entire
+      // known set, including boot and radio helpers. Newer vendor paths must be absent.
+      const lines = [...hashes].map(([path, hash]) => `${path} ${hash}`).sort().join("\n");
+      const digest = await sha256Hex(new TextEncoder().encode(lines));
+      if (digest === cfg.legacyAnalog920Sha256 || digest === cfg.legacyHDZero920Sha256) {
+        const missing = check.filter(e => !hashes.has(e.remote));
+        if (!missing.length || (missing.every(e => e.role === "vendor") && await vendorFilesAbsent(dev, missing))) {
+          installState = "different";
+          previousHDZero = digest === cfg.legacyHDZero920Sha256;
+        }
+      }
     } else if (gps === "stock" && !running && !switching && !runtime.some(e => hashes.has(e.remote))) {
-      const empty = await dev.sh(`test -x ${shq(cfg.vendorDir)} && ` +
-        runtime.map((e) => `test ! -e ${shq(e.remote)} && test ! -L ${shq(e.remote)}`).join(" && "));
-      if (empty.code === 0) installState = "missing";
+      if (await vendorFilesAbsent(dev, runtime)) installState = "missing";
     }
   }
   return {
     installState,
+    previousHDZero,
     installed,
     permanent: installed && bootOk && gps === "patched",
     gps,

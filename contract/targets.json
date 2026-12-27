@@ -74,6 +74,7 @@
         "bundle": "bundle/n3-analog",
         "manifest": "bundle/n3-analog/manifest.json",
         "legacyAnalog920Sha256": "effaf61ca671ee5950ae237be4491ee106686ec7c28cfe4cd104aa5c4df033a6",
+        "legacyHDZero920Sha256": "eac9fef6fe61273858ad92cee4ee1c0f2a7fa74daaf5ca773c1af67fc91f32c7",
         "vendorDir": "/vendor",
         "stateDir": "/data/local/tmp/odji",
         "sharedDir": "/data/local/tmp/o",

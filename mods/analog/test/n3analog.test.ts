@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -319,22 +319,36 @@ test("N3 Analog permanent install rejects an unexpected gps.default.so and leave
   assert.equal(existsSync(join(fake.dir, cfg.stageDir.slice(1))), false);
 });
 
-test("N3 recognizes the complete earlier Analog build across toolchains, never a partial or mixed set", async () => {
+for (const hd of [false, true]) test(`N3 recognizes the complete macOS ${hd ? "HDZero" : "Analog"} build across toolchains`, async () => {
   const fake = makeFake();
   const gate = { stock: "unused", patched: md5Hex(readFileSync(join(fake.dir, cfg.gps.slice(1)))) };
   const manifest = testManifest();
-  const previous = cfg.legacyAnalog920Sha256;
+  const key = hd ? "legacyHDZero920Sha256" : "legacyAnalog920Sha256";
+  const previous = cfg[key];
   try {
     mkdirSync(join(fake.dir, cfg.stateDir.slice(1)), { recursive: true });
+    const extra = entry("vendor", "tw-music", "music");
+    if (hd) manifest.entries.push(extra);
     const entries = manifest.entries.filter(e => e.role !== "theme");
     for (const e of entries) writeFileSync(join(fake.dir, e.remote.slice(1)), e.data);
-    cfg.legacyAnalog920Sha256 = sha256(Buffer.from(entries.map(e => `${e.remote} ${e.sha256}`).sort().join("\n")));
+    cfg[key] = sha256(Buffer.from(entries.map(e => `${e.remote} ${e.sha256}`).sort().join("\n")));
+    if (!hd) manifest.entries.push(extra); // Music first shipped after this Analog build.
     for (const e of entries) if (e.role === "vendor") e.sha256 = "f".repeat(64);
     manifest.entries.reverse();
     const state = await inspectAnalog(fake, manifest, gate);
     assert.equal(state.installState, "different");
+    assert.equal(state.previousHDZero, hd);
     assert.equal(state.installed, false);
     assert.equal((await inspectAnalog(fake, manifest)).installState, "unknown");
+    if (!hd) {
+      const file = join(fake.dir, extra.remote.slice(1));
+      writeFileSync(file, "unknown");
+      assert.equal((await inspectAnalog(fake, manifest, gate)).installState, "unknown");
+      rmSync(file);
+      symlinkSync("missing", file);
+      assert.equal((await inspectAnalog(fake, manifest, gate)).installState, "unknown");
+      rmSync(file);
+    }
     for (const e of entries) {
       const file = join(fake.dir, e.remote.slice(1));
       writeFileSync(file, "unrecognized");
@@ -346,7 +360,7 @@ test("N3 recognizes the complete earlier Analog build across toolchains, never a
     assert.deepEqual(fake.pushes, []);
     assert.deepEqual(fake.rootCommands, []);
   } finally {
-    cfg.legacyAnalog920Sha256 = previous;
+    cfg[key] = previous;
     rmSync(fake.dir, { recursive: true, force: true });
   }
 });

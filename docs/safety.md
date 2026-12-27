@@ -593,6 +593,15 @@ read-only check on N3 reported an update available for both web profiles.
 The running receiver was Analog only, in DJI mode. This check did not
 install a receiver or test a transmitter.
 
+**2026-12-27, receiver identification only.** On one N3 with firmware
+01.00.0900, all 25 non-theme files matched the permanent macOS Analog +
+HDZero 9.2.0 bundle. None of its 19 vendor binaries matched either Linux
+web manifest. A read-only check against both manifests recognized the exact
+build as an update candidate. A simulated WebUSB session kept HDZero
+selected for the update and blocked an incomplete set. Recognition of the
+older 19-file Analog build with the expanded manifest was host-tested only.
+No update or radio switch was tested on the goggles in this check.
+
 The optional HDZero receiver includes its CPU decoder in the N3 receiver
 executable. Its installer file list matches Analog. On **Left → Mods →
 HDZero FPV**, two **OK** presses confirm a disarmed bench session. The
