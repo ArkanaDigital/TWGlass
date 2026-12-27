@@ -10,7 +10,7 @@ import { shOk, sleep } from "../../core/src/device.ts";
 import { platform, rootTarget, targets } from "../../core/src/targets.ts";
 import * as A from "../../../mods/analog/web/n3analog.ts";
 import { AdbDevice, adbDevices, connectDevice, usbN3 } from "./adb.ts";
-import { buildN3Analog, findNdk, ndkMissing } from "./build.ts";
+import { buildN3Analog, buildN3HDZero, findNdk, ndkMissing } from "./build.ts";
 import { shows } from "./commands.ts";
 import { commands, DEV, ROOT, type Args, type Out } from "./registry.ts";
 
@@ -48,27 +48,53 @@ async function withRoot<T>(a: Args, out: Out, f: (root: (c: string) => Promise<R
   try { return await f((c) => h.run(c)); } finally { await h.close(); }
 }
 
-/** --bundle=<dir> (a built N3 bundle), else the working tree built into out/n3-analog. */
-function bundle(a: Args, out: Out) {
+const HDZERO_DIR = join(ROOT, "out/n3/hdzero-receiver");
+
+function manifestIn(dir: string): A.AnalogManifest | undefined {
+  const path = join(dir, "manifest.json");
+  return existsSync(path) ? A.validateAnalogManifest(JSON.parse(readFileSync(path, "utf8"))) : undefined;
+}
+
+/** The Analog + HDZero bundle file if it was built once; the plain Analog bundle has no HDZero row. */
+function hdZeroManifest(): A.AnalogManifest | undefined {
+  return manifestIn(HDZERO_DIR);
+}
+
+/** What `status`, `doctor` and `boot` judge by: the installed manifest, preferring Analog + HDZero
+ * when that bundle is on the goggles. */
+async function activeManifest(dev: AdbDevice): Promise<A.AnalogManifest> {
+  const hd = hdZeroManifest();
+  if (hd && (await A.inspectAnalog(dev, hd)).installed) return hd;
+  for (const dir of [join(ROOT, "out/n3-analog"), join(ROOT, "host/web/static/bundle/n3-analog")]) {
+    const m = manifestIn(dir);
+    if (m) return m;
+  }
+  throw new Error("no N3 bundle built yet: run ./tg install (or ./tg web --build) once");
+}
+
+/** --bundle=<dir> (a built N3 bundle), else the working tree built into out/n3-analog, or into
+ * out/n3/hdzero-receiver when the goggles already run the Analog + HDZero bundle (like the web page). */
+async function bundle(a: Args, out: Out, dev?: AdbDevice) {
   let dir = flag(a, "bundle");
   if (!dir) {
     const ndk = findNdk();
     if (!ndk) throw new Error(ndkMissing());
-    dir = join(ROOT, "out/n3-analog");
-    const m = buildN3Analog(ROOT, ndk, dir);
-    say(a, out)(`built N3 Analog ${m.version} (${m.entries.length} files)`);
+    const standardDir = join(ROOT, "out/n3-analog");
+    const m = buildN3Analog(ROOT, ndk, standardDir);
+    const hd = dev ? hdZeroManifest() : undefined;
+    if (dev && hd && (await A.inspectAnalog(dev, hd)).installed) {
+      await buildN3HDZero(ROOT, true);
+      const hm = hdZeroManifest()!;
+      dir = HDZERO_DIR;
+      say(a, out)(`built N3 Analog + HDZero ${hm.version} (${hm.entries.length} files)`);
+    } else {
+      dir = standardDir;
+      say(a, out)(`built N3 Analog ${m.version} (${m.entries.length} files)`);
+    }
   }
   if (!existsSync(join(dir, "manifest.json"))) throw new Error(`${dir} is not an N3 bundle (no manifest.json)`);
   const manifest = A.validateAnalogManifest(JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")));
   return { manifest, fetchBytes: async (e: A.AnalogEntry) => new Uint8Array(readFileSync(join(dir!, e.path))) };
-}
-
-/** What `status` and `doctor` judge by. The manifest only names the files to hash, so the last build will do. */
-function builtManifest(): A.AnalogManifest {
-  for (const dir of [join(ROOT, "out/n3-analog"), join(ROOT, "host/web/static/bundle/n3-analog")])
-    if (existsSync(join(dir, "manifest.json")))
-      return A.validateAnalogManifest(JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")));
-  throw new Error("no N3 bundle built yet: run ./tg install (or ./tg web --build) once");
 }
 
 function receiverSummary(s: A.AnalogState): string {
@@ -106,7 +132,7 @@ function describe(s: A.AnalogState): string {
 }
 
 async function install(a: Args, out: Out, dev: AdbDevice, want: "keep" | "permanent") {
-  const b = bundle(a, out);
+  const b = await bundle(a, out, dev);
   const mode = want === "keep" ? A.installMode(await A.inspectAnalog(dev, b.manifest)) : want;
   const r = await withRoot(a, out, (root) => A.installAnalog(dev, b.manifest, {
     mode, root, fetchBytes: b.fetchBytes, log: (p) => say(a, out)(`${p.step}/${p.total} ${p.detail}`),
@@ -158,14 +184,15 @@ const pushed: N3Run = async (a, out, dev) => {
 
 const n3: Record<string, N3Run> = {
   status: async (_a, out, dev) => {
-    const s = await A.inspectAnalog(dev, builtManifest());
+    const s = await A.inspectAnalog(dev, await activeManifest(dev));
     out(describe(s), { ok: true, model: "zv300", ...s });
     return 0;
   },
   install: pushed,
   [`${DEV}push`]: pushed,
   uninstall: async (a, out, dev) => {
-    await withRoot(a, out, (root) => A.removeAnalog(dev, builtManifest(), { root, log: (p) => say(a, out)(`${p.step}/${p.total} ${p.detail}`) }));
+    const m = await activeManifest(dev);
+    await withRoot(a, out, (root) => A.removeAnalog(dev, m, { root, log: (p) => say(a, out)(`${p.step}/${p.total} ${p.detail}`) }));
     out("N3 Analog receiver removed", { ok: true });
     return 0;
   },
@@ -187,7 +214,7 @@ const n3: Record<string, N3Run> = {
       out("boot start off: the kill switch is set, the receiver stays installed", { ok: true, boot: "off" });
       return 0;
     }
-    if (!(await A.inspectAnalog(dev, builtManifest())).permanent) await install(a, out, dev, "permanent");
+    if (!(await A.inspectAnalog(dev, await activeManifest(dev))).permanent) await install(a, out, dev, "permanent");
     await A.setKillSwitch(dev, false);
     out("boot start on: the receiver starts with the goggles from the next power-on (./tg boot off undoes it)", { ok: true, boot: "on" });
     return 0;
@@ -217,7 +244,7 @@ const n3: Record<string, N3Run> = {
     return 0;
   },
   doctor: async (_a, out, dev) => {
-    const m = builtManifest(), s = await A.inspectAnalog(dev, m);
+    const m = await activeManifest(dev), s = await A.inspectAnalog(dev, m);
     const checks: [boolean, string][] = [
       [true, `${targets.zv300.name}, firmware ${targets.zv300.firmware}`],   // inspectAnalog refuses any other
       [s.installed, receiverSummary(s)],
