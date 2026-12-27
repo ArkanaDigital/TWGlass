@@ -438,7 +438,7 @@ static void set_n3_source(int h264) {
         close(fd);
         if (n > 0) have[n] = 0;
     }
-    if (have[0] == value[0] && have[1] == '\n' || have[0] == value[0] && have[1] == 0) return;
+    if (have[0] == value[0] && (have[1] == '\n' || have[1] == 0)) return;
     pid_t pid = fork();
     if (pid == 0) {
         int dn = open("/dev/null", O_RDWR);
