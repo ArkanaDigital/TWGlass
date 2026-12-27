@@ -321,15 +321,14 @@ cmd_setup() {
     lk_send_cmd "mb 0x6110bcc9 0x57" >/dev/null
 
     # Stage all 12 stock images into volatile Sparrow2 RAM.
-    # On Goggles 3, DJI hardlinks /vendor/modem_firmware/sparrow2/*.img to whichever
-    # aircraft the user last selected (O4 Lite, O4 Pro, Avata 2, O3, Neo, etc.), each
-    # with different ap/cp/l1c layouts. Always stage our verified za530_lite set for
-    # volatile Analog RX when present; reverting to digital still boots the user's
-    # active aircraft from /vendor/modem_firmware/sparrow2/ untouched.
+    # DJI hardlinks /vendor/modem_firmware/sparrow2/*.img to whichever aircraft the user
+    # last selected (O4 Lite, O4 Pro, Avata 2, O3, Neo, etc.), each with different ap/cp/l1c
+    # layouts; some of them fail the OMC slot check at 0x88c. Always stage our verified
+    # za530_lite set for volatile Analog RX when present; reverting to digital still boots
+    # the user's active aircraft from /vendor/modem_firmware/sparrow2/ untouched.
     MODEM_DIR="/vendor/modem_firmware/sparrow2"
     MODEM_SET="$MODEM_DIR"
-    if [ "$prod" = "e3t_zv902" ] && \
-       [ -f "$MODEM_DIR/za530_lite/ap.img" ] && \
+    if [ -f "$MODEM_DIR/za530_lite/ap.img" ] && \
        [ -f "$MODEM_DIR/za530_lite/l1c.img" ] && \
        [ -f "$MODEM_DIR/za530_lite/cp.img" ]; then
         MODEM_SET="$MODEM_DIR/za530_lite"
