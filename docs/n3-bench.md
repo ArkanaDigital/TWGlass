@@ -87,7 +87,19 @@ the failed trace and investigate it before repeating the complete run.
   link loss, automatic fallback, mixed builds within a run or changes in the recorded
   setup, standard, channel, active antenna, bandwidth, recording state or sensor.
 - Mean, p95 and maximum latency, temperature, input power and decode time must not
-  increase. Minimum, p05 and mean reported FPS must not decrease. No rounding or
-  tolerance is applied. Sampling can miss short transients. Repeat the pair in reverse
-  acquisition order, keeping the baseline file first in the command. Investigate any
-  failures before changing defaults.
+  increase, and minimum, p05 and mean reported FPS must not decrease, by more than the
+  tolerance below. It is the same for both comparisons and part of the JSON report.
+  Sampling can miss short transients. Repeat the pair in reverse acquisition order,
+  keeping the baseline file first in the command. Investigate any failures before
+  changing defaults.
+
+| Metric | Tolerance | Why |
+| --- | ---: | --- |
+| `latencyMs` | 1 ms | one picture of a 1,000 fps recording |
+| `temperatureC` | 2 °C | whole degrees, and the room is never quite the same |
+| `watts` | 0.3 W | meter resolution and load of the goggles' other programs |
+| `decodeUs` | 400 µs | three short runs of one build differed by 45 µs in the mean and 250 µs in the maximum (N3, 29 December 2026) |
+| `fps` | 1 | reported in whole pictures |
+
+Without it a run fails against a second run of the same build. A change that costs more
+than this is a decision to take with the numbers in hand, not a reason to widen the table.
