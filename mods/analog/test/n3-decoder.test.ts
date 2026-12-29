@@ -66,7 +66,9 @@ for (const pal of [false, true]) {
 }
 
 test("N3 MRC lowers phase noise compared to two live lanes and resets on each lane change", t => {
-  const out = join(dir, "diversity");
+  const work = tmpDir("tw-n3-diversity-");
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const out = join(work, "diversity");
   ccSanitized(out, "mods/analog/test/n3-diversity.c", ["-std=gnu11", "-O3"],
     ["mods/analog/view/mrc4.c", "mods/analog/view/iqlp.c", "-lm"]);
   t.diagnostic(execFileSync(out, { encoding: "utf8", timeout: 5000 }).trim());
@@ -208,6 +210,7 @@ test("install, verify, decode and remove in an isolated shell without a receiver
   verifyPattern(await decoder.install(binary), true);
   assert.equal(uploads, 2);
   verifyPattern(await decoder.decode("phase8", pattern(false)), false);
+  verifyPattern(await decoder.decode("iq8x4", fourInputs(true)), true);
   await decoder.remove();
   assert.deepEqual(readdirSync(dir), ["decoder"]);
   collision = true;
