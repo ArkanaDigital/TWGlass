@@ -1210,8 +1210,8 @@ and a simulated presenter. The updated decoder still needs an N3 test.
 [bench controls](../mods/analog/n3/README.md#bench-controls-and-picture-settings),
 adaptive Auto/Rescue gain and display scheduling have host tests. A four-lane
 synthetic recording exercises the standalone I/Q path only. The internal receiver
-stays on single or dual reception unless **All four (bench)** is selected, the only
-mode with new radio code (its bench results are below, 2026-12-29). Clock, cooling
+runs new radio code only with **All four (bench)**, since 2026-12-30 the default of a
+new installation (its bench results are below, 2026-12-29). Clock, cooling
 and boot stay as they were. Search and spectrum interrupt video. Use only on
 the bench with the aircraft off, as arming and temperature reports can be missing.
 
@@ -1505,9 +1505,10 @@ picture on A7 at 20 MHz, −53 to −69 dBm, from a USB transmitter on the same 
 
 Not tried: the share of each antenna, camera-to-eye delay, heat, power, DVR, Screen Cast,
 an O4 link or HDZero afterwards. This N3 reported no chip temperature.
-Missing thermal telemetry requires an external probe. Do not promote this to
-a default until the [matched A/B tests](n3-bench.md), including DVR and
-Screen Cast, and an on-device check of stock return and HDZero pass.
+Missing thermal telemetry requires an external probe: without it the switch back to dual
+on a hot chip cannot act. Since 2026-12-30 this is the default of a new installation, on the
+owner's decision and ahead of the [matched A/B tests](n3-bench.md), which are still to be done,
+with Screen Cast. An installed receiver keeps its antenna setting, and **Both combined** goes back.
 
 **Four-tab console update (2026-12-17).** The owner subsequently reported a live analog picture
 on the preceding N3 build. The [new menu, filters and rendering changes](../mods/analog/n3/README.md)

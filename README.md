@@ -35,8 +35,8 @@ recording, or a 10.24 or 15.36 MS/s [analog-n3](https://github.com/TamairNV/anal
 These tests run without installing OpenN3Display. Leave the aircraft off for these checks.
 
 [All four (bench)](mods/analog/n3/README.md#internal-four-antenna-receiver) requests
-four internal N3 antennas with combining on the radio. Select it explicitly with
-the aircraft off. Signal contribution, camera-to-eye latency and temperature
+four internal N3 antennas with combining on the radio. A new installation starts
+with it, an installed one keeps its antenna setting. Keep the aircraft off. Signal contribution, camera-to-eye latency and temperature
 still need [measurement on N3 hardware](docs/n3-bench.md).
 
 **Include HDZero with Analog FPV** adds the [standalone N3 bench receiver](mods/hdzero/README.md#n3-live-receiver-bench-test)
