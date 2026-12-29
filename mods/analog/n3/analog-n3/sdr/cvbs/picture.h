@@ -29,7 +29,8 @@ static inline void n3_picture(cvbs_cfg_t *c, int preset, float clicks, int *resc
     // noise, without adding a pass over the picture or delaying a field.
     if (*rescue && c->cm_t3 > 0) {
         float onset = 0.5f * c->cm_t3;
-        float end = c->cm_t5 > c->cm_t3 ? (float)c->cm_t5 : (float)c->cm_t3;
+        // At 20 MHz both medians begin at one rate, which would leave no room for a transition.
+        float end = c->cm_t5 > c->cm_t3 ? (float)c->cm_t5 : c->cm_t3 * (10.0f / 3);
         float mix = (clicks * 10000.0f - onset) / (end - onset);
         if (mix > 0) {
             if (mix > 1) mix = 1;
