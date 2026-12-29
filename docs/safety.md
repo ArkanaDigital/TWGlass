@@ -1210,8 +1210,9 @@ and a simulated presenter. The updated decoder still needs an N3 test.
 [bench controls](../mods/analog/n3/README.md#bench-controls-and-picture-settings),
 adaptive Auto/Rescue gain and display scheduling have host tests. A four-lane
 synthetic recording exercises the standalone I/Q path only. The internal receiver
-continues to expose single or dual reception. No new radio firmware, clock, cooling
-or boot changes are involved. Search and spectrum interrupt video. Use only on
+stays on single or dual reception unless **All four (bench)** is selected, the only
+mode with new radio code (its bench results are below, 2026-12-29). Clock, cooling
+and boot stay as they were. Search and spectrum interrupt video. Use only on
 the bench with the aircraft off, as arming and temperature reports can be missing.
 
 The earlier hardware results below cover earlier builds. Before field use, repeat
@@ -1476,7 +1477,7 @@ local NDK/ARM GCC build.
   (`R1`/`NO SIG` visible without a VTX); a live picture and key-driven submenu/HUD-preview
   interaction still need a transmitter and physical button test.
 
-**Internal four-antenna receiver (2026-12-29, host tests only).** The optional
+**Internal four-antenna receiver (2026-12-29, one bench session).** The optional
 [All four bench mode](../mods/analog/n3/README.md#internal-four-antenna-receiver)
 uses the pinned TinkerGlass receiver for N3 build 29024. The radio runs new
 volatile receiver code while selected. Switching interrupts video and O4.
@@ -1488,6 +1489,22 @@ Mocked transport tests exercise CP-only acceptance, the four power reports,
 sample and sequence continuity, timeout, retune and teardown. Synthetic
 PAL and NTSC test the FM bridge and decoder. Neither measures camera-to-eye
 delay, real RF diversity, heat or power. A hot reading disables the new path.
+
+One N3 (`01.00.0900`, last aircraft DJI Neo 2, switched off) received a moving test
+picture on A7 at 20 MHz, −53 to −69 dBm, from a USB transmitter on the same desk:
+
+- **Start and return.** 11 of 11 starts were live after 4.8 to 5.2 s. A channel change took
+  0.1 to 0.3 s. DJI had its radio back 2.6 to 2.8 s after it was asked for, 10 of 10 times.
+- **Picture.** Five runs of 18 to 48 s: 60 fps, 7.0 to 7.2 ms mean decode, no lost samples.
+- **Stop.** `./tg stop` during reception, and 0.3 s into a start, waited for the return:
+  no lock left, DJI's radio on USB (`2ca3:1020`) and its service running.
+- **Lost samples.** The receiver program was paused for 0.3 to 0.5 s, four times. It bridged
+  three of the losses. The other one stopped the stream, which was live again within 0.2 s.
+- **Fallback.** Manual gain brought the legacy receiver, with its first picture after 9.7 s
+  and `four_reason=manual gain`.
+
+Not tried: the share of each antenna, camera-to-eye delay, heat, power, DVR, Screen Cast,
+an O4 link or HDZero afterwards. This N3 reported no chip temperature.
 Missing thermal telemetry requires an external probe. Do not promote this to
 a default until the [matched A/B tests](n3-bench.md), including DVR and
 Screen Cast, and an on-device check of stock return and HDZero pass.
