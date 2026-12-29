@@ -32,6 +32,9 @@ typedef long long          s64;
 typedef unsigned long      size_t;
 #define NULL ((void *)0)
 
+#ifdef N3_FOUR
+#include "n3_four.h"
+#endif
 #include "cvbs/cvbs.h"
 #include "cvbs/picture.h"
 #include "dvr_mjpeg.h"
@@ -1215,6 +1218,7 @@ static const char *ant_chain_name(u32 idx)
     case 2u: return "RX0";
     case 3u: return "RX1";
     case 4u: return "DUAL2+3";
+    case 9u: return "FOUR";
     default: return "ANT2";
     }
 }
@@ -1353,7 +1357,7 @@ static void draw_osd_640(u32 *dst, int cvbs_ok, const char *band_lbl, u32 ch_num
         p = buf_str(p, "ANALOG ");
         p = buf_str(p, band_lbl); p = buf_u64(p, ch_num);
         p = buf_str(p, " "); p = buf_u64(p, freq_mhz);
-        if (g_finetune_nf != 0) {
+        if (ant_sel != 9u && g_finetune_nf != 0) {
             p = buf_str(p, g_finetune_nf > 0 ? "+" : "");
             p = buf_s64(p, g_finetune_nf);
         }
@@ -1361,6 +1365,8 @@ static void draw_osd_640(u32 *dst, int cvbs_ok, const char *band_lbl, u32 ch_num
         p = buf_s64(p, sig_db); p = buf_str(p, "dBm ");
         if (ant_sel == 0u) {
             p = buf_str(p, "AUTO:"); p = buf_str(p, ant_chain_name(g_auto_ant_idx));
+        } else if (ant_sel == 9u) {
+            p = buf_str(p, "MRC:4");
         } else if (ant_sel >= 5u) {
             p = buf_str(p, "MRC:2+3");
         } else {
@@ -1370,7 +1376,7 @@ static void draw_osd_640(u32 *dst, int cvbs_ok, const char *band_lbl, u32 ch_num
         if (cvbs_ok) {
             const cvbs_stats_t *st = cvbs_stats(g_cv);
             p = buf_str(p, st->std == CVBS_PAL ? "PAL " : "NTSC ");
-            p = buf_str(p, g_video_mode == 1 ? "FAST " : st->color ? "CLR " : "BW ");
+            p = buf_str(p, ant_sel != 9u && g_video_mode == 1 ? "FAST " : st->color ? "CLR " : "BW ");
             {
                 static const char *const dtag[4] = { "BOB ", "ELA ", "WVE ", "ADP " };
                 u32 dm = (u32)__atomic_load_n(&g_deinterlace, __ATOMIC_RELAXED);
@@ -1378,7 +1384,7 @@ static void draw_osd_640(u32 *dst, int cvbs_ok, const char *band_lbl, u32 ch_num
             }
             if (g_live_fps > 0u) { p = buf_u64(p, g_live_fps); p = buf_str(p, "FPS"); }
         } else {
-            if (g_video_mode == 1) p = buf_str(p, "FAST ");
+            if (ant_sel != 9u && g_video_mode == 1) p = buf_str(p, "FAST ");
             if (g_live_fps > 0u) { p = buf_u64(p, g_live_fps); p = buf_str(p, "FPS | "); }
             p = buf_str(p, "NO SIGNAL | UP QUICK BAR");
         }
@@ -1733,10 +1739,15 @@ static volatile u32   g_bb_ch             = 5u;
 /* Live decoder numbers for analog.status (the menu's LIVE STATS and ANTENNA rows), set once per perf window. */
 static volatile u32 g_st_dec_us = 0u, g_st_conc_pct = 0u, g_st_fp16 = 0u, g_st_chain = 0u, g_st_dual_fb = 0u;
 static volatile u32 g_st_valid = 0u;
+#ifdef N3_FOUR
+static u32 g_four_live, g_four_fallback, g_four_hot;
+static s32 g_four_gain;
+static int four_owned; /* main thread only, includes startup and teardown */
+#endif
 
 static void write_analog_status_now(int link, s32 signal_db, u32 frames, u32 uptime_s)
 {
-    char buf[640], *p = buf;
+    char buf[1024], *p = buf;
     s32 tc = read_soc_temp_c();
     int rf_hk = __atomic_load_n(&g_rf_hooked, __ATOMIC_RELAXED);
     p = buf_str(p, "link=");      p = buf_u64(p, (u64)(link ? 1 : 0)); p = buf_str(p, "\n");
@@ -1773,12 +1784,26 @@ static void write_analog_status_now(int link, s32 signal_db, u32 frames, u32 upt
     p = buf_str(p, "tuned_band="); p = buf_u64(p, __atomic_load_n(&g_bb_band, __ATOMIC_RELAXED)); p = buf_str(p, "\n");
     p = buf_str(p, "tuned_ch=");   p = buf_u64(p, __atomic_load_n(&g_bb_ch, __ATOMIC_RELAXED));   p = buf_str(p, "\n");
     p = buf_str(p, "version=" ANALG3N_VERSION "\n");
+#ifdef N3_FOUR
+    __atomic_store_n(&g_four_hot, tc >= N3_HOT_C, __ATOMIC_RELEASE);
+    const unsigned mask = __atomic_load_n(&g_four_live, __ATOMIC_ACQUIRE) ? n3_four_mask() : 0;
+    p = buf_str(p, "four_capable=1\nfour_mask="); p = buf_u64(p, mask);
+    p = buf_str(p, "\nfour_gaps="); p = buf_u64(p, n3_four_gaps());
+    p = buf_str(p, "\nfour_fallback="); p = buf_u64(p, __atomic_load_n(&g_four_fallback, __ATOMIC_ACQUIRE));
+    p = buf_str(p, "\n");
+#endif
     if (__atomic_load_n(&g_st_valid, __ATOMIC_RELAXED)) {
         p = buf_str(p, "fps=");        p = buf_u64(p, (u64)g_live_fps);                                        p = buf_str(p, "\n");
         p = buf_str(p, "dec_us=");     p = buf_u64(p, (u64)__atomic_load_n(&g_st_dec_us, __ATOMIC_RELAXED));   p = buf_str(p, "\n");
         p = buf_str(p, "conc_pct=");   p = buf_u64(p, (u64)__atomic_load_n(&g_st_conc_pct, __ATOMIC_RELAXED)); p = buf_str(p, "\n");
         p = buf_str(p, "fp16=");       p = buf_u64(p, (u64)__atomic_load_n(&g_st_fp16, __ATOMIC_RELAXED));    p = buf_str(p, "\n");
-        p = buf_str(p, "ant_active="); p = buf_str(p, ant_chain_name(__atomic_load_n(&g_st_chain, __ATOMIC_RELAXED))); p = buf_str(p, "\n");
+        u32 chain = __atomic_load_n(&g_st_chain, __ATOMIC_RELAXED);
+#ifdef N3_FOUR
+        if (chain != 9u || mask == 15u)
+#endif
+        {
+            p = buf_str(p, "ant_active="); p = buf_str(p, ant_chain_name(chain)); p = buf_str(p, "\n");
+        }
         p = buf_str(p, "dual_fallback="); p = buf_u64(p, (u64)__atomic_load_n(&g_st_dual_fb, __ATOMIC_RELAXED)); p = buf_str(p, "\n");
         p = buf_str(p, __atomic_load_n(&g_bb_wide, __ATOMIC_RELAXED) ? "rx_mhz=20\n" : "rx_mhz=10\n");
     }
@@ -2713,6 +2738,12 @@ static void load_analog_conf(u32 *band, u32 *ch, u32 *freq, u32 *ant)
             }
         } else if (starts_with(line, "antenna=")) {
             int v = parse_dec(line + 8);
+#ifdef N3_FOUR
+            if (streq(line + 8, "9")) {
+                __atomic_store_n(&g_cp_want, 1u, __ATOMIC_RELEASE);
+                *ant = 9u;
+            } else
+#endif
             if (v == 5) {   /* saved menu "DUAL": DUAL 2+3 needs the CP (M7 cannot keep up) */
                 __atomic_store_n(&g_cp_want, 1u, __ATOMIC_RELEASE);
                 *ant = 5u;
@@ -3031,7 +3062,7 @@ static u32 bb_hole_scan(const u8 *src, u32 n, u64 wr, u32 pa[4], u32 pb[4])
 
 /* Arrival times of the stream: (write position after a push, CLOCK_MONOTONIC us), single writer (the stream
  * thread). The decode worker looks up when the samples that closed a field arrived ([perf] arr2buf_us). */
-#define BB_PT_N 128u
+#define BB_PT_N 512u  /* keep >64 ms even at 2016 samples per CP piece */
 static volatile u64 g_pt_wr[BB_PT_N], g_pt_us[BB_PT_N];
 static volatile u32 g_pt_i;
 
@@ -3048,7 +3079,7 @@ static u64 bb_arrival_us(u64 pos)
     return t;
 }
 
-static void bb_ring_push(const u8 *src, u32 n)
+static void bb_ring_samples(const u8 *src, u32 n, int detect_holes, u64 arrival_us)
 {
     if (n == 0u) return;
 #ifdef N3_HDZERO_IQP
@@ -3063,8 +3094,8 @@ static void bb_ring_push(const u8 *src, u32 n)
         g_dump_len += k;
     }
     u32 hpa[4], hpb[4];
-    const u32 hnp = g_gapfill ? bb_hole_scan(src, n, wr, hpa, hpb) : 0u;
-    if (!g_gapfill) __atomic_store_n(&g_bb_hole_open, 0ULL, __ATOMIC_RELEASE);   /* set-gapfill 0 mid-hole */
+    const u32 hnp = detect_holes ? bb_hole_scan(src, n, wr, hpa, hpb) : 0u;
+    if (!detect_holes) __atomic_store_n(&g_bb_hole_open, 0ULL, __ATOMIC_RELEASE);   /* set-gapfill 0 mid-hole */
     u32 off = (u32)(wr & (u64)BB_RING_MASK);
     u32 first = BB_RING_SZ - off;
     if (first > n) first = n;
@@ -3090,7 +3121,7 @@ static void bb_ring_push(const u8 *src, u32 n)
     __atomic_store_n(&g_bb_wr, nwr, __ATOMIC_RELEASE);
     {
         const u32 pi = g_pt_i;
-        g_pt_us[pi & (BB_PT_N - 1u)] = now_us();
+        g_pt_us[pi & (BB_PT_N - 1u)] = arrival_us ? arrival_us : now_us();
         g_pt_wr[pi & (BB_PT_N - 1u)] = nwr;
         __atomic_store_n(&g_pt_i, pi + 1u, __ATOMIC_RELEASE);
     }
@@ -3103,6 +3134,12 @@ static void bb_ring_push(const u8 *src, u32 n)
         futex_wake(&g_bb_wake_seq, 1u);
     }
 }
+
+static void bb_ring_push(const u8 *src, u32 n)
+{
+    bb_ring_samples(src, n, g_gapfill, 0);
+}
+
 
 static void bb_signal_epoch(int reset_demod)
 {
@@ -4136,6 +4173,14 @@ static void demod_ensure_config(u32 vmode, int reset_demod, u32 ant_sel)
 #define LINK_DBM (-88)   /* a signal: 8 dB above the noise at 20 MHz, 11 dB at 10 MHz */
 static s32 compute_rssi_dbm(u32 pk_iq)
 {
+#ifdef N3_FOUR
+    if (__atomic_load_n(&g_four_live, __ATOMIC_ACQUIRE)) {
+        /* Upstream scan.c estimate with a 2047 full-scale peak (66 dB).
+         * It is a composite estimate, not a calibrated per-antenna level. */
+        s32 db = approx_20log10(pk_iq + 1u) - 96 - __atomic_load_n(&g_four_gain, __ATOMIC_RELAXED);
+        return db < -115 ? -115 : db > -20 ? -20 : db;
+    }
+#endif
     s32 gain_atten_db = (g_rf_gain_idx >= 13) ? -5 : ((12 - g_rf_gain_idx) * 2);
     /* 17: with the front amplifier on, the noise of a 10 MHz channel would read -82 instead of about -99 dBm. */
     if (g_n3_0900) gain_atten_db += __atomic_load_n(&g_ch0_atten_db, __ATOMIC_RELAXED) - 17;
@@ -4256,6 +4301,13 @@ static void demod_worker_main(void)
         (void)cur_chain;
 
         if (cur_epoch != seen_epoch || cur_vmode != last_vmode || do_reset) {
+            if (do_reset) {
+                /* Never attribute fields from the old backend to the new one. */
+                p_fields = p_steps = p_late = p_conc = p_arr_n = 0u;
+                for (int i = 0; i < 8; i++) p_err[i] = 0u;
+                p_dec_us = p_ren_us = p_arr_us = p_q_us = 0ULL;
+                __atomic_store_n(&g_st_valid, 0u, __ATOMIC_RELEASE);
+            }
             /* new stream epoch (retune, antenna, mode): positions before it are another signal */
             seen_epoch = cur_epoch;
             last_vmode = cur_vmode;
@@ -5017,6 +5069,107 @@ static void dvr_worker_main(void)
 #endif
 
 /* ---- Main entry point ---- */
+#ifdef N3_FOUR
+/* The API owns USB until close joins its reader. Never pass its handle to
+ * legacy commands. Serialize radio restarts with the existing switch script. */
+static void four_unlock(void)
+{
+    sys_unlink(N3_RF_LOCK "/pid");
+    sc6(SYS_unlinkat, (u64)AT_FDCWD, (u64)N3_RF_LOCK, 0x200 /* AT_REMOVEDIR */, 0, 0, 0);
+}
+
+static int four_lock(void)
+{
+    if (sys_mkdir(N3_RF_LOCK, 0755) < 0) return -1;
+    char pid[32];
+    char *end = buf_u64(pid, sc6(172 /* getpid */, 0, 0, 0, 0, 0, 0));
+    *end++ = '\n';
+    int fd = (int)sys_open(N3_RF_LOCK "/pid", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int ok = fd >= 0 && sys_write(fd, pid, end - pid) == end - pid;
+    if (fd >= 0) sys_close(fd);
+    if (!ok) four_unlock();
+    return ok ? 0 : -1;
+}
+
+static void four_samples(const unsigned char *src, unsigned n, unsigned peak, int gain, unsigned long long arrival_us)
+{
+    /* A new library reader thread is started on every tune. Budget the
+     * whole reader, including FIR and FM, like the other TWGlass workers. */
+    static _Thread_local struct rt_budget reader;
+    if (!reader.prio) rt_budget_init(&reader, 3);
+    else if (arrival_us >= reader.last_chk + 50000ULL) rt_budget_tick(&reader);
+    __atomic_store_n(&g_bb_pk_iq, peak, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_four_gain, gain, __ATOMIC_RELAXED);
+    /* The IQ header reports gaps. Legacy FM hole markers can be valid video. */
+    bb_ring_samples(src, n, 0, arrival_us);
+}
+
+static void four_pause(int show_static)
+{
+    sys_unlink(N3_RF_LOCK "/live");
+    __atomic_store_n(&g_four_live, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_bb_nolink, show_static, __ATOMIC_RELEASE);
+    pipe_drain();
+    __atomic_store_n(&g_st_valid, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_rf_hooked, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_bb_ant, 0u, __ATOMIC_RELAXED);
+}
+
+static int four_leave(int show_static)
+{
+    if (!four_owned) return 0;
+    four_pause(show_static);
+    int rc = n3_four_close();
+    four_unlock();
+    four_owned = 0;
+    __atomic_store_n(&g_bb_cp, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_bb_wide, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_bb_chain, 0u, __ATOMIC_RELAXED);
+    return rc;
+}
+
+static int four_start(int *fd, u32 mhz, int wide)
+{
+    /* Hold the lock until stock is restored, including on startup failure.
+     * A live marker lets status readers distinguish streaming from switching. */
+    if (!four_owned && four_lock() < 0) return -1;
+    four_pause(1);
+    int rc;
+    if (four_owned) {
+        rc = n3_four_retune(mhz, wide);
+    } else {
+        close_sparrow2_bulk10(*fd); /* discard pending epoch and clear CP/DSP state */
+        *fd = -1;
+        g_seize_on = g_seize_stub = g_slot2 = g_usb_2k_framing = 0;
+        g_dual_fallback = 0;
+        four_owned = 1;
+        rc = n3_four_open(mhz, wide, four_samples);
+    }
+    return rc;
+}
+
+static void four_publish(u32 mhz, u32 band, u32 ch, int wide)
+{
+    __atomic_store_n(&g_bb_freq, mhz, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_bb_band, band, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_bb_ch, ch, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_bb_ant, 9u, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_bb_chain, 9u, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_bb_cp, 1u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_bb_wide, wide, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_bb_dsp, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_bb_vmode, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_rf_hooked, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_four_live, 1u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_bb_nolink, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_bb_tx_diag, 0u, __ATOMIC_RELAXED);
+    bb_signal_epoch(1);
+    bb_resume_worker();
+    int live = (int)sys_open(N3_RF_LOCK "/live", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (live >= 0) sys_close(live);
+}
+#endif
+
 int c_main(int argc, char **argv)
 {
     /* DJI's kernel asks the busiest real-time thread of an overloaded core for a stack dump with signal 37. Its own
@@ -5118,6 +5271,10 @@ int c_main(int argc, char **argv)
     write_analog_status(0, cur_dbm, 0u, 0u);
     g_pipe_t_start = t_start;
     int pipe_pending_reset = 0;
+#ifdef N3_FOUR
+    u32 four_mhz = 0;
+    int four_wide = 0;
+#endif
     u64 last_recov_us = 0ULL;
     u32 recov_fast_tries = 0u;
     u32 dead_streak = 0u; /* stream failures since the last good epoch (radio alive but not streaming) */
@@ -5197,6 +5354,14 @@ int c_main(int argc, char **argv)
                         while (*nl && *nl != '\n' && *nl != '\r') nl++;
                         char saved = *nl;
                         *nl = 0;
+#ifdef N3_FOUR
+                        /* Avoid a settings-induced receiver restart during an active clip. */
+                        if (four_owned && (g_dvr_want || g_dvr_recording) &&
+                            (starts_with(line, "set-gain ") || starts_with(line, "set-finetune ") ||
+                             starts_with(line, "set-vmode ") || starts_with(line, "set-rxbw ") ||
+                             starts_with(line, "set-cp ") || starts_with(line, "set-mode analog")))
+                            goto next_command;
+#endif
 #ifdef N3_HDZERO_IQP
                         if (streq(line, "hdzero-live") || streq(line, "hdzero-continuous") || streq(line, "hdzero-start")) {
                             if (cur_mode == 0 && fd < 0 && line == cbuf && saved && !nl[1])
@@ -5230,6 +5395,14 @@ int c_main(int argc, char **argv)
                             /* Untunable channel (mhz_to_nf == 0): keep the previous one */
                             if (!g_nf_override && !mhz_to_nf(cur_freq)) { cur_band = old_band; cur_ch = old_ch; cur_freq = old_freq; }
                             PUBLISH_TUNED_CH();  /* status/menu reflect the requested channel even during recovery */
+#ifdef N3_FOUR
+                            /* Process the whole command batch before choosing the USB owner. */
+                            if (four_owned || (cur_ant == 9u && !__atomic_load_n(&g_four_fallback, __ATOMIC_ACQUIRE))) {
+                                if (!cur_mode) sys_unlink(PATH_ANALOG_ON);
+                                cur_mode = 1;
+                                goto next_command;
+                            }
+#endif
                             if (g_seize_on && cur_mode == 1 && fd >= 0) {
                                 /* The seize fix parks the stock search: a new channel needs a radio reset. */
                                 u32 want = g_nf_override ? g_nf_override : mhz_to_nf(cur_freq);
@@ -5358,6 +5531,15 @@ int c_main(int argc, char **argv)
                             g_rf_gain_idx = 12;
                             g_agc_hi_streak = 0u;
                             g_agc_low_streak = 0u;
+#ifdef N3_FOUR
+                            if (four_owned) {
+                                sys_unlink(PATH_ANALOG_ON);
+                                if (four_leave(0) == 0) was_active = 0; /* already back on stock */
+                                __atomic_store_n(&g_bb_nolink, 0u, __ATOMIC_RELEASE);
+                            }
+                            __atomic_store_n(&g_four_fallback, 0u, __ATOMIC_RELEASE);
+                            __atomic_store_n(&g_st_valid, 0u, __ATOMIC_RELEASE);
+#endif
                             if (was_active) {
                                 revert_to_stock_digital(&fd);
                             } else {
@@ -5365,6 +5547,14 @@ int c_main(int argc, char **argv)
                             }
                             write_analog_status(0, -110, frames, (u32)((now_us() - t_start) / 1000000ULL));
                         } else if (scan_allowed(line, cur_mode)) {
+#ifdef N3_FOUR
+                            if (four_owned) {
+                                if (g_dvr_recording || g_dvr_want) goto next_command;
+                                four_leave(0);
+                                last_tuned_nf = 0;
+                                pipe_pending_reset = 1;
+                            }
+#endif
                             const int spectrum = starts_with(line, "spectrum ");
                             const int starting = starts_with(line, "find-start ");
                             if (starting) load_analog_conf(&cur_band, &cur_ch, &cur_freq, &cur_ant);
@@ -5448,6 +5638,14 @@ int c_main(int argc, char **argv)
                         } else if (starts_with(line, "set-antenna ")) {
                             const char *av = line + 12;
                             const u32 prev_ant = cur_ant;
+#ifdef N3_FOUR
+                            if (streq(av, "four") || streq(av, "9")) {
+                                if (prev_ant != 9u && (g_dvr_want || g_dvr_recording || read_soc_temp_c() >= N3_HOT_C))
+                                    goto next_command;
+                                cur_ant = 9u;
+                                __atomic_store_n(&g_cp_want, 1u, __ATOMIC_RELEASE);
+                            } else
+#endif
                             if (starts_with(av, "auto"))        cur_ant = 0u;
                             else if (starts_with(av, "ant2"))   cur_ant = 1u;
                             else if (starts_with(av, "ant3"))   cur_ant = 2u;
@@ -5468,6 +5666,13 @@ int c_main(int argc, char **argv)
                             /* The menu re-sends this on every apply: only an actual change may
                              * clear the DUAL fallback or re-arm the AUTO probe (a cold DMA restart). */
                             if (cur_ant != prev_ant) {
+#ifdef N3_FOUR
+                                if (prev_ant == 9u && four_owned && (g_dvr_want || g_dvr_recording)) {
+                                    cur_ant = prev_ant;
+                                    goto next_command;
+                                }
+                                __atomic_store_n(&g_four_fallback, 0u, __ATOMIC_RELEASE);
+#endif
                                 g_dual_fallback = 0;
                                 g_dual_crashed = 0;
                                 g_wide_bad = 0u;
@@ -5485,6 +5690,9 @@ int c_main(int argc, char **argv)
                                     g_agc_low_streak = 0u;
                                 } else {
                                     g_rf_gain_mode = 100 + gidx;
+#ifdef N3_FOUR
+                                    if (cur_ant == 9u) __atomic_store_n(&g_four_fallback, 1u, __ATOMIC_RELEASE);
+#endif
                                     /* Menu Apply re-sends this: an unchanged gain must not reseed DC/envelope. */
                                     if (g_rf_gain_idx != gidx) request_rf_gain_idx(fd, gidx, cur_mode == 1 && fd >= 0);
                                 }
@@ -5494,6 +5702,9 @@ int c_main(int argc, char **argv)
                             if (ft < -3) ft = -3; /* the menu's range, 1 nf = 1 MHz */
                             if (ft >  3) ft =  3;
                             g_finetune_nf = ft;
+#ifdef N3_FOUR
+                            if (cur_ant == 9u && ft) __atomic_store_n(&g_four_fallback, 1u, __ATOMIC_RELEASE);
+#endif
                             if (cur_mode == 1 && fd >= 0 && !g_nf_override) {
                                 u32 nf = mhz_to_nf(cur_freq);
                                 u32 fnf = (u32)((s32)nf + g_finetune_nf);
@@ -5579,6 +5790,9 @@ int c_main(int argc, char **argv)
                                 s32 vm = parse_dec(vv);
                                 if (vm >= 0 && vm <= 2) g_video_mode = (vm == 1) ? 1 : 0;   /* 2 = v9 RAW CLR */
                             }
+#ifdef N3_FOUR
+                            if (cur_ant == 9u && g_video_mode == 1) __atomic_store_n(&g_four_fallback, 1u, __ATOMIC_RELEASE);
+#endif
                         } else if (starts_with(line, "set-deinterlace ")) {
                             const char *dv = line + 16;
                             if (starts_with(dv, "bob")) __atomic_store_n(&g_deinterlace, 0, __ATOMIC_RELAXED);
@@ -5726,6 +5940,9 @@ int c_main(int argc, char **argv)
                         } else if (starts_with(line, "record-stop")) {
                             __atomic_store_n(&g_dvr_want, 0, __ATOMIC_RELEASE);
                         } else if (starts_with(line, "bbdump ")) {
+#ifdef N3_FOUR
+                            if (four_owned || cur_ant == 9u) goto next_command;
+#endif
                             u64 mib = (u64)parse_dec(line + 7);
                             if (!g_dump_buf && mib >= 1u && mib <= 64u) {
                                 void *m = sys_mmap(NULL, (size_t)(mib << 20), PROT_READ | PROT_WRITE,
@@ -5855,6 +6072,9 @@ int c_main(int argc, char **argv)
                                 write_file_atomic(ODJI_DIR "/capture.tmp", cpath, g_iq_buf, rsp.len);
                             }
                         }
+#ifdef N3_FOUR
+next_command:
+#endif
                         if (!saved) break;
                         line = nl + 1;
                         while (*line == '\n' || *line == '\r') line++;
@@ -5862,6 +6082,59 @@ int c_main(int argc, char **argv)
                 }
             }
         }
+
+#ifdef N3_FOUR
+        if (cur_mode == 1 && (four_owned || (cur_ant == 9u && !__atomic_load_n(&g_four_fallback, __ATOMIC_ACQUIRE)))) {
+            int want = cur_ant == 9u && !__atomic_load_n(&g_four_fallback, __ATOMIC_ACQUIRE) &&
+                       worker_ok && !g_dump_buf && !g_nf_override && cur_freq >= N3_FOUR_MIN_MHZ && cur_freq <= N3_FOUR_MAX_MHZ &&
+                       __atomic_load_n(&g_cp_want, __ATOMIC_ACQUIRE) &&
+                       !__atomic_load_n(&g_four_hot, __ATOMIC_ACQUIRE);
+            if (want && (!four_owned || four_mhz != cur_freq || four_wide != g_rx_bw20)) {
+                if ((!four_owned && (g_dvr_want || g_dvr_recording)) || read_soc_temp_c() >= N3_HOT_C)
+                    want = 0;
+                else {
+                    four_mhz = cur_freq;
+                    four_wide = g_rx_bw20;
+                    want = four_start(&fd, four_mhz, four_wide) == 0;
+                }
+            }
+            int ready = want ? n3_four_poll() : -1;
+            if (ready >= 0) {
+                if (ready && !__atomic_load_n(&g_four_live, __ATOMIC_ACQUIRE))
+                    four_publish(cur_freq, cur_band, cur_ch, four_wide);
+                frames = g_pipe_frames;
+                cur_dbm = g_pipe_dbm;
+                /* The reader feeds the worker directly. This is only the command poll. */
+                sleep_ms(5);
+                continue;
+            }
+            if (cur_ant == 9u) {
+                __atomic_store_n(&g_four_fallback, 1u, __ATOMIC_RELEASE);
+                err_str("[four] no clean CP stream, returning to the legacy receiver\n");
+            }
+            /* A deferred tune can also fail before open (frequency outside
+             * the four-input range). Never relabel the previous live channel. */
+            if (four_owned || (fd >= 0 && last_tuned_nf != mhz_to_nf(cur_freq))) {
+                if (!four_owned) {
+                    pipe_drain();
+                    close_sparrow2_bulk10(fd);
+                    fd = -1;
+                    g_rf_hooked = 0;
+                }
+                if (four_leave(1) < 0) err_str("[four] stock restart failed, requesting full recovery\n");
+                last_tuned_nf = g_nf_override ? g_nf_override : mhz_to_nf(cur_freq);
+                if (last_tuned_nf && !g_nf_override && g_finetune_nf) {
+                    u32 nf = (u32)((s32)last_tuned_nf + g_finetune_nf);
+                    if (nf >= 0x08ecu && nf <= 0x0adfu) last_tuned_nf = nf;
+                }
+                /* Force a full legacy setup. No legacy probe against the other protocol. */
+                last_recov_us = 0;
+                recov_fast_tries = 2;
+                dead_streak = dup_streak = dup_fix_tries = lock_tries = 0;
+                pipe_pending_reset = 1;
+            }
+        }
+#endif
 
         /* 3. If in ANALOG mode, stream continuous 8 KiB (0.53 ms!) FM-S8 chunks via CMD_IQ_FIELD_FM
          * directly into our 1 MiB lock-free circular ring (g_bb_ring) with ZERO blocking FIFO!
@@ -5871,7 +6144,7 @@ int c_main(int argc, char **argv)
             n3_ch0_gain_guard(fd);
             int is_probe = 0;
             u32 asel;
-            const u32 eff_ant = (cur_ant == 6u) ? (g_hyb_dual ? 5u : 0u) : cur_ant;
+            const u32 eff_ant = (cur_ant == 9u) ? 5u : (cur_ant == 6u) ? (g_hyb_dual ? 5u : 0u) : cur_ant;
             const u32 sel_ant = (eff_ant >= 5u && g_dual_fallback) ? 0u : eff_ant;
             if (sel_ant >= 1u && sel_ant <= 4u) {
                 asel = sel_ant - 1u; /* 1=ANT2(0), 2=ANT3(1), 3=RX0(2), 4=RX1(3) */
@@ -5892,7 +6165,7 @@ int c_main(int argc, char **argv)
             /* 20 MHz: both antennas on the CP, tuned, and the stub (only with it the search still runs and can change
              * the slot). Not in the hybrid antenna mode: each of its switches would cost a slot change. */
             const int want_wide = g_rx_bw20 && g_wide_bad < WIDE_TRIES && g_seize_stub && !lock_tries &&
-                                  cp_on && asel == 4u && cur_ant == 5u && cur_vmode != 1;
+                                  cp_on && asel == 4u && (cur_ant == 5u || cur_ant == 9u) && cur_vmode != 1;
             if (want_wide != g_slot2) {
                 if (g_spec_pending) spec_consume(fd, 3000); /* decode the queued epoch before pausing */
                 bb_pause_worker();
@@ -6365,7 +6638,9 @@ int c_main(int argc, char **argv)
     }
 }
 
-#ifndef N3_RECEIVER_EXE
+#if defined(N3_FOUR) && !defined(N3_RECEIVER_EXE)
+int main(int argc, char **argv) { return c_main(argc, argv); }
+#elif !defined(N3_RECEIVER_EXE)
 __attribute__((naked)) void _start(void)
 {
     __asm__ volatile(

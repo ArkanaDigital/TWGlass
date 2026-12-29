@@ -35,7 +35,7 @@ int main(void)
             for (int picture = 0; picture < 2; picture++) {
                 g3h_params_t p = { .hud_side = side, .hud_layout = G3H_LAY_SIDE_MID, .hud_size = size, .is_4_3 = 1, .ant_sel = 1,
                                    .band_idx = 5, .ch_idx = 3, .sig_db = -50, .cvbs_ok = picture, .bars = 4 * picture, .bat_pct = 69 };
-                int first, last, red = 0;
+                int first, last = 0, red = 0;
                 c.main_valid = 0;
                 assert(drawn(&p, full) == 1 && !drawn(&p, full));
                 p.bat_pct = 12;
@@ -48,6 +48,21 @@ int main(void)
                 assert(drawn(&p, weak) == (unsigned)picture);
                 if (picture) between(low, weak, &first, &last);
                 assert(!picture || first < c.main_h / 2);
+                for (int layout = G3H_LAY_BAR; layout <= G3H_LAY_SIDE_MID; layout++) {
+                    p.hud_layout = layout;
+                    p.ant_sel = 5;
+                    assert(drawn(&p, full) == 1);
+                    const int dual_height = c.main_h;
+                    p.ant_sel = 9;
+                    assert(drawn(&p, low) == 1 && !drawn(&p, low));
+                    /* One signal readout for four inputs. No extra rows or stale pixels on fallback. */
+                    if (layout == G3H_LAY_SIDE_MID && picture) assert(c.main_h < dual_height);
+                    else assert(c.main_h == dual_height);
+                    assert(memcmp(full, low, c.main_h * c.main_w * sizeof *low));
+                    p.ant_sel = 5;
+                    assert(drawn(&p, weak) == 1 && c.main_h == dual_height);
+                    assert(!memcmp(full, weak, c.main_h * c.main_w * sizeof *weak));
+                }
             }
     return 0;
 }

@@ -14,8 +14,18 @@ function sample(line: string, index: number) {
   const row = JSON.parse(line);
   const s = row?.status;
   if (row?.ok !== true || row.model !== "zv300" || row.installed !== true || row.running !== true ||
-      row.switching !== false || s?.die !== "Sparrow2-Analog-RX" || s.link !== 1 || s.dual_fallback !== 0)
+      row.switching !== false || s?.die !== "Sparrow2-Analog-RX" || s.link !== 1 || s.dual_fallback !== 0 ||
+      (s.four_fallback !== undefined && s.four_fallback !== 0))
     invalid("expected live N3 Analog without switching or fallback");
+  if (!["ANT2", "ANT3", "RX0", "RX1", "DUAL2+3", "FOUR"].includes(s.ant_active))
+    invalid("missing or invalid ant_active");
+  // Older receivers omit the four-way counters. A FOUR label always needs live evidence.
+  if (s.ant_active === "FOUR") {
+    if (s.four_capable !== 1 || s.four_fallback !== 0 || s.four_mask !== 15 || s.four_gaps !== 0)
+      invalid("expected four active lanes with no gaps");
+  } else if ((s.four_mask !== undefined && s.four_mask !== 0) || (s.four_gaps !== undefined && s.four_gaps !== 0)) {
+    invalid("unexpected four-way telemetry on a single or dual receiver");
+  }
   if (!["NTSC", "PAL"].includes(row.standard) || ![10, 20].includes(s.rx_mhz) ||
       !Number.isInteger(s.tuned_band) || !Number.isInteger(s.tuned_ch) || !tunedChannel(s))
     invalid("check standard, bandwidth and channel");
@@ -60,11 +70,14 @@ function stats(values: number[]) {
   };
 }
 
-export function compareN3(before: string, after: string) {
+export function compareN3(before: string, after: string, mode: "matched" | "dual-to-four" = "matched") {
   const { rows: a, ...baseline } = trace(before);
   const { rows: b, ...candidate } = trace(after);
   if (baseline.session === candidate.session) throw new Error("Use two distinct sessions.");
-  if (JSON.stringify(baseline.conditions) !== JSON.stringify(candidate.conditions))
+  if (mode === "dual-to-four" && (baseline.conditions.antenna !== "DUAL2+3" || candidate.conditions.antenna !== "FOUR"))
+    throw new Error("Expected a DUAL2+3 baseline and a FOUR candidate.");
+  const expected = mode === "dual-to-four" ? { ...baseline.conditions, antenna: "FOUR" } : baseline.conditions;
+  if (JSON.stringify(expected) !== JSON.stringify(candidate.conditions))
     throw new Error("A/B conditions differ.");
   if (a.length !== b.length || a.some((row, i) =>
     Math.abs((row.seconds - a[0].seconds) - (b[i].seconds - b[0].seconds)) > 2))
@@ -78,13 +91,17 @@ export function compareN3(before: string, after: string) {
         failures.push(`${metric}.${field}`);
     return { metric, baseline: left, candidate: right };
   });
-  return { pass: !failures.length, failures, pairs: a.length, baseline, candidate, metrics };
+  return { pass: !failures.length, mode, failures, pairs: a.length, baseline, candidate, metrics };
 }
 
 if (import.meta.main) {
   try {
-    if (process.argv.length !== 4) throw new Error("Usage: node scripts/n3-bench.ts baseline.jsonl candidate.jsonl");
-    const result = compareN3(readFileSync(process.argv[2], "utf8"), readFileSync(process.argv[3], "utf8"));
+    const args = process.argv.slice(2);
+    const dualToFour = args[0] === "--dual-to-four";
+    if (dualToFour) args.shift();
+    if (args.length !== 2 || args.some(arg => arg.startsWith("--")))
+      throw new Error("Usage: node scripts/n3-bench.ts [--dual-to-four] baseline.jsonl candidate.jsonl");
+    const result = compareN3(readFileSync(args[0], "utf8"), readFileSync(args[1], "utf8"), dualToFour ? "dual-to-four" : "matched");
     console.log(JSON.stringify(result, null, 2));
     if (!result.pass) process.exitCode = 1;
   } catch (e) {

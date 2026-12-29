@@ -47,7 +47,7 @@ static am_ui_t scene(const char *name) {
     if (ui.cat == AM_CAT_HUD || ui.cat == AM_CAT_ANALOG) ui.sub_row[ui.cat] = row(ui.cat, id);
     if (!strcmp(name, "picker") || !strcmp(name, "hud")) {
         ui.depth = AM_DEPTH_PICK;
-        ui.pick_idx = am_pick_current(id, &settings);
+        ui.pick_idx = am_pick_current(id, &settings, &status);
     }
     return ui;
 }
@@ -190,6 +190,13 @@ int main(int argc, char **argv) {
     }
     if (verify) {
         check_moves();
+        am_status_parse("die=Sparrow2-Analog-RX\nlink=1\narmed=0\nrecording=0\nfour_capable=1\n", &status);
+        am_ui_t four = scene("picker");
+        four.sub_row[four.cat] = row(AM_CAT_ANALOG, R_ANTENNA);
+        four.pick_idx = am_ant_val_to_pick(9);
+        assert(am_input(&four, &settings, &status, TG_KEY_OK_CODE, am_now_ms(), 1) == AM_RES_NONE);
+        assert(four.confirm_until && am_text_w(four.toast, 2) <= AM_SUB_W - 56);
+        check(four);
         settings.mode = 0;
         am_status_parse("die=Stock-O4-Digital\nhdz_standalone=1\nlink=0\narmed=0\nrecording=0\n", &status);
         am_ui_t start = scene("mods");

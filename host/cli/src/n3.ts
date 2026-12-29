@@ -125,7 +125,7 @@ function describe(s: A.AnalogState): string {
   return [
     receiverSummary(s) + ", " + runtimeSummary(s),
     video.mode === "Analog"
-      ? `mode: analog ${video.channel ?? "?"}, ${video.label}, ${st.signal_db ?? "?"} dBm, ${st.fps ?? "?"} fps, antenna ${st.ant_active ?? "?"}, ${st.rx_mhz ?? "?"} MHz`
+      ? `mode: analog ${video.channel ?? "?"}, ${video.label}, ${st.signal_db ?? "?"} dBm, ${st.fps ?? "?"} fps, antenna ${A.activeAntenna(st)}, ${st.rx_mhz ?? "?"} MHz`
       : `mode: ${video.label}${video.mode === "DJI" && s.installed ? " (./tg config analog mode=Analog)" : ""}`,
     `boot start: ${bootSummary(s)}; GPS library ${s.gps}`,
   ].join("\n");
@@ -228,11 +228,12 @@ const n3: Record<string, N3Run> = {
         if (!name) throw new Error(`${p}: ${A.analogSettings[id] ? `choices: ${Object.keys(A.analogSettings[id].options).join(", ")}` : `settings: ${Object.keys(A.analogSettings).join(", ")}`}`);
         return [id, name];
       }));
+      if (want.antennas === A.allFour) say(a, out)(A.fourNotice);
       await A.setAnalogSettings(dev, want);
     }
     const cur = await A.readAnalogSettings(dev);
     out(Object.entries(A.analogSettings).map(([id, s]) =>
-      `${id}=${cur[id] ?? "?"}   (${s.label}: ${Object.keys(s.options).join(", ")})`).join("\n"),
+      `${id}=${cur[id] ?? "?"}   (${s.label}: ${Object.keys(s.options).map(n => n === A.allFour ? "All four [bench only]" : n).join(", ")})`).join("\n"),
       { ok: true, config: cur });
     return 0;
   },

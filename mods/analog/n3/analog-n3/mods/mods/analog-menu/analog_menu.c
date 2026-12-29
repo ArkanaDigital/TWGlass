@@ -155,7 +155,7 @@ typedef struct {
     int rx_bw, picture_preset, click_filter, temporal_filter, hold_lost_lines;
     int aspect;          /* 0 4:3, 1 16:9; legacy Zoom also rendered as 16:9 */
     int scale_native;    /* 0 FULL 1080 (smooth 2.25x, 1440x1080), 1 NATIVE 2X (exact 1280x960 crisp, NTSC) */
-    int antenna;         /* 0 AUTO, 1 ANT2, 2 ANT3, 3 RX0, 4 RX1, 5 DUAL MRC (ANT2+3) */
+    int antenna;         /* 0 AUTO, 1 ANT2, 2 ANT3, 3 RX0, 4 RX1, 5 DUAL MRC (ANT2+3), 9 all four */
     int gain;            /* 0 AUTO, 1..10 */
     int startup;         /* legacy preference, preserved on save; N3 starts in digital mode */
 
@@ -195,7 +195,7 @@ typedef struct {
 
 typedef struct {
     int  link, armed, signal_db, temp_c, frames, uptime_s;
-    int  recording, scan_ready;
+    int  recording, scan_ready, four_capable, four_fallback;
     int  hdz_standalone;
     int  hdz_mhz, hdz_search;  /* the HDZero session's channel, and whether it is looking for a camera */
     char die[32];
@@ -721,7 +721,7 @@ void am_settings_defaults(am_settings_t *s)
     s->temporal_filter = s->hold_lost_lines = 1;
     s->aspect = 0;             /* 4:3 */
     s->scale_native = 0;       /* FULL 1080 (default; smooth NEON 2.25x, works on PAL & NTSC) */
-    s->antenna = 0;            /* AUTO 4CH */
+    s->antenna = 0;            /* AUTO (2CH on N3) */
     s->gain = 0;               /* AUTO */
     s->startup = 0;            /* ALWAYS DIGITAL */
     s->menu_side = 1;          /* RIGHT, like the TWGlass G3 console */
@@ -909,8 +909,9 @@ void am_settings_parse(const char *text, am_settings_t *s)
     s->scan_bands = am_clampi(s->scan_bands, 0, 1);
     s->aspect = am_clampi(s->aspect, 0, 1);
     s->scale_native = am_clampi(s->scale_native, 0, 1);
-    s->antenna = am_clampi(s->antenna, 0, 8);
-    if (s->antenna > 5) s->antenna = 5; /* migrate legacy dual 6/7/8 -> clean 0x0c DUAL MRC (2+3) */
+    /* Only an explicit 9 opts in. Legacy 6/7/8 and malformed high values remain dual. */
+    if (g_has_oled_100hz || !am_status_flag(text, "antenna", '9'))
+        s->antenna = am_clampi(s->antenna, 0, 5);
     s->gain = am_clampi(s->gain, 0, 10);
     s->startup = am_clampi(s->startup, 0, 1);
     s->menu_side = am_clampi(s->menu_side, 0, 1);
@@ -989,6 +990,8 @@ void am_status_parse(const char *text, am_status_t *st)
     am_get_int(text, "conc_pct", &n.conc_pct);
     am_get_int(text, "fp16", &n.fp16);
     am_get_int(text, "dual_fallback", &n.dual_fallback);
+    n.four_capable = am_status_flag(text, "four_capable", '1');
+    n.four_fallback = am_status_flag(text, "four_fallback", '1');
     am_get_int(text, "rx_mhz", &n.rx_mhz);
     am_get_str(text, "ant_active", n.ant_active, sizeof n.ant_active);
     am_get_int(text, "temp_c", &n.temp_c);
@@ -1004,6 +1007,13 @@ void am_status_parse(const char *text, am_status_t *st)
                        am_status_flag(text, "link", '0') && am_status_flag(text, "armed", '0') &&
                        am_status_flag(text, "recording", '0');
     am_get_str(text, "die", n.die, sizeof n.die);
+    if (!strcmp(n.ant_active, "FOUR")) {
+        char mask[8];
+        if (!n.four_capable || !am_status_flag(text, "four_fallback", '0') || n.dual_fallback ||
+            !am_status_flag(text, "link", '1') || strcmp(n.die, "Sparrow2-Analog-RX") ||
+            am_get_str(text, "four_mask", mask, sizeof mask) || strcmp(mask, "15"))
+            n.ant_active[0] = 0;
+    }
     am_get_str(text, "air_model", n.air_model, sizeof n.air_model);
     am_get_str(text, "air_sw", n.air_sw, sizeof n.air_sw);
     am_get_str(text, "air_hw", n.air_hw, sizeof n.air_hw);
@@ -1157,6 +1167,13 @@ typedef struct {
     int warn_accent;
 } am_row_meta_t;
 
+/* The four-input receiver temporarily overrides these controls. Keep their
+ * saved values so leaving bench mode restores the pilot's existing setup. */
+static int am_four_live(const am_settings_t *s, const am_status_t *st)
+{
+    return s->mode && s->antenna == 9 && st && !strcmp(st->ant_active, "FOUR");
+}
+
 static am_row_meta_t am_row_meta(int id, const am_settings_t *s, const am_status_t *st)
 {
     switch (id) {
@@ -1179,7 +1196,7 @@ static am_row_meta_t am_row_meta(int id, const am_settings_t *s, const am_status
     case R_SAT:           return (am_row_meta_t){ "Color saturation", AM_RK_CHOICE, 0 };
     case R_DEINTERLACE:   return (am_row_meta_t){ "Deinterlace", AM_RK_CHOICE, 0 };
     case R_PRESET:        return (am_row_meta_t){ "Picture preset", AM_RK_CHOICE, 0 };
-    case R_BANDWIDTH:     return (am_row_meta_t){ "Bandwidth", s->video_mode ? AM_RK_INFO : AM_RK_CHOICE, 0 };
+    case R_BANDWIDTH:     return (am_row_meta_t){ "Bandwidth", s->video_mode && !am_four_live(s, st) ? AM_RK_INFO : AM_RK_CHOICE, 0 };
     case R_CLICK:         return (am_row_meta_t){ "Click filter", s->picture_preset ? AM_RK_INFO : AM_RK_CHOICE, 0 };
     case R_TEMPORAL:      return (am_row_meta_t){ "Temporal filter", s->picture_preset ? AM_RK_INFO : AM_RK_TOGGLE, 0 };
     case R_HOLD:          return (am_row_meta_t){ "Hold lost lines", s->picture_preset ? AM_RK_INFO : AM_RK_TOGGLE, 0 };
@@ -1316,7 +1333,7 @@ static void am_row_value(int id, const am_settings_t *s, const am_status_t *st,
 
     switch (id) {
     case R_BANDWIDTH: {
-        const int want = s->video_mode ? 10 : s->rx_bw;
+        const int want = s->video_mode && !am_four_live(s, st) ? 10 : s->rx_bw;
         /* one antenna, or no clean stream at 20 MHz: show what is received */
         if (s->mode && st && st->rx_mhz && st->rx_mhz != want) snprintf(buf, n, "%d > %d MHz", want, st->rx_mhz);
         else snprintf(buf, n, "%d MHz", want);
@@ -1341,12 +1358,18 @@ static void am_row_value(int id, const am_settings_t *s, const am_status_t *st,
     case R_DVR_REC:       snprintf(buf, n, "%s", (st && st->recording) ? "STOP REC" : "RECORD"); return;
     case R_BAND:          snprintf(buf, n, "%s (%s)", TG_CHANNEL_BANDS[s->band], AM_BAND_FULL[s->band]); return;
     case R_CHANNEL:       snprintf(buf, n, "CH %d (%dM)", s->channel + 1, s->freq_mhz); return;
-    case R_VIDEO_MODE:    snprintf(buf, n, "%s", vmode[am_clampi(s->video_mode, 0, 1)]); return;
+    case R_VIDEO_MODE:    snprintf(buf, n, "%s", vmode[am_four_live(s, st) ? 0 : am_clampi(s->video_mode, 0, 1)]); return;
     case R_SAT:           snprintf(buf, n, "%d%%", s->color_sat); return;
     case R_DEINTERLACE:   snprintf(buf, n, "%s", deint[am_clampi(s->deinterlace, 0, 3)]); return;
     case R_ASPECT:        snprintf(buf, n, "%s", asp[s->scale_native ? 2 : s->aspect]); return;
     case R_ANTENNA:
         if (s->antenna == 0 && !g_has_oled_100hz) snprintf(buf, n, "AUTO 2CH");
+        else if (s->antenna == 9) {
+            if (!s->mode || !st || !st->link || strcmp(st->die, "Sparrow2-Analog-RX") || !st->ant_active[0])
+                snprintf(buf, n, "4 requested");
+            else if (!strcmp(st->ant_active, "FOUR")) snprintf(buf, n, "All four");
+            else snprintf(buf, n, "4 > %s", st->ant_active);
+        }
         else if (s->antenna == 5 && s->mode && st && st->dual_fallback && st->ant_active[0])
             snprintf(buf, n, "DUAL > %s", st->ant_active);   /* DUAL came up slow: daemon fell back to one chain */
         else snprintf(buf, n, "%s", ant[am_clampi(s->antenna, 0, 5)]);
@@ -1372,12 +1395,13 @@ static void am_row_value(int id, const am_settings_t *s, const am_status_t *st,
         snprintf(buf, n, "%s", s->banner ? "SHOW" : "HIDE");
         return;
     case R_GAIN:
-        if (s->gain == 0) snprintf(buf, n, "AUTO");
+        if (s->gain == 0 || am_four_live(s, st)) snprintf(buf, n, "AUTO");
         else              snprintf(buf, n, "%d / 10", s->gain);
         return;
     case R_STANDARD:      snprintf(buf, n, "%s", stdn[am_clampi(s->standard, 0, 2)]); return;
     case R_FINE:
-        if (s->fine_tune == 99) snprintf(buf, n, "AUTO");
+        if (am_four_live(s, st)) snprintf(buf, n, "0 MHZ");
+        else if (s->fine_tune == 99) snprintf(buf, n, "AUTO");
         else                    snprintf(buf, n, "%+d MHZ", s->fine_tune);
         return;
     case R_SPECTRUM:      snprintf(buf, n, "%s", s->mode ? "Sweep" : "Analog only"); return;
@@ -1431,24 +1455,22 @@ static void am_row_value(int id, const am_settings_t *s, const am_status_t *st,
 
 static const int AM_BRIGHT_OPTS[7] = { -40, -30, -20, -10, 0, 10, 20 };
 
-/* Hardware-gated antenna picker order:
- *  - G3 (e3t_zv902, 4 RX chains): AUTO 4CH, DUAL MRC (ANT2+3), ANT2, ANT3, RX0, RX1
- *  - N3 (e3t_zv300, 2 RX chains): AUTO 2CH, DUAL MRC (ANT2+3), ANT2, ANT3 (hides G3-only RX0/RX1!)
- *  Note: 0x0c (ANT2+ANT3) is the sole 100%-continuous zero-duplicate 8 B/samp MRC pair on Sparrow2 silicon. */
+/* Keep G3 and the N3 legacy choices in order. N3 alone offers the explicit
+ * bench mode. Its Auto setting still selects between ANT2 and ANT3. */
 static const int AM_ANT_OPTS_G3[6] = { 0, 5, 1, 2, 3, 4 };
-static const int AM_ANT_OPTS_N3[4] = { 0, 5, 1, 2 };
+static const int AM_ANT_OPTS_N3[5] = { 0, 5, 1, 2, 9 };
 
 static int am_ant_pick_val(int idx)
 {
     if (g_has_oled_100hz) return AM_ANT_OPTS_G3[am_clampi(idx, 0, 5)];
-    return AM_ANT_OPTS_N3[am_clampi(idx, 0, 3)];
+    return AM_ANT_OPTS_N3[am_clampi(idx, 0, 4)];
 }
 
 static int am_ant_val_to_pick(int val)
 {
-    if (val > 5) val = 5;
+    if (val > 5 && (g_has_oled_100hz || val != 9)) val = 5;
     const int *opts = g_has_oled_100hz ? AM_ANT_OPTS_G3 : AM_ANT_OPTS_N3;
-    int cnt = g_has_oled_100hz ? 6 : 4;
+    int cnt = g_has_oled_100hz ? 6 : 5;
     for (int i = 0; i < cnt; i++) {
         if (opts[i] == val) return i;
     }
@@ -1468,7 +1490,7 @@ static int am_pick_count(int row_id, int theme_count)
     case R_SAT:         return 8;
     case R_DEINTERLACE: return 4;
     case R_ASPECT:      return 3;
-    case R_ANTENNA:    return g_has_oled_100hz ? 6 : 4;
+    case R_ANTENNA:    return g_has_oled_100hz ? 6 : 5;
     case R_HUD_SIDE:   return 3; /* RIGHT, LEFT, OFF */
     case R_HUD_LAYOUT: return 2; /* G3 BAR (ORIG), SIDE MIDDLE (4:3) */
     case R_HUD_FONT:   return G3H_FONT_COUNT;
@@ -1488,8 +1510,12 @@ static int am_pick_count(int row_id, int theme_count)
     }
 }
 
-static int am_pick_current(int row_id, const am_settings_t *s)
+static int am_pick_current(int row_id, const am_settings_t *s, const am_status_t *st)
 {
+    if (am_four_live(s, st)) {
+        if (row_id == R_GAIN || row_id == R_VIDEO_MODE) return 0;
+        if (row_id == R_FINE) return 4; /* zero offset */
+    }
     switch (row_id) {
     case R_BAND:       return am_clampi(s->band, 0, 10);
     case R_CHANNEL:    return am_clampi(s->channel, 0, 7);
@@ -1503,7 +1529,7 @@ static int am_pick_current(int row_id, const am_settings_t *s)
     case R_CLICK:       return s->click_filter;
     case R_BANDWIDTH:   return s->rx_bw == 20;
     case R_ASPECT:      return s->scale_native ? 2 : s->aspect;
-    case R_ANTENNA:    return am_ant_val_to_pick(am_clampi(s->antenna, 0, 5));
+    case R_ANTENNA:    return am_ant_val_to_pick(s->antenna);
     case R_HUD_SIDE:   return am_hud_side_val_to_pick(s->hud_side);
     case R_HUD_LAYOUT: return am_clampi(s->hud_layout, 0, 1);
     case R_HUD_FONT:   return am_clampi(s->hud_font, 0, G3H_FONT_COUNT - 1);
@@ -1582,7 +1608,8 @@ static void am_pick_label(int row_id, int idx, const am_settings_t *s,
             "DUAL MRC (ANT2+3)"
         };
         int val = am_ant_pick_val(idx);
-        if (val == 0 && !g_has_oled_100hz) snprintf(buf, n, "AUTO 2CH (BEST)");
+        if (val == 9) snprintf(buf, n, "All four (bench)");
+        else if (val == 0 && !g_has_oled_100hz) snprintf(buf, n, "AUTO 2CH (BEST)");
         else snprintf(buf, n, "%s", a[am_clampi(val, 0, 5)]);
         return;
     }
@@ -1907,7 +1934,8 @@ static void am_draw_stats_card(uint32_t *fb, int stride, const am_theme_t *t,
             break;
         case 5:
             if (live && st->ant_active[0])
-                snprintf(buf, sizeof buf, "%s%s", st->ant_active, st->dual_fallback ? "  (DUAL FALLBACK)" : "");
+                snprintf(buf, sizeof buf, "%s%s", st->ant_active, st->four_fallback ? "  (4 FALLBACK)" :
+                         st->dual_fallback ? "  (DUAL FALLBACK)" : "");
             else snprintf(buf, sizeof buf, "-");
             break;
         case 6: am_temperature(st, t, buf, sizeof buf); break;
@@ -1997,7 +2025,7 @@ static void am_draw_hud_preview(uint32_t *fb, int stride, const am_theme_t *t,
     hp.hud_color    = col;
     hp.is_4_3       = (s->aspect == 0) ? 1 : 0;
     hp.show_banner  = s->banner ? 1 : 0;
-    hp.ant_sel      = (uint32_t)am_clampi(s->antenna, 0, 5);
+    hp.ant_sel      = s->antenna == 9 ? 9u : (uint32_t)am_clampi(s->antenna, 0, 5);
     hp.auto_ant_idx = 0u;
     hp.band_idx     = (uint32_t)am_clampi(s->band, 0, 10);
     hp.ch_idx       = (uint32_t)am_clampi(s->channel, 0, 7);
@@ -2354,7 +2382,7 @@ static int am_draw_rows(uint32_t *fb, int stride, const am_theme_t *t, const am_
     am_row_meta_t pm = am_row_meta(active_id,s,st);
     int step = pm.kind == AM_RK_SLIDER || pm.kind == AM_RK_TOGGLE ||
                (pm.kind == AM_RK_CHOICE && (am_inline_choice(active_id) || ui->cat == AM_CAT_ANALOG));
-    if (ui->toast[0] && sub_focused)
+    if (ui->toast[0] && (sub_focused || (ui->depth == AM_DEPTH_PICK && active_id == R_ANTENNA)))
         am_label(fb,stride,sub.x+28,fy2,ui->toast,2,t->accent,sub.w-56);
     else if (sub_focused) {
         int x = sub.x+28;
@@ -2426,7 +2454,7 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
     am_text_clipped(fb, stride, pop.x + 20, pop.y + 19, am_row_meta(active_id, s, st).label, 2,
                     t->header_fill ? t->ground : t->accent, pop.w - 40);
 
-    int cur_val = am_pick_current(active_id, s);
+    int cur_val = am_pick_current(active_id, s, st);
     int psel = am_clampi(ui->pick_idx, 0, opt_n - 1);
     int pfirst = (psel >= AM_POP_VIS) ? (psel - AM_POP_VIS + 1) : 0;
 
@@ -2473,7 +2501,13 @@ static void am_draw_cascade(uint32_t *fb, int stride, const am_theme_t *t,
         am_text(fb, stride, pop.x + pop.w - 22, pop.y + pop.h - 46, "V", 1, t->accent);
 
     am_blend_rect(fb, stride, pop.x + 16, pop.y + pop.h - 36, pop.w - 32, 1, t->line, 180);
-    am_text(fb, stride, pop.x + 20, pop.y + pop.h - 24, "OK  Apply      BACK  Cancel", 1, t->quiet);
+    const char *hint = "OK  Apply      BACK  Cancel";
+    if (active_id == R_ANTENNA && am_ant_pick_val(psel) == 9)
+        hint = "Auto gain, no fine tune, color";
+    else if (s->antenna == 9 && ((active_id == R_GAIN && psel) || (active_id == R_VIDEO_MODE && psel) ||
+                                 (active_id == R_FINE && psel && psel != 4)))
+        hint = "Switches back to dual";
+    am_text_clipped(fb, stride, pop.x + 20, pop.y + pop.h - 24, hint, 1, t->quiet, pop.w - 40);
 }
 
 static void am_draw(uint32_t *fb, int stride, const am_theme_t *t,
@@ -2554,7 +2588,9 @@ static int am_apply_pick(int row_id, int idx, am_ui_t *ui, am_settings_t *s,
         return AM_RES_APPLY;
     case R_VIDEO_MODE:
         s->video_mode = am_clampi(idx, 0, 1);
-        ui->dirty = 1; ui->backend_dirty = 1;
+        ui->dirty = 1;
+        if (s->antenna == 9) snprintf(ui->action, sizeof ui->action, "set-vmode %d", s->video_mode);
+        else ui->backend_dirty = 1;
         am_toast(ui, s->video_mode ? "VIDEO: B/W LONG RANGE" : "VIDEO: COLOR");
         return AM_RES_APPLY;
     case R_SAT: {
@@ -2592,6 +2628,13 @@ static int am_apply_pick(int row_id, int idx, am_ui_t *ui, am_settings_t *s,
             "ANTENNA: RX1", "DUAL MRC (ANT2+3)"
         };
         int val = am_ant_pick_val(idx);
+        if (val == 9) {
+            s->antenna = val;
+            ui->dirty = 1;
+            snprintf(ui->action, sizeof ui->action, "set-antenna 9");
+            am_toast(ui, "Requested all four (bench)");
+            return AM_RES_APPLY;
+        }
         s->antenna = am_clampi(val, 0, 5);
         ui->dirty = 1; ui->backend_dirty = 1;
         am_toast(ui, at[s->antenna]);
@@ -2637,7 +2680,9 @@ static int am_apply_pick(int row_id, int idx, am_ui_t *ui, am_settings_t *s,
     }
     case R_GAIN:
         s->gain = idx;
-        ui->dirty = 1; ui->backend_dirty = 1;
+        ui->dirty = 1;
+        if (s->antenna == 9) snprintf(ui->action, sizeof ui->action, "set-gain %d", s->gain);
+        else ui->backend_dirty = 1;
         am_toast(ui, idx == 0 ? "RX GAIN: AUTO" : "RX GAIN SET");
         return AM_RES_APPLY;
     case R_STANDARD:
@@ -2647,7 +2692,9 @@ static int am_apply_pick(int row_id, int idx, am_ui_t *ui, am_settings_t *s,
         return AM_RES_APPLY;
     case R_FINE:
         s->fine_tune = (idx == 0) ? 99 : (idx - 4);
-        ui->dirty = 1; ui->backend_dirty = 1;
+        ui->dirty = 1;
+        if (s->antenna == 9) snprintf(ui->action, sizeof ui->action, "set-finetune %d", s->fine_tune == 99 ? 0 : s->fine_tune);
+        else ui->backend_dirty = 1;
         am_toast(ui, idx == 0 ? "FINE TUNE: AUTO" : "FINE TUNE SET");
         return AM_RES_APPLY;
     case R_VOL_SLIDER:
@@ -2835,6 +2882,7 @@ static int am_confirm(am_ui_t *ui, int id, long ms)
         return 1;
     }
     am_toast(ui, id == R_START_HDZERO ? "Bench only. Disarmed? OK to start" :
+                 id == R_ANTENNA ? "Video stops. Aircraft off? OK for all four" :
                  id == R_AUTO_SEARCH ? "Disarmed? OK starts Analog and searches" :
                  id == R_SPECTRUM ? "Video stops. Disarmed? OK to sweep" :
                  id == R_MODE && ui->hdzero ? "Press OK again to exit HDZero" :
@@ -2927,7 +2975,7 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
             } else if (kind == AM_RK_CHOICE && !am_inline_choice(row) && ui->cat == AM_CAT_ANALOG) {
                 /* Preview disruptive receiver changes. Only OK can retune. */
                 ui->depth = AM_DEPTH_PICK;
-                ui->pick_idx = am_pick_current(row, s);
+                ui->pick_idx = am_pick_current(row, s, st);
                 key = key == TG_KEY_RIGHT_CODE ? TG_KEY_DOWN_CODE : TG_KEY_UP_CODE;
             } else if (kind != AM_RK_SLIDER && !(am_inline_choice(row) && kind == AM_RK_CHOICE)) {
                 if (!inward) key = TG_KEY_BACK_CODE;
@@ -3041,7 +3089,7 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
             } else if (am_inline_choice(row_lr)) {
                 int opt_n = am_pick_count(row_lr, theme_count);
                 if (opt_n > 1) {
-                    int cur = am_pick_current(row_lr, s);
+                    int cur = am_pick_current(row_lr, s, st);
                     int next = (cur + ((key == TG_KEY_RIGHT_CODE) ? 1 : (opt_n - 1))) % opt_n;
                     ui->tick_kind = 1;
                     return am_apply_pick(row_lr, next, ui, s, theme_count);
@@ -3097,7 +3145,7 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
             if (m.kind == AM_RK_CHOICE || m.kind == AM_RK_SLIDER) {
                 int opt_n = am_pick_count(id, theme_count);
                 if (opt_n <= 0) return AM_RES_NONE;
-                ui->pick_idx = am_pick_current(id, s);
+                ui->pick_idx = am_pick_current(id, s, st);
                 if (id == R_THEME) ui->pick_orig_theme = s->theme_idx;
                 ui->depth = AM_DEPTH_PICK;
                 return AM_RES_NONE;
@@ -3306,6 +3354,18 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
                 ui->depth = AM_DEPTH_SUB;
                 am_toast(ui, "Aircraft armed");
                 return AM_RES_NONE;
+            }
+            if (s->antenna == 9 && st->recording &&
+                (id == R_ANTENNA || id == R_VIDEO_MODE || id == R_GAIN || id == R_FINE)) {
+                am_toast(ui, "Stop DVR before changing the receiver");
+                return AM_RES_NONE;
+            }
+            if (id == R_ANTENNA && am_ant_pick_val(ui->pick_idx) == 9) {
+                if (!st->four_capable || !am_can_scan(st, s->mode) || ui->scan_running) {
+                    am_toast(ui, !st->four_capable ? "Four-antenna receiver unavailable" : "Check link, DVR, scan and temperature");
+                    return AM_RES_NONE;
+                }
+                if (!am_confirm(ui, id, now_ms)) return AM_RES_NONE;
             }
             int rc = am_apply_pick(id, ui->pick_idx, ui, s, theme_count);
             ui->depth = AM_DEPTH_SUB;
@@ -3575,7 +3635,9 @@ static void am_apply_actions(void)
     else
         am_append_cmd("set-mode digital");
     am_append_cmd("set-standard %d", g_set.standard);
-    am_append_cmd("set-vmode %d", g_set.video_mode);
+    /* Replaying saved manual controls would force a fallback every time the
+     * channel changed. Send those only on explicit edits in four-input mode. */
+    if (g_set.antenna != 9) am_append_cmd("set-vmode %d", g_set.video_mode);
     am_append_cmd("set-sat %d", g_set.color_sat);
     am_append_cmd("set-deinterlace %d", g_set.deinterlace);
     am_append_cmd("set-scale %d", g_set.scale_native ? 1 : 0);
@@ -3588,8 +3650,10 @@ static void am_apply_actions(void)
                   am_clampi(g_set.hud_font, 0, G3H_FONT_COUNT - 1),
                   am_clampi(g_set.hud_size, 0, G3H_SIZE_COUNT - 1),
                   am_clampi(g_set.hud_color, 0, G3H_COL_COUNT - 1));
-    am_append_cmd("set-finetune %d", g_set.fine_tune == 99 ? 0 : g_set.fine_tune);
-    am_append_cmd("set-gain %d", g_set.gain);
+    if (g_set.antenna != 9) {
+        am_append_cmd("set-finetune %d", g_set.fine_tune == 99 ? 0 : g_set.fine_tune);
+        am_append_cmd("set-gain %d", g_set.gain);
+    }
 }
 
 static int am_cmp_name(const void *a, const void *b)
@@ -3889,6 +3953,7 @@ static void am_handle_result(int r)
         am_status_t st = {0};
         am_read_status(&st);
         if (g_ui.hdzero != am_hdzero(&st) ||
+            (!strcmp(g_ui.action, "set-antenna 9") && (!st.four_capable || !am_can_scan(&st, g_set.mode))) ||
             (!strncmp(g_ui.action, "find-start ", 11) && (!am_can_scan(&st, 0) || am_live_analog_active())) ||
             (!strncmp(g_ui.action, "spectrum ", 9) && (!am_can_scan(&st, 1) || !am_live_analog_active()))) {
             unlink(AM_FLAG_ON);
@@ -4233,6 +4298,8 @@ static void *am_worker(void *arg)
             pthread_mutex_lock(&g_state_mtx);
             if (am_can_start_hdzero(&g_set, &next_st) != am_can_start_hdzero(&g_set, &g_st) ||
                 next_st.link != g_st.link || next_st.armed != g_st.armed ||
+                next_st.four_capable != g_st.four_capable || next_st.four_fallback != g_st.four_fallback ||
+                next_st.dual_fallback != g_st.dual_fallback || strcmp(next_st.ant_active, g_st.ant_active) ||
                 next_st.recording != g_st.recording || next_st.signal_db != g_st.signal_db ||
                 next_st.hdz_mhz != g_st.hdz_mhz || next_st.hdz_search != g_st.hdz_search ||
                 next_st.temp_c != g_st.temp_c || strcmp(next_st.scan_mask, g_st.scan_mask) != 0 ||
@@ -4251,6 +4318,7 @@ static void *am_worker(void *arg)
             next_st.log_bytes = g_st.log_bytes;
             if (g_ui.confirm_until &&
                 ((next_st.armed && (g_ui.confirm_id == R_SEARCH || g_ui.confirm_id == R_MODE)) ||
+                 (g_ui.confirm_id == R_ANTENNA && (!next_st.four_capable || !am_can_scan(&next_st, g_set.mode))) ||
                  (g_ui.confirm_id == R_AUTO_SEARCH && !am_can_scan(&next_st, 0)) ||
                  (g_ui.confirm_id == R_SPECTRUM && !am_can_scan(&next_st, 1)))) {
                 g_ui.confirm_until = 0;

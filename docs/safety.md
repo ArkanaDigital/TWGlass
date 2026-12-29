@@ -1476,6 +1476,22 @@ local NDK/ARM GCC build.
   (`R1`/`NO SIG` visible without a VTX); a live picture and key-driven submenu/HUD-preview
   interaction still need a transmitter and physical button test.
 
+**Internal four-antenna receiver (2026-12-29, host tests only).** The optional
+[All four bench mode](../mods/analog/n3/README.md#internal-four-antenna-receiver)
+uses the pinned TinkerGlass receiver for N3 build 29024. The radio runs new
+volatile receiver code while selected. Switching interrupts video and O4.
+Keep the aircraft off. The daemon's armed flag is a constant zero. Stop DVR
+before switching. Both N3 builds include the same two extra state assets.
+No boot files or power policy need changing for this mode.
+
+Mocked transport tests exercise CP-only acceptance, the four power reports,
+sample and sequence continuity, timeout, retune and teardown. Synthetic
+PAL and NTSC test the FM bridge and decoder. Neither measures camera-to-eye
+delay, real RF diversity, heat or power. A hot reading disables the new path.
+Missing thermal telemetry requires an external probe. Do not promote this to
+a default until the [matched A/B tests](n3-bench.md), including DVR and
+Screen Cast, and an on-device check of stock return and HDZero pass.
+
 **Four-tab console update (2026-12-17).** The owner subsequently reported a live analog picture
 on the preceding N3 build. The [new menu, filters and rendering changes](../mods/analog/n3/README.md)
 were tested off-device. Host tests cover both docks, key sequences, stale readings, scan results,
