@@ -22,7 +22,7 @@ hostC.test("N3 daemon hands FOUR samples to the existing decoder and recovers th
     "-I", dir, "-DN3_FOUR", "-DN3_RECEIVER_EXE", "-Dsc6=test_syscall", '-DN3_RF_LOCK=ODJI_DIR "/lock"',
     `-DN3_FOUR_MIN_MHZ=${minMHz}`, `-DN3_FOUR_MAX_MHZ=${maxMHz}`, `-DN3_HOT_C=${device.temperature.chip_hot}`,
   ]);
-  for (const scenario of ["digital", "dual", "loss", "hot", "open-error", "cp-off", "manual", "trim", "fast"]) {
+  for (const scenario of ["digital", "dual", "loss", "again", "hot", "open-error", "cp-off", "manual", "trim", "fast"]) {
     const result = spawnSync(bin, [scenario], { timeout: 5000, encoding: "utf8" });
     assert.equal(result.status, 0, [scenario, result.error, result.stdout, result.stderr].join("\n"));
   }

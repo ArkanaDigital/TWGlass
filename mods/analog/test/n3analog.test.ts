@@ -614,6 +614,8 @@ test("N3 reports all four only with a complete live mask, and shows the actual f
     assert.equal(activeAntenna({ ...status, ...changed }), "—");
   for (const active of ["DUAL2+3", "ANT2"])
     assert.equal(activeAntenna({ ...status, ant_active: active, four_fallback: 1 }), active + " (fallback)");
+  writeFileSync(file, live + "ant_active=DUAL2+3\nfour_capable=1\nfour_fallback=1\nfour_reason=samples lost\nfour_mask=0\nfour_gaps=0\n");
+  assert.equal(activeAntenna((await readAnalogStatus(fake)).status), "DUAL2+3 (fallback: samples lost)");
 });
 
 test("N3 settings: a choice rewrites its analog.conf keys in place and sends the receiver its lines", async () => {

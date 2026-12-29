@@ -60,8 +60,9 @@ or at a reported hot chip temperature. N3 may omit the temperature or arming sta
   **Home → Start Analog** with DJI idle. A detected camera becomes the tuned channel.
   With no candidate the receiver keeps the saved channel. Boot and an existing video
   session never trigger this search.
-- **Live spectrum** requires two confirmations over analog video. It interrupts the
-  picture for up to eight seconds. Bars show estimated channel levels in frequency
+- **Live spectrum** requires two confirmations over analog video. The sweep takes up
+  to eight seconds. From All four, changing to the scanner's receiver and back comes
+  on top. Bars show estimated channel levels in frequency
   order, with duplicate frequencies counted once. The quietest readout waits for
   a complete sweep. This is a sequential RSSI scan. Press **Back** to stop and
   return to the original tuning, including fine tuning.
@@ -99,10 +100,16 @@ interfaces. HDZero has its own receiver path and starts from DJI mode.
   inputs reported nonzero power. Noise can also produce power. The HUD uses
   one estimated composite level. Confirm RF contribution separately by varying
   attenuation on each receive path on the bench.
+- Lost samples cost the lines they hit. Reception stays on All four, and
+  `four_gaps` counts each loss. A stream that stopped is started again, but not
+  twice within 10 seconds.
 - Selecting manual gain, a nonzero fine adjustment or B/W long range during
-  reception selects the legacy path. A missing input, discontinuity, stall,
-  hot chip reading or unavailable CP also sends reception back to the legacy
-  path. It tries the usual dual mode, which can itself fall back to single.
+  reception selects the legacy path. So do a silent input, losses that keep
+  coming (about 15 a second), a second stop, a hot chip reading and an
+  unavailable CP. The first legacy picture took about 10 seconds on the bench.
+  `./tg status` and the web app show the reason, as in
+  `DUAL2+3 (fallback: samples lost)`. The legacy path tries the usual dual
+  mode, which can itself fall back to single.
   Check the active receiver in the HUD. To retry, select another antenna mode
   and then select All four again. Search and spectrum interrupt reception and
   use the legacy scanner.

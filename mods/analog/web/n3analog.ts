@@ -62,6 +62,8 @@ export interface AnalogStatus {
   four_fallback?: number;
   four_mask?: number;
   four_gaps?: number;
+  /** why it fell back, for example "samples lost" */
+  four_reason?: string;
   /** Receiver width in use: 20 MHz needs both antennas and falls back to 10. */
   rx_mhz?: number;
   tuned_band?: number;
@@ -434,7 +436,8 @@ export function activeAntenna(status: AnalogStatus) {
   if (status.ant_active === "FOUR")
     return status.die === "Sparrow2-Analog-RX" && status.four_capable === 1 && status.four_mask === 15 &&
       status.four_fallback === 0 && !status.dual_fallback ? allFour : "—";
-  return status.ant_active + (status.four_fallback || status.dual_fallback ? " (fallback)" : "");
+  const why = status.four_fallback && status.four_reason ? ": " + status.four_reason : "";
+  return status.ant_active + (status.four_fallback || status.dual_fallback ? ` (fallback${why})` : "");
 }
 
 export function canRequestFour(status: AnalogStatus) {
@@ -455,7 +458,7 @@ function parseStatus(text: string): AnalogStatus {
       "rx_mhz", "tuned_band", "tuned_ch"].includes(key)) {
       const n = Number(raw);
       out[key] = /^-?\d+$/.test(raw) && Number.isSafeInteger(n) ? n : undefined;
-    } else if (key === "version" || key === "ant_active" || key === "scan_mask" || key === "die") out[key] = raw;
+    } else if (key === "version" || key === "ant_active" || key === "scan_mask" || key === "die" || key === "four_reason") out[key] = raw;
   }
   return out;
 }

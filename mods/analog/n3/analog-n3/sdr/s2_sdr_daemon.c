@@ -1741,8 +1741,16 @@ static volatile u32 g_st_dec_us = 0u, g_st_conc_pct = 0u, g_st_fp16 = 0u, g_st_c
 static volatile u32 g_st_valid = 0u;
 #ifdef N3_FOUR
 static u32 g_four_live, g_four_fallback, g_four_hot;
+static u32 g_four_restarts;      /* since the last tune, counted as gaps */
+static const char *g_four_why;   /* a literal, set before g_four_fallback */
 static s32 g_four_gain;
 static int four_owned; /* main thread only, includes startup and teardown */
+
+static void four_fall_back(const char *why)
+{
+    __atomic_store_n(&g_four_why, why, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_four_fallback, 1u, __ATOMIC_RELEASE);
+}
 #endif
 
 static void write_analog_status_now(int link, s32 signal_db, u32 frames, u32 uptime_s)
@@ -1788,8 +1796,10 @@ static void write_analog_status_now(int link, s32 signal_db, u32 frames, u32 upt
     __atomic_store_n(&g_four_hot, tc >= N3_HOT_C, __ATOMIC_RELEASE);
     const unsigned mask = __atomic_load_n(&g_four_live, __ATOMIC_ACQUIRE) ? n3_four_mask() : 0;
     p = buf_str(p, "four_capable=1\nfour_mask="); p = buf_u64(p, mask);
-    p = buf_str(p, "\nfour_gaps="); p = buf_u64(p, n3_four_gaps());
-    p = buf_str(p, "\nfour_fallback="); p = buf_u64(p, __atomic_load_n(&g_four_fallback, __ATOMIC_ACQUIRE));
+    p = buf_str(p, "\nfour_gaps="); p = buf_u64(p, n3_four_gaps() + __atomic_load_n(&g_four_restarts, __ATOMIC_RELAXED));
+    if (__atomic_load_n(&g_four_fallback, __ATOMIC_ACQUIRE)) {
+        p = buf_str(p, "\nfour_fallback=1\nfour_reason="); p = buf_str(p, __atomic_load_n(&g_four_why, __ATOMIC_RELAXED));
+    } else p = buf_str(p, "\nfour_fallback=0");
     p = buf_str(p, "\n");
 #endif
     if (__atomic_load_n(&g_st_valid, __ATOMIC_RELAXED)) {
@@ -5100,6 +5110,14 @@ static void four_samples(const unsigned char *src, unsigned n, unsigned peak, in
     else if (arrival_us >= reader.last_chk + 50000ULL) rt_budget_tick(&reader);
     __atomic_store_n(&g_bb_pk_iq, peak, __ATOMIC_RELAXED);
     __atomic_store_n(&g_four_gain, gain, __ATOMIC_RELAXED);
+    if (!src) {     /* lost on the way: as the hook's holes, blank level that keeps the picture's timing */
+        static u8 blank[2048];
+        const u64 wr = __atomic_load_n(&g_bb_wr, __ATOMIC_RELAXED);
+        mset(blank, (int)(g_fill_byte & 0xffu), sizeof blank);
+        bb_hole_record(wr, wr + n);
+        for (unsigned k; n; n -= k) bb_ring_samples(blank, k = n < sizeof blank ? n : (unsigned)sizeof blank, 0, arrival_us);
+        return;
+    }
     /* The IQ header reports gaps. Legacy FM hole markers can be valid video. */
     bb_ring_samples(src, n, 0, arrival_us);
 }
@@ -5122,6 +5140,7 @@ static int four_leave(int show_static)
     int rc = n3_four_close();
     four_unlock();
     four_owned = 0;
+    __atomic_store_n(&g_four_restarts, 0u, __ATOMIC_RELAXED);
     __atomic_store_n(&g_bb_cp, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_bb_wide, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_bb_chain, 0u, __ATOMIC_RELAXED);
@@ -5273,6 +5292,7 @@ int c_main(int argc, char **argv)
     int pipe_pending_reset = 0;
 #ifdef N3_FOUR
     u32 four_mhz = 0;
+    u64 four_retry_us = 0ULL;
     int four_wide = 0;
 #endif
     u64 last_recov_us = 0ULL;
@@ -5691,7 +5711,7 @@ int c_main(int argc, char **argv)
                                 } else {
                                     g_rf_gain_mode = 100 + gidx;
 #ifdef N3_FOUR
-                                    if (cur_ant == 9u) __atomic_store_n(&g_four_fallback, 1u, __ATOMIC_RELEASE);
+                                    if (cur_ant == 9u) four_fall_back("manual gain");
 #endif
                                     /* Menu Apply re-sends this: an unchanged gain must not reseed DC/envelope. */
                                     if (g_rf_gain_idx != gidx) request_rf_gain_idx(fd, gidx, cur_mode == 1 && fd >= 0);
@@ -5703,7 +5723,7 @@ int c_main(int argc, char **argv)
                             if (ft >  3) ft =  3;
                             g_finetune_nf = ft;
 #ifdef N3_FOUR
-                            if (cur_ant == 9u && ft) __atomic_store_n(&g_four_fallback, 1u, __ATOMIC_RELEASE);
+                            if (cur_ant == 9u && ft) four_fall_back("fine tuning");
 #endif
                             if (cur_mode == 1 && fd >= 0 && !g_nf_override) {
                                 u32 nf = mhz_to_nf(cur_freq);
@@ -5791,7 +5811,7 @@ int c_main(int argc, char **argv)
                                 if (vm >= 0 && vm <= 2) g_video_mode = (vm == 1) ? 1 : 0;   /* 2 = v9 RAW CLR */
                             }
 #ifdef N3_FOUR
-                            if (cur_ant == 9u && g_video_mode == 1) __atomic_store_n(&g_four_fallback, 1u, __ATOMIC_RELEASE);
+                            if (cur_ant == 9u && g_video_mode == 1) four_fall_back("black and white");
 #endif
                         } else if (starts_with(line, "set-deinterlace ")) {
                             const char *dv = line + 16;
@@ -6085,20 +6105,35 @@ next_command:
 
 #ifdef N3_FOUR
         if (cur_mode == 1 && (four_owned || (cur_ant == 9u && !__atomic_load_n(&g_four_fallback, __ATOMIC_ACQUIRE)))) {
-            int want = cur_ant == 9u && !__atomic_load_n(&g_four_fallback, __ATOMIC_ACQUIRE) &&
-                       worker_ok && !g_dump_buf && !g_nf_override && cur_freq >= N3_FOUR_MIN_MHZ && cur_freq <= N3_FOUR_MAX_MHZ &&
-                       __atomic_load_n(&g_cp_want, __ATOMIC_ACQUIRE) &&
-                       !__atomic_load_n(&g_four_hot, __ATOMIC_ACQUIRE);
+            /* NULL: nothing in All four's way */
+            const char *why = !worker_ok || g_dump_buf || g_nf_override ? "not possible now" :
+                              cur_freq < N3_FOUR_MIN_MHZ || cur_freq > N3_FOUR_MAX_MHZ ? "channel out of range" :
+                              !__atomic_load_n(&g_cp_want, __ATOMIC_ACQUIRE) ? "CP off" :
+                              __atomic_load_n(&g_four_hot, __ATOMIC_ACQUIRE) ? "too hot" : NULL;
+            int want = cur_ant == 9u && !__atomic_load_n(&g_four_fallback, __ATOMIC_ACQUIRE) && !why;
             if (want && (!four_owned || four_mhz != cur_freq || four_wide != g_rx_bw20)) {
-                if ((!four_owned && (g_dvr_want || g_dvr_recording)) || read_soc_temp_c() >= N3_HOT_C)
-                    want = 0;
+                if (!four_owned && (g_dvr_want || g_dvr_recording)) why = "recording";
+                else if (read_soc_temp_c() >= N3_HOT_C) why = "too hot";
                 else {
                     four_mhz = cur_freq;
                     four_wide = g_rx_bw20;
-                    want = four_start(&fd, four_mhz, four_wide) == 0;
+                    __atomic_store_n(&g_four_restarts, 0u, __ATOMIC_RELAXED);
+                    if (four_start(&fd, four_mhz, four_wide) < 0) why = n3_four_error();
                 }
+                want = !why;
             }
             int ready = want ? n3_four_poll() : -1;
+            if (ready < 0 && want) {
+                why = n3_four_error();
+                /* One failure does not end All four: a stream that ran is started again, but not twice in 10 s. */
+                if (__atomic_load_n(&g_four_live, __ATOMIC_ACQUIRE) && (!four_retry_us || now_us() - four_retry_us > 10000000ULL)) {
+                    err_str("[four] "); err_str(why); err_str(", starting the stream again\n");
+                    four_retry_us = now_us();
+                    __atomic_fetch_add(&g_four_restarts, 1u, __ATOMIC_RELAXED);
+                    ready = four_start(&fd, four_mhz, four_wide) == 0 ? n3_four_poll() : -1;
+                    if (ready < 0) why = n3_four_error();
+                }
+            }
             if (ready >= 0) {
                 if (ready && !__atomic_load_n(&g_four_live, __ATOMIC_ACQUIRE))
                     four_publish(cur_freq, cur_band, cur_ch, four_wide);
@@ -6109,8 +6144,8 @@ next_command:
                 continue;
             }
             if (cur_ant == 9u) {
-                __atomic_store_n(&g_four_fallback, 1u, __ATOMIC_RELEASE);
-                err_str("[four] no clean CP stream, returning to the legacy receiver\n");
+                if (!__atomic_load_n(&g_four_fallback, __ATOMIC_ACQUIRE)) four_fall_back(why);
+                err_str("[four] "); err_str(g_four_why); err_str(", returning to the legacy receiver\n");
             }
             /* A deferred tune can also fail before open (frequency outside
              * the four-input range). Never relabel the previous live channel. */
