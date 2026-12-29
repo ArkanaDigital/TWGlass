@@ -1556,10 +1556,10 @@ static void render_live_video_band(u32 freq_mhz, const char *band_lbl, u32 ch_nu
             cvbs_render_native_rows(g_cv, g_shm->pixels[slot], (int)SHM3_MAX_W, (int)g_stage_rows, rows);
         }
     } else {
-        u32 fh = g_locked_ntsc ? 480u : 576u;
-        shm_rows = fh;
-        slot = shm3_begin(CVBS_W, fh, fh, 0u);
-        draw_static_rows(g_shm->pixels[slot], SHM3_MAX_W, CVBS_W, 0u, CVBS_W, 0u, fh,
+        /* one field after the other: the display's video layer takes nothing else, and DJI's menus open only above that */
+        shm_rows = g_locked_ntsc ? 240u : 288u;
+        slot = shm3_begin(CVBS_W, shm_rows, 2u * shm_rows, SHM3_FMT_FIELD | (g_shm_gen & 1u ? SHM3_FMT_PARITY : 0u));
+        draw_static_rows(g_shm->pixels[slot], SHM3_MAX_W, CVBS_W, 0u, CVBS_W, 0u, shm_rows,
                          seq, bb, nbytes);
     }
     g_stage_open = 0;
