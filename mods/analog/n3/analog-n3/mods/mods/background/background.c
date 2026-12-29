@@ -147,6 +147,51 @@ int bg_redirect(const char *path, const char *conf, char *out, size_t n)
     return 1;
 }
 
+typedef struct { int x, y; } bg_point;             /* the UI's XPoint and XRect */
+typedef struct { int x1, y1, x2, y2; } bg_rect;
+
+typedef struct {
+    const void *image_class, *canvas_class;
+    void *(*new_object)(const void *class, void *arg);
+    void (*set_size)(void *canvas, bg_point size);
+    void (*scale)(void *canvas, bg_rect clip, void *bitmap, int frame, bg_rect to, bg_rect from,
+                  unsigned tl, unsigned tr, unsigned br, unsigned bl, char blend, char filter);
+    void (*set_bitmap)(void *image, void *bitmap);
+} bg_ui_t;
+
+/*
+ * The idle screen slides its picture left, a pixel every 80 ms for 30 s, and draws it unscaled:
+ * DJI's own are 2304x1080 for that, and a narrower one uncovers DJI's screen on the right. So a
+ * picture of another size is drawn once into a canvas of that one, filling it. Letting the UI
+ * scale it at every step halved the slide's speed: it draws with the processor.
+ * Offsets: 01.00.0900.
+ */
+static void bg_cover_slide(void *dialog, const bg_ui_t *ui)
+{
+    const bg_point full = { 2304, 1080 };
+    char *image = (char *)dialog + 0xb0, *bitmap, *canvas;
+    if (!ui->image_class || !ui->canvas_class || !ui->new_object || !ui->set_size || !ui->scale || !ui->set_bitmap) return;
+    if (*(void **)image != ui->image_class || !(bitmap = *(char **)(image + 0x68))) return;
+    const bg_point size = *(bg_point *)(bitmap + 0x38);
+    if (size.x <= 0 || size.y <= 0 || (size.x == full.x && size.y == full.y)) return;
+
+    bg_rect from = { 0, 0, size.x, size.y };
+    if ((long)size.x * full.y > (long)size.y * full.x) {
+        const int w = (int)((long)size.y * full.x / full.y);
+        from.x1 = (size.x - w) / 2;
+        from.x2 = from.x1 + w;
+    } else {
+        const int h = (int)((long)size.x * full.y / full.x);
+        from.y1 = (size.y - h) / 2;
+        from.y2 = from.y1 + h;
+    }
+    if (!(canvas = ui->new_object(ui->canvas_class, NULL))) return;
+    ui->set_size(canvas, full);
+    const bg_rect all = { 0, 0, full.x, full.y };
+    ui->scale(canvas, all, bitmap, 0, all, from, ~0u, ~0u, ~0u, ~0u, 0, 1);
+    if (*(void **)(canvas + 0x28)) ui->set_bitmap(image, canvas);      /* its surface: none without memory */
+}
+
 /* --------------------------------------------------------------- runtime */
 
 #ifndef ODJI_BG_TEST
@@ -272,6 +317,25 @@ int openat(int dirfd, const char *path, int flags, ...)
     return bg_do_openat(dirfd, path, flags, mode);
 }
 
+/* DJI's idle screen has its next picture */
+__attribute__((visibility("default")))
+void DuScreenSaverDialog_onLoaded(void *self, void *sender)
+{
+    static void (*real)(void *, void *);
+    static bg_ui_t ui;
+    if (!real) {
+        *(void **)&real = dlsym(RTLD_NEXT, "DuScreenSaverDialog_onLoaded");
+        ui.image_class = dlsym(RTLD_DEFAULT, "__vmt_MxBindableScrollImage");
+        ui.canvas_class = dlsym(RTLD_DEFAULT, "__vmt_GraphicsCanvas");
+        *(void **)&ui.new_object = dlsym(RTLD_DEFAULT, "EwNewObjectIndirect");
+        *(void **)&ui.set_size = dlsym(RTLD_DEFAULT, "GraphicsCanvas_OnSetFrameSize");
+        *(void **)&ui.scale = dlsym(RTLD_DEFAULT, "GraphicsCanvas_ScaleBitmap");
+        *(void **)&ui.set_bitmap = dlsym(RTLD_DEFAULT, "ViewsImage_OnSetBitmap");
+    }
+    if (real) real(self, sender);
+    bg_cover_slide(self, &ui);
+}
+
 static int bg_init(void)
 {
     bg_resolve();
@@ -312,7 +376,7 @@ static int mod_register_menu(const char *label, odji_menu_cb cb, void *ud)
 
 static const odji_mod_t MOD = {
     .name = "background",
-    .version = "0.1.0",
+    .version = "0.2.0",
     .api_version = ODJI_MOD_API_VERSION,
     .init = bg_init,
     .exit = bg_exit,

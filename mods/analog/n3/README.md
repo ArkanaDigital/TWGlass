@@ -53,7 +53,9 @@ The screenshots below are cropped host renders at native resolution with simulat
   **Aurora**, **Stars**, **Contours**, or stock DJI. **Bromo** is the default home wallpaper on
   N3. Any 1920×1080 JPEG placed in `/data/local/tmp/odji/bg/` also appears in both pickers.
   Home wallpaper applies at the next UI start; a new screensaver file is read as the slideshow
-  cycles.
+  cycles. DJI's UI slides the screensaver to the left, so a picture that is not 2304×1080, the
+  size of DJI's own, is scaled to fill that (a 1920×1080 one loses 90 rows at the top and at the
+  bottom).
 
 ![N3 quick bar](../../../docs/images/screenshots/n3-quick.png)
 ![N3 HUD preview and colour picker](../../../docs/images/screenshots/n3-hud.png)
