@@ -18,7 +18,8 @@ const { rate, apRate, captureMs, source, maxBuffer, timeoutMs } = targets.zv300.
 const flags = ["-std=gnu11", "-O3", "-Wall", "-Wextra",
   `-DN3_SHARED_VIDEO=${JSON.stringify(shared)}`, `-DN3_RECEIVER_VIDEO=${JSON.stringify(shared + ".secondary")}`,
   `-DN3_RATE=${rate}`, `-DN3_AP_RATE=${apRate}`, `-DN3_CAPTURE_MS=${captureMs}`, `-DN3_SOURCE=${JSON.stringify(source)}`,
-  `-DN3_MAX_BUFFER=${maxBuffer}`, `-DN3_TIMEOUT_MS=${timeoutMs}`, "mods/analog/view/fm_cvbs_demod.c", "-lm"];
+  `-DN3_MAX_BUFFER=${maxBuffer}`, `-DN3_TIMEOUT_MS=${timeoutMs}`, "mods/analog/view/fm_cvbs_demod.c",
+  "mods/analog/view/mrc4.c", "mods/analog/view/iqlp.c", "-lm"];
 
 before(() => {
   ccSanitized(bin, "mods/analog/n3/decoder.c", flags);
@@ -63,6 +64,49 @@ for (const pal of [false, true]) {
     verifyPattern(run(new Uint8Array(iq.buffer), "cs16"), pal);
   });
 }
+
+function fourInputs(pal: boolean) {
+  const ph = pattern(pal);
+  const iq = Buffer.alloc(ph.length * 8);
+  const sine = Int8Array.from({ length: 256 }, (_, i) => Math.round(95 * Math.sin(i * Math.PI / 128)));
+  for (let i = 0; i < ph.length; i++) {
+    for (let j = 0; j < 4; j++) {
+      const angle = ph[i] + 59 * j;
+      iq[8*i + 2*j] = sine[(angle + 64) & 255];
+      iq[8*i + 2*j + 1] = sine[angle & 255];
+    }
+  }
+  return iq;
+}
+
+test("N3 IQ8x4 combines aligned lanes, survives a stuck pair and recovers in the same stream", async () => {
+  const iq = fourInputs(false);
+  const { input, format } = await recording(new Blob([iq]), "iq8x4");
+  assert.equal(format, "iq8x4");
+  verifyPattern(run(input, format), false);
+  // A saturated pair can have more power than either live antenna.
+  for (let i = 0; i < iq.length; i += 8) iq.writeUInt32LE(0x7f80807f, i);
+  verifyPattern(run(iq, format), false);
+  const pal = fourInputs(true);
+  verifyPattern(run(pal, format), true);
+  const stream = Buffer.concat([input, iq, Buffer.alloc(2048 * 8), pal]);
+  const r = spawnSync(bin, ["stream-iq8x4"], { input: stream, maxBuffer: 12 * 1024 * 1024, timeout: 30000 });
+  assert.equal(r.status, 0, r.stderr.toString());
+  async function* packets() { yield r.stdout; }
+  let ntsc = 0, palCount = 0, gap = false;
+  for await (const field of previewFields(packets())) {
+    if (field?.standard === "NTSC") ntsc++;
+    if (!field && ntsc >= 16) gap = true;
+    if (field?.standard === "PAL" && gap) palCount++;
+  }
+  assert.ok(ntsc >= 16 && palCount >= 5, JSON.stringify({ ntsc, gap, palCount }));
+  await assert.rejects(recording(new Blob([iq.subarray(1)]), "iq8x4"), /at least/);
+  for (const mode of ["iq8x4", "stream-iq8x4"]) {
+    const short = spawnSync(bin, [mode], { input: iq.subarray(0, 127) });
+    assert.equal(short.status, 3);
+    assert.equal(short.stdout.length, 0);
+  }
+});
 
 test("N3 rejects broken BBD1 metadata before reading the payload", async () => {
   const h = Buffer.alloc(40);

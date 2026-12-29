@@ -1682,6 +1682,8 @@ static const uint32_t *sv_poll_video(uint32_t last_seq, uint32_t *out_seq,
             sv_scaler_prepare(&g_scl_live, m, s, m->flags);
             if (__atomic_load_n(&sl->gen, __ATOMIC_ACQUIRE) != gen) return NULL;
         }
+        /* The global timestamp can already describe the following commit. */
+        if (out_ts_us && (sl->fmt & SHM3_FMT_FIELD)) *out_ts_us = sl->ts_us;
         g_cur_scl = &g_scl_live;
         return m->pixels[s];
     }
@@ -1964,10 +1966,12 @@ static void sv_ensure_evfds(int *fds, int nfds)
 static void sv_poll_buttons(int *fds, int nfds,
                             long *back_down_ms, int *back_trig, int *back_in_menu,
                             long *up_down_ms, int *up_trig,
-                            int video_active, int popup_active,
+                            int video_active, int popup_active, int scanning,
                             int menu_open, long menu_closed_ms)
 {
     long now = sv_now_ms();
+    int scan_card = scanning && !popup_active;
+    popup_active |= scanning;
     for (int i = 0; i < nfds; i++) {
         if (fds[i] < 0) continue;
         struct sv_input_event ev;
@@ -2020,6 +2024,9 @@ static void sv_poll_buttons(int *fds, int nfds,
                     long held = (*back_down_ms > 0) ? (now - *back_down_ms) : 0;
                     /* The menu may already have closed on press before this worker polls. */
                     int cooled_down = (menu_closed_ms == 0L) || ((*back_down_ms - menu_closed_ms) >= 450L);
+                    if (scan_card && !*back_trig && !*back_in_menu && !menu_open &&
+                        held > 20L && held < 800L && g_menu_open)
+                        g_menu_open(ODJI_SCAN_BACK);
                     /* A short Back selects Exit, without taking the picture away. */
                     if (!*back_trig && !*back_in_menu && cooled_down &&
                         held > 20L && held < 800L &&
@@ -2109,6 +2116,9 @@ static void *sv_worker_main(void *arg)
     uint32_t prev_layout_flags = 0xffffffffu;
     unsigned long last_stock_gen = 0;
     long last_hk_us = 0;
+    int deferred = 0;
+    unsigned priority = 0, submit_n = 0;
+    uint64_t submit_sum = 0, submit_max = 0;
     long t_wake_us = 0;
     long perf_sum_wake_us = 0, perf_wake_cnt = 0, perf_sum_pre_us = 0, perf_pre_cnt = 0;
     unsigned long perf_seq_gaps = 0, perf_torn = 0;
@@ -2125,7 +2135,14 @@ static void *sv_worker_main(void *arg)
         long hk_now_us = sv_now_us();
         int frame_pending = (video_active && !popup_active && sv_shm_mapped() &&
                              sv_pub_seq() != g_pub_seen);
-        if (!frame_pending || hk_now_us - last_hk_us >= 20000L) {
+        /* Never wait for a display callback. Defer a due poll at most once, to the next
+         * strip or the existing 8 ms futex timeout, even under continuous publication. */
+        const int poll_due = !frame_pending || hk_now_us - last_hk_us >= 20000L;
+        deferred = !deferred && poll_due && frame_pending && g_on_layer && g_shm3 &&
+                   fl_due(g_shm3, last_seq, (uint64_t)hk_now_us,
+                          __atomic_load_n(&g_vp.next_us, __ATOMIC_RELAXED));
+        priority += (unsigned)deferred;
+        if (poll_due && !deferred) {
         last_hk_us = hk_now_us;
         long now = sv_now_ms();
         if ((evfds[0] < 0 || evfds[1] < 0 || evfds[2] < 0 || !g_menu_ver || !g_menu_composite) &&
@@ -2143,7 +2160,7 @@ static void *sv_worker_main(void *arg)
 
         sv_poll_buttons(evfds, 3, &back_down, &back_trig, &back_in_menu,
                         &up_down, &up_trig,
-                        video_active, popup_active || scanning, menu_open, menu_closed_ms);
+                        video_active, popup_active, scanning, menu_open, menu_closed_ms);
 
         if (g_nsurf == 0 && (++scan_tick % 20) == 0) {
             sv_find_surfaces();
@@ -2233,7 +2250,7 @@ static void *sv_worker_main(void *arg)
          * down (O03: that unmapped shm, hid the menu and double-blanked the panel). */
         /* A menu that has just closed is taken off the picture first: closing it removes that file. */
         int stale = video_active && !seq_changed && (g_menu_ver ? g_menu_ver() : 0UL) == last_menu_ver &&
-                    !sv_file_exists(SV_ANALOG_ON) && sv_now_ms() - last_frame_ms >= 2000L;
+                    sv_now_ms() - last_frame_ms >= 2000L && !sv_file_exists(SV_ANALOG_ON);
         if (src_px && (video_active ? !stale : seq_changed)) {
             /* The daemon hides the menu during a scan. The first picture
              * afterwards can return a console-initiated search to its grid. */
@@ -2268,6 +2285,8 @@ static void *sv_worker_main(void *arg)
                 last_stock_gen = __atomic_load_n(&g_stock_push_gen, __ATOMIC_RELAXED);
                 perf_win_start_us = sv_now_us();
                 perf_frames = 0;
+                priority = submit_n = 0;
+                submit_sum = submit_max = 0;
             }
             unsigned long cur_menu_ver = g_menu_ver ? g_menu_ver() : 0UL;
             if (!seq_changed && g_on_layer) {
@@ -2294,6 +2313,7 @@ static void *sv_worker_main(void *arg)
                 int used_single = 0;
                 const int nv12 = g_cur_scl && (g_shm3->slot[g_cur_slot].fmt & SHM3_FMT_NV12);
                 const int was_on_layer = g_on_layer;
+                const uint32_t before = g_vp.seq;
                 const int on_layer = fuse && sv_show_on_layer(seq_changed);
                 if (was_on_layer && !on_layer) {
                     __atomic_store_n(&g_on_layer, 0, __ATOMIC_RELEASE);
@@ -2305,6 +2325,13 @@ static void *sv_worker_main(void *arg)
                     hdz_argb(g_nv12_argb, (const uint8_t *)g_shm3->pixels[g_cur_slot], VP_SRC_W, VP_SRC_H, VP_SRC_H);
                 if (on_layer) {
                     t1 = sv_now_us();
+                    /* Successful field submissions only, before HUD work. Scanout comes later. */
+                    if (!nv12 && seq_changed && g_vp.seq != before && frame_ts_us && (uint64_t)t1 >= frame_ts_us) {
+                        const uint64_t elapsed = (uint64_t)t1 - frame_ts_us;
+                        submit_n++;
+                        submit_sum += elapsed;
+                        if (elapsed > submit_max) submit_max = elapsed;
+                    }
                     if (!was_on_layer) {
                         sv_cores_from(nv12);
                         __atomic_store_n(&g_fb_has_menu, 0, __ATOMIC_RELEASE);
@@ -2533,7 +2560,7 @@ static void *sv_worker_main(void *arg)
                     unsigned long ppus_now = __atomic_load_n(&g_prepush_us_sum, __ATOMIC_RELAXED);
                     unsigned long pp_n = pp_now - perf_pp0;
                     long stock_x10 = (win_us > 0) ? (long)((st_now - perf_stock0) * 10000000UL / (unsigned long)win_us) : 0L;
-                    snprintf(perf_msg, sizeof perf_msg, "perf (120f, %ld.%ldfps, shm->oled=%ldus p95<%dms, menu=%d, surfs=%d, 1surf=%d): up=%ldus menu=%ldus dma=%ldus repush=%ldus max=%ldus | wake=%ldus pre=%ldus gaps=%lu torn=%lu stock=%ld.%ld/s prepush=%lu(%ldus) staged=%lu shm=%d blk=%lu/%lu/%lu/%lu stk=%lu layer=%s skipped=%lu",
+                    const int used = snprintf(perf_msg, sizeof perf_msg, "perf (120f, %ld.%ldfps, shm->oled=%ldus p95<%dms, menu=%d, surfs=%d, 1surf=%d): up=%ldus menu=%ldus dma=%ldus repush=%ldus max=%ldus | wake=%ldus pre=%ldus gaps=%lu torn=%lu stock=%ld.%ld/s prepush=%lu(%ldus) staged=%lu shm=%d blk=%lu/%lu/%lu/%lu stk=%lu layer=%s skipped=%lu",
                            fps_x10 / 10L, fps_x10 % 10L, avg_lat, p95_ms,
                            cur_menu_ver != 0UL ? 1 : 0, g_nsurf, used_single,
                            perf_sum_up_us / 120L, perf_sum_menu_us / 120L,
@@ -2551,6 +2578,12 @@ static void *sv_worker_main(void *arg)
                            __atomic_exchange_n(&g_blk_ev[3], 0UL, __ATOMIC_RELAXED),
                            __atomic_exchange_n(&g_stock_through, 0UL, __ATOMIC_RELAXED),
                            g_on_layer ? "video" : "ui", g_vp.skipped);
+                    if (submit_n && used > 0 && (size_t)used < sizeof perf_msg)
+                        snprintf(perf_msg + used, sizeof perf_msg - (size_t)used,
+                                 " priority=%u submit_n=%u submit_avg_us=%llu submit_max_us=%llu",
+                                 priority, submit_n, (unsigned long long)(submit_sum / submit_n), (unsigned long long)submit_max);
+                    priority = submit_n = 0;
+                    submit_sum = submit_max = 0;
                     g_vp.skipped = 0UL;
                     pthread_t lt;
                     if (pthread_create(&lt, NULL, sv_log_thr, perf_msg) == 0) pthread_detach(lt);
@@ -2602,6 +2635,12 @@ static void *sv_worker_main(void *arg)
         }
 
         if (video_active && sv_shm_mapped()) {
+            /* A single wake can cover the commit and the next strip. Scale that strip
+             * before the next sleep, unless a newer publication will wake us anyway. */
+            if (seq_changed && g_on_layer && g_shm3 && g_shm3->source == SHM3_SOURCE_ANALOG &&
+                __atomic_load_n(&g_shm3->build_slot, __ATOMIC_ACQUIRE) != g_cur_slot &&
+                sv_pub_seq() == g_pub_seen)
+                fl_stage(g_shm3, (uint64_t)sv_now_us());
             /* Cross-process FUTEX_WAIT on publish word (SHM3 pub_seq / SHM2 seq). */
 #ifdef SYS_futex
             struct timespec fts = { 0, 8000000L };

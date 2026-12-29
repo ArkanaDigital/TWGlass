@@ -91,6 +91,50 @@ static void channels(void) {
     KEY(BACK); assert(!ui.channel_panel && !ui.dirty);
 }
 
+static void spectrum_and_start(void) {
+    const char *idle = "die=Stock-O4-Digital\narmed=0\nlink=0\nrecording=0\n";
+    const char *analog = "die=Sparrow2-Analog-RX\narmed=0\nlink=1\nrecording=0\n";
+    focus(AM_CAT_ANALOG, R_AUTO_SEARCH);
+    assert(!settings.search_start && KEY(OK) == AM_RES_APPLY && settings.search_start);
+    assert(!ui.action[0] && !ui.backend_dirty);
+    char conf[1536];
+    assert(am_settings_format(conf, sizeof conf, &settings) < (int)sizeof conf);
+    am_settings_parse("search_start=10\n", &settings);
+    assert(!settings.search_start);
+
+    focus(AM_CAT_HOME, R_MODE);
+    am_settings_parse(conf, &settings);
+    settings.mode = 0;
+    assert(settings.search_start && KEY(OK) == AM_RES_NONE && !ui.confirm_until);
+    am_status_parse(idle, &status);
+    assert(KEY(OK) == AM_RES_NONE && ui.confirm_until && !ui.action[0]);
+    status.link = 1;
+    assert(KEY(OK) == AM_RES_NONE && !ui.confirm_until);
+    status.link = 0;
+    assert(KEY(OK) == AM_RES_NONE && KEY(OK) == AM_RES_APPLY_CLOSE);
+    assert(!strcmp(ui.action, "find-start common") && !ui.backend_dirty);
+
+    focus(AM_CAT_ANALOG, R_SPECTRUM);
+    am_status_parse("die=Sparrow2-Analog-RX\narmed=0\nlink=1\n", &status);
+    assert(KEY(OK) == AM_RES_NONE && !ui.confirm_until);
+    am_status_parse(analog, &status);
+    assert(KEY(OK) == AM_RES_NONE && ui.confirm_until && !ui.action[0]);
+    status.recording = 1;
+    assert(KEY(OK) == AM_RES_NONE && !ui.confirm_until && !ui.spectrum);
+    status.recording = 0;
+    assert(KEY(OK) == AM_RES_NONE && ui.confirm_until);
+    status.armed = 1;
+    assert(KEY(OK) == AM_RES_NONE && !ui.confirm_until);
+    status.armed = 0;
+    assert(KEY(OK) == AM_RES_NONE && ui.confirm_until);
+    ms = ui.confirm_until;
+    assert(KEY(OK) == AM_RES_NONE && ui.confirm_until);
+    assert(KEY(OK) == AM_RES_APPLY_CLOSE && ui.spectrum && !ui.scan_running);
+    assert(!strcmp(ui.action, "spectrum common") && !ui.backend_dirty);
+    am_open_session(&ui, &settings, &status, ODJI_SCAN_BACK, ms);
+    assert(!ui.spectrum && !ui.quick && !ui.channel_panel && ui.cat == AM_CAT_ANALOG);
+}
+
 static void shortcuts(void) {
     focus(AM_CAT_ANALOG, R_QUICK);
     am_open_session(&ui, &settings, &status, TG_KEY_LEFT_CODE, ms);
@@ -434,7 +478,7 @@ static void picture(void) {
 
 int main(void) {
     ms = am_now_ms();
-    navigation(0); navigation(1); channels(); shortcuts(); hdzero(); hdzero_start(); music_entries();
+    navigation(0); navigation(1); channels(); spectrum_and_start(); shortcuts(); hdzero(); hdzero_start(); music_entries();
     screencast_entry(); backgrounds(); confirmations(); snapshots(); picture();
     focus(AM_CAT_HUD, R_HUD_SIZE);
     assert(KEY(RIGHT) == AM_RES_APPLY && settings.hud_size == G3H_SIZE_LARGE);

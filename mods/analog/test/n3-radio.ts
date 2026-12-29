@@ -27,7 +27,7 @@ export function buildWithRadio(dir: string, test: string, flags: string[] = []):
   writeFileSync(src, `${c}\n#define timespec host_timespec\n#include ${JSON.stringify(join(process.cwd(), test))}\n`);
   const cvbs = ["cvbs", "cvbs_sync", "cvbs_line", "cvbs_field"].map(f => join(SDR, "cvbs", `${f}.c`));
   execFileSync("cc", ["-c", "-O1", "-std=gnu11", "-Wall", "-Wextra", "-o", radio, "mods/analog/test/n3-radio.c"], { stdio: "inherit" });
-  ccSanitized(bin, src, ["-O1", "-std=gnu11", "-w", "-fno-builtin", ...flags, "-I", "mods/analog/test", "-I", SDR], [...cvbs, radio, "-lm"]);
+  ccSanitized(bin, src, ["-O1", "-std=gnu11", "-w", "-fno-builtin", `-DN3_SPECTRUM_MS=${targets.zv300.analog.menu.spectrumMs}`, ...flags, "-I", "mods/analog/test", "-I", SDR], [...cvbs, radio, "-lm"]);
   return bin;
 }
 

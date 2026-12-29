@@ -7,7 +7,7 @@
 
 static int keys[2], opened, calls;
 static long now = 10000, back, up, closed;
-static int back_trig, in_menu, up_trig, live = 1, popup, menu;
+static int back_trig, in_menu, up_trig, live = 1, popup, menu, scan;
 
 int test_clock_gettime(clockid_t clock, struct timespec *ts)
 {
@@ -29,7 +29,7 @@ static void event(int code, int value)
         struct sv_input_event ev = { .type = 1, .code = code, .value = value };
         assert(write(keys[1], &ev, sizeof ev) == sizeof ev);
     }
-    sv_poll_buttons(keys, 1, &back, &back_trig, &in_menu, &up, &up_trig, live, popup, menu, closed);
+    sv_poll_buttons(keys, 1, &back, &back_trig, &in_menu, &up, &up_trig, live, popup, scan, menu, closed);
 }
 
 static void transitions(void)
@@ -154,6 +154,16 @@ int main(void)
     now += 70;
     event(TG_KEY_BACK_CODE, 0);
     assert(calls == 6);
+    scan = 1;
+    event(TG_KEY_BACK_CODE, 1);
+    now += 70;
+    event(TG_KEY_BACK_CODE, 0);
+    assert(calls == 7 && opened == ODJI_SCAN_BACK);
+    popup = 1;
+    event(TG_KEY_BACK_CODE, 1);
+    now += 70;
+    event(TG_KEY_BACK_CODE, 0);
+    assert(calls == 7);
     close(keys[0]);
     close(keys[1]);
     return 0;

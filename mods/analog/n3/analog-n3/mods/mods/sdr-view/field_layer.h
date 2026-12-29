@@ -89,6 +89,18 @@ static int fl_draw(const sdr_shm3_t *m, unsigned s, uint32_t gen, int have, uint
     return 1;
 }
 
+/* A new camera field with less than a strip to the next estimated display cycle goes
+ * ahead of input and file polling. Do not extrapolate when a display stops returning buffers. */
+static int fl_due(const sdr_shm3_t *m, unsigned last, uint64_t now_us, uint64_t next_us)
+{
+    if (next_us <= now_us || __atomic_load_n(&m->commit_seq, __ATOMIC_ACQUIRE) == last ||
+        m->source != SHM3_SOURCE_ANALOG || m->mode != 1 || !(m->flags & 8u)) return 0;
+    const unsigned s = __atomic_load_n(&m->active_slot, __ATOMIC_ACQUIRE) % SHM3_NSLOTS;
+    const sdr_shm3_slot_t *sl = &m->slot[s];
+    const unsigned strip_us = (m->flags & 4u) ? 1001000 / (60 * 4) : 1000000 / (50 * 4);
+    return (sl->fmt & SHM3_FMT_FIELD) && now_us - sl->ts_us <= strip_us && next_us - now_us <= strip_us;
+}
+
 /* The rows there are of the field being decoded */
 static void fl_stage(const sdr_shm3_t *m, uint64_t now_us)
 {
@@ -96,7 +108,7 @@ static void fl_stage(const sdr_shm3_t *m, uint64_t now_us)
     if (s == __atomic_load_n(&m->active_slot, __ATOMIC_ACQUIRE) % SHM3_NSLOTS) return;
     const uint32_t gen = __atomic_load_n(&m->slot[s].gen, __ATOMIC_ACQUIRE);
     const int have = (int)__atomic_load_n(&m->slot[s].rows_ready, __ATOMIC_ACQUIRE);
-    fl_draw(m, s, gen, have, now_us);
+    if (have > 0) fl_draw(m, s, gen, have, now_us);
 }
 
 /* Slot `s` as published with `gen`. 0: handed to the display. 1: not this one, the layer stays.
@@ -117,7 +129,7 @@ static int fl_show(const sdr_shm3_t *m, unsigned s, uint32_t gen, uint64_t now_u
         g_vp.skipped++;
         return 1;
     }
-    return vp_push(b, now_us);
+    return vp_push(b, now_us, 1);
 }
 
 #endif

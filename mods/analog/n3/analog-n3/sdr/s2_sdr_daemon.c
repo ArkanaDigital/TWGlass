@@ -2226,6 +2226,131 @@ static void render_scan_progress(u32 done, u32 total, u32 cur_b, u32 cur_c, u32 
     shm_commit_draw_buf(slot, 2u, cur_mhz, best_db, 0u, 0u, ++g_scan_seq);
 }
 
+static s32 scan_dbm(u32 rms)
+{
+    const s32 db = -122 + approx_20log10(rms / 10u + 1u);
+    return db < -115 ? -115 : db > -20 ? -20 : db;
+}
+
+typedef struct { u32 band, ch, mhz; s32 db; } spectrum_bin;
+
+/* A bar is one measured channel, sorted by centre frequency. F8 and R7 share one. */
+static u32 spectrum_channels(spectrum_bin *bins, int all)
+{
+    u32 n = 0;
+    for (u32 b = 0; b < 11u; b++) {
+        if (!all && b >= 5u && b != 9u) continue;
+        for (u32 c = 0; c < 8u; c++) {
+            u32 mhz = BAND_FREQ[b][c], k = 0;
+            if (!mhz_to_nf(mhz)) continue;
+            while (k < n && bins[k].mhz < mhz) k++;
+            if (k < n && bins[k].mhz == mhz) continue;
+            for (u32 j = n++; j > k; j--) bins[j] = bins[j-1];
+            bins[k] = (spectrum_bin){ b, c, mhz, 0 };
+        }
+    }
+    return n;
+}
+
+static const spectrum_bin *spectrum_extreme(const spectrum_bin *bins, u32 n, int peak)
+{
+    const spectrum_bin *best = NULL;
+    for (u32 i = 0; i < n; i++)
+        if (bins[i].db && (!best || (peak ? bins[i].db > best->db : bins[i].db < best->db)))
+            best = bins + i;
+    return best;
+}
+
+static void spectrum_readout(u32 *dst, u32 x, u32 y, const spectrum_bin *bin, u32 colour)
+{
+    if (!bin) { px_text_buf(dst, x, y, "-", AM_QUIET); return; }
+    char line[48], *p = buf_str(line, BAND_NAMES[bin->band]);
+    p = buf_u64(p, bin->ch+1u); p = buf_str(p, "   ");
+    p = buf_u64(p, bin->mhz); p = buf_str(p, " MHz   ");
+    p = buf_s64(p, bin->db); buf_str(p, " dBm");
+    px_text_buf(dst, x, y, line, colour);
+}
+
+static void spectrum_draw(const spectrum_bin *bins, u32 n, u32 at, u32 remaining)
+{
+    const spectrum_bin *high = spectrum_extreme(bins, n, 1), *low = spectrum_extreme(bins, n, 0);
+    u32 slot, *dst = shm_acquire_draw_buf(&slot);
+    if (slot >= SHM3_NSLOTS) return; /* avoid the full-canvas file fallback for repeated sweeps */
+    px_fill_buf(dst, 0, 0, CANVAS_W, CANVAS_H, AM_GROUND);
+    px_fill_buf(dst, 58, 42, 524, 276, AM_SELECT);
+    px_fill_buf(dst, 58, 42, 2, 276, AM_ACCENT);
+    px_text_buf(dst, 78, 57, "LIVE SPECTRUM    |    Channel levels in MHz", AM_ACCENT);
+    char label[40], *p = buf_u64(label, remaining);
+    buf_str(p, "s   Back to stop");
+    px_text_buf(dst, 562u-(u32)slen(label)*6u, 57, label, AM_QUIET);
+    for (u32 i = 0; i < 4u; i++) {
+        buf_s64(label, -20 - (s32)i*30);
+        px_text_buf(dst, 78, 84+i*48u, label, AM_QUIET);
+        px_fill_buf(dst, 106, 87+i*48u, 456, 1, AM_BORDER);
+    }
+    for (u32 i = 0; i < n; i++) {
+        u32 x = 106 + i*456u/n, w = 456u/n - 1u;
+        if (bins[i].db) {
+            u32 h = 2u + (u32)(bins[i].db+115)*8u/5u;
+            u32 col = bins+i == high ? AM_ACCENT : bins+i == low ? AM_GOOD : AM_QUIET;
+            px_fill_buf(dst, x, 241u-h, w, h, col);
+        }
+        if (i == at) px_fill_buf(dst, x, 243, w, 3, AM_TEXT);
+        if (i % 8 == 0 && n-i >= 5) {
+            buf_u64(label, bins[i].mhz);
+            px_text_buf(dst, x, 251, label, AM_QUIET);
+        }
+    }
+    buf_u64(label, bins[n-1].mhz);
+    px_text_buf(dst, 538, 251, label, AM_QUIET);
+    px_text_buf(dst, 78, 276, "PEAK", AM_ACCENT);
+    spectrum_readout(dst, 118, 276, high, AM_TEXT);
+    px_text_buf(dst, 330, 276, "QUIETEST", AM_GOOD);
+    spectrum_readout(dst, 398, 276, low, AM_TEXT);
+    px_text_buf(dst, 78, 297, "Estimated levels   |   Returns to the original channel", AM_QUIET);
+    shm_commit_draw_buf(slot, 2u, bins[at].mhz, bins[at].db, 0u, 0u, ++g_scan_seq);
+}
+
+/* Back reopens the menu. An incoming command also stops the sweep before the usual
+ * post-search handling, which honours a return to digital even during a scan. */
+static int spectrum_stop(s64 offset)
+{
+    s64 fd = sys_open(PATH_ANALOG_ON, O_RDONLY, 0);
+    if (fd >= 0) { sys_close((int)fd); return 1; }
+    fd = sys_open(PATH_ANALOG_CMD, O_RDONLY, 0);
+    if (fd < 0) return 1;
+    s64 end = sys_lseek((int)fd, 0, SEEK_END);
+    sys_close((int)fd);
+    return end != offset;
+}
+
+static void run_spectrum(int fd, int all, s64 offset)
+{
+    spectrum_bin bins[11*8];
+    const u32 n = spectrum_channels(bins, all);
+    const u64 stop = now_us() + N3_SPECTRUM_MS * 1000ULL;
+    u64 next_draw = 0;
+    if (!n || shm_ensure_mapped() != 0) return;
+    for (u32 i = 0; now_us() < stop && !spectrum_stop(offset); i = (i+1u) % n) {
+        u32 rms = scan_level(fd, mhz_to_nf(bins[i].mhz));
+        bins[i].db = rms ? scan_dbm(rms) : 0;
+        u64 now = now_us();
+        if (now >= stop || !rms) break;
+        if (now >= next_draw || i+1u == n) {
+            spectrum_draw(bins, n, i, (u32)((stop-now+999999u)/1000000u));
+            next_draw = now + 100000u;
+        }
+    }
+}
+
+static int scan_allowed(const char *line, int live)
+{
+    if (starts_with(line, "search ")) return 1; /* existing manual search */
+    if (__atomic_load_n(&g_dvr_want, __ATOMIC_ACQUIRE) || __atomic_load_n(&g_dvr_recording, __ATOMIC_ACQUIRE)) return 0;
+    if (live) return streq(line, "spectrum all") || streq(line, "spectrum common");
+    return streq(line, "find-start all") || streq(line, "find-start common");
+}
+
 /* ---- Live hardware 5.8 GHz channel scan (common=A,B,E,F,R,H | all=all 11 bands) ----
  * Returns how many channels have a signal. Without one it names no best channel. */
 static u32 run_live_scan(int fd, int scan_all, u32 *out_best_b, u32 *out_best_c, s32 *out_best_db)
@@ -2265,9 +2390,7 @@ static u32 run_live_scan(int fd, int scan_all, u32 *out_best_b, u32 *out_best_c,
             if (nf == 0u) continue;
             const u32 rms = scan_level(fd, nf);
             if (!rms) continue;
-            s32 dbm = -112 + approx_20log10((rms / 10u) + 1u) - 10;
-            if (dbm < -115) dbm = -115;
-            if (dbm > -20)  dbm = -20;
+            s32 dbm = scan_dbm(rms);
             g_scan_rms[b][c] = rms;
             g_scan_db[b][c]  = dbm;
             if (scanned < 88u) rms_list[scanned] = rms;
@@ -3983,7 +4106,7 @@ static void demod_ensure_config(u32 vmode, int reset_demod, u32 ant_sel)
     int fresh = reset_demod || !g_cv_inited || g_cv_fs != want_fs;
     if (fresh) rescue = 0;
     int preset = __atomic_load_n(&g_picture_preset, __ATOMIC_RELAXED);
-    n3_picture(&c, preset, fresh || preset != N3_AUTO ? 0 : cvbs_stats(g_cv)->click_rate, &rescue);
+    n3_picture(&c, preset, fresh || (preset != N3_AUTO && preset != N3_RESCUE) ? 0 : cvbs_stats(g_cv)->click_rate, &rescue);
     __atomic_store_n(&g_calm, !c.no_tnr, __ATOMIC_RELAXED);
     if (fresh) {
         cvbs_init(g_cv, &c);
@@ -5238,7 +5361,10 @@ int c_main(int argc, char **argv)
                                 shm_close_digital();
                             }
                             write_analog_status(0, -110, frames, (u32)((now_us() - t_start) / 1000000ULL));
-                        } else if (starts_with(line, "search ")) {
+                        } else if (scan_allowed(line, cur_mode)) {
+                            const int spectrum = starts_with(line, "spectrum ");
+                            const int starting = starts_with(line, "find-start ");
+                            if (starting) load_analog_conf(&cur_band, &cur_ch, &cur_freq, &cur_ant);
                             seize_reload(&fd); /* a band scan retunes: needs the stock search back */
                             if (ensure_analog_rf(&fd) == 0) {
                                 if (g_slot2) n3_scan_slot(fd, 0u);   /* the scan judges levels at 10 MHz */
@@ -5247,9 +5373,13 @@ int c_main(int argc, char **argv)
                                     apply_rf_gain_idx(fd, 12); /* full sensitivity during band scan */
                                 }
                                 sys_unlink(PATH_ANALOG_ON);
-                                int do_all = starts_with(line + 7, "all");
+                                int do_all = starts_with(line + (spectrum ? 9 : starting ? 11 : 7), "all");
                                 u32 bb = cur_band, bc = cur_ch > 0 ? cur_ch - 1u : 0u;
-                                const u32 found = run_live_scan(fd, do_all, &bb, &bc, &cur_dbm);
+                                u32 found = 0;
+                                if (!saved || !sdr_cmd_has_digital(nl + 1)) {
+                                    if (spectrum) run_spectrum(fd, do_all, cmd_cur.offset);
+                                    else found = run_live_scan(fd, do_all, &bb, &bc, &cur_dbm);
+                                }
                                 /* Flush stale stick presses queued during scan, while honoring any
                                  * set-mode digital request that arrived before or during the scan. */
                                 int want_digital = (saved && sdr_cmd_has_digital(nl + 1)) ? 1 : 0;
@@ -5286,9 +5416,12 @@ int c_main(int argc, char **argv)
                                 }
                                 if (found) { cur_band = bb; cur_ch = bc + 1u; cur_freq = BAND_FREQ[bb][bc]; }
                                 PUBLISH_TUNED_CH();
-                                g_nf_override = 0u;
-                                g_finetune_nf = 0;
-                                u32 nf = mhz_to_nf(cur_freq);
+                                if (!spectrum) {
+                                    g_nf_override = 0u;
+                                    g_finetune_nf = 0;
+                                }
+                                /* A sweep must return even to a manually fine-tuned channel. */
+                                u32 nf = spectrum && last_tuned_nf ? last_tuned_nf : mhz_to_nf(cur_freq);
                                 if (nf) {
                                     u32 tres[2] = {0};
                                     s2_cmd(fd, CMD_TUNE_5G, nf, 0, 0, 0, &rsp, tres, sizeof(tres), 3000);

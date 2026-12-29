@@ -254,7 +254,8 @@ export function buildN3Decoder(root: string, ndk: string, dst: string) {
     `-DN3_NOTICES=${JSON.stringify(notices)}`, `-DN3_BUILD=${JSON.stringify(targets.zv300.incremental)}`,
     `-DN3_ION=${JSON.stringify(panel.ion)}`, `-DN3_DISPLAY=${JSON.stringify(panel.display)}`,
     `-DN3_WIDTH=${panel.width}`, `-DN3_HEIGHT=${panel.height}`, `-DN3_PLANE=${panel.plane}`, `-DN3_BENCH_MS=${panel.benchMs}`,
-    join(dir, "n3/decoder.c"), join(dir, "n3/panel.c"), join(dir, "view/fm_cvbs_demod.c"), "-ldl", "-o", dst]);
+    join(dir, "n3/decoder.c"), join(dir, "n3/panel.c"), join(dir, "view/fm_cvbs_demod.c"),
+    join(dir, "view/mrc4.c"), join(dir, "view/iqlp.c"), "-lm", "-ldl", "-o", dst]);
   run(tc.strip, ["--strip-all", dst]);
   checkElf(tc.readelf, dst, basename(dst));
 }
@@ -426,7 +427,7 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, decoder
     return data;
   };
   const daemon = freestanding("s2_sdr_daemon", [
-    ...iqp,
+    ...iqp, `-DN3_SPECTRUM_MS=${targets.zv300.analog.menu.spectrumMs}`,
     // All four cores. Without its dot product the HDZero decoder falls behind the radio.
     "-mcpu=cortex-a55", "-mno-outline-atomics", "-O3", "-Wall", "-Wextra",
     // The optional receiver reuses its own ELF for the decoder child. The

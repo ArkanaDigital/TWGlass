@@ -23,6 +23,7 @@
   import BootControl from "./BootControl.svelte";
   import DeviceStatus from "./DeviceStatus.svelte";
   import ModHeader from "./ModHeader.svelte";
+  import N3CameraProfiles from "./N3CameraProfiles.svelte";
   import OverviewTabs from "./OverviewTabs.svelte";
   import VideoStatus from "./VideoStatus.svelte";
 
@@ -671,6 +672,8 @@
                   <button disabled={busy || video.mode === "DJI"} onclick={() => analogAction("return")}>Return to DJI O4</button>
                 </div>
                 <p class="small muted">Picking a channel starts Analog, which takes about 5 seconds.</p>
+                <N3CameraProfiles {settings} disabled={busy || analogState.switching}
+                  apply={(changes) => analogAction("set", changes)} />
                 <div class="fields">
                   {#each Object.entries(analogSettings).filter(([id]) => id !== "mode") as [id, setting] (id)}
                     {@const current = settings[id] ?? ""}
@@ -807,8 +810,8 @@
   {/if}
   {#if installed && !preview}
     <p class="small muted">Decode {captureMs} ms on the goggles. Use {rate / 1e6} MS/s for raw recordings. BBD1 also supports {apRate / 1e6} MS/s.</p>
-    <label class="small control">Recording (.bbd, .cs16 or .phase8)
-      <input type="file" disabled={busy} accept=".bbd,.cs16,.phase8" onchange={(e) => {
+    <label class="small control">Recording (.bbd, .cs16, .iq8x4 or .phase8)
+      <input type="file" disabled={busy} accept=".bbd,.cs16,.iq8x4,.phase8" onchange={(e) => {
         const f = e.currentTarget.files?.[0];
         e.currentTarget.value = "";
         if (f) void run("recording", f);

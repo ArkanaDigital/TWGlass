@@ -113,6 +113,72 @@ static void not_ours(void)
     assert(fl_show(&shm, 1, 7, 1) == -1);
 }
 
+/* A 60 Hz display returns the previous field only when it has latched a replacement.
+ * PAL on that panel skips a return every five fields. Also cover native 50 Hz. */
+static void cadence(int ntsc, unsigned hz)
+{
+    vp_clock_t clock = {0};
+    const unsigned tick = (1000000 + hz / 2) / hz;
+    uint64_t now = 1000000;
+    shm.mode = 1;
+    shm.flags = 1u | 8u | (ntsc ? 4u : 0u);
+    shm.active_slot = 0;
+    shm.slot[0].fmt = SHM3_FMT_FIELD;
+    shm.commit_seq = 42;
+    for (unsigned i = 0; i < 120; ++i) {
+        now += tick * (!ntsc && hz == 60 && i % 5 == 4 ? 2u : 1u);
+        const uint64_t edge = vp_next_cycle(&clock, now + (i % 3) * 150);
+        if (i < 3) {
+            assert(!edge);
+            continue;
+        }
+        assert(edge >= now + tick && edge <= now + tick + 300);
+        shm.slot[0].ts_us = edge - 3000;
+        assert(fl_due(&shm, 41, edge - 2900, edge));
+        assert(!fl_due(&shm, 42, edge - 2900, edge));  /* strip, no commit */
+        assert(!fl_due(&shm, 41, edge + 1, edge));     /* stale display hint */
+        shm.slot[0].ts_us = edge - 9000;
+        assert(!fl_due(&shm, 41, edge - 8600, edge));  /* room to poll */
+        assert(!fl_due(&shm, 41, edge - 2000, edge));  /* old field */
+        shm.slot[0].ts_us = edge - 4600;
+        assert(fl_due(&shm, 41, edge - 4500, edge) == !ntsc);
+        shm.source = SHM3_SOURCE_HDZERO;
+        assert(!fl_due(&shm, 41, edge - 2200, edge));
+        shm.source = SHM3_SOURCE_ANALOG;
+        shm.flags &= ~8u;  /* loss of lock */
+        assert(!fl_due(&shm, 41, edge - 2200, edge));
+        shm.flags |= 8u;
+    }
+    const unsigned other = hz == 60 ? 20000 : 16667;
+    for (unsigned i = 0; i < 3; i++) {
+        now += other;
+        assert(vp_next_cycle(&clock, now) == (i == 2 ? now + other : 0));
+    }
+    assert(!vp_next_cycle(&clock, now + 60000)); /* display stalled */
+    assert(!vp_next_cycle(&clock, now + 60010)); /* callbacks bunched up */
+    assert(!vp_next_cycle(&clock, now + 60010 + tick));
+}
+
+/* A commit and the next strip can share a wake. Keep the strip for the next field,
+ * without pushing a partial picture or drawing from the slot after a commit. */
+static void next_strip(void)
+{
+    shm.active_slot = 0;
+    shm.build_slot = 1;
+    shm.slot[1] = (sdr_shm3_slot_t){ .gen = 8, .w = CVBS_W, .h = 240, .stride = CVBS_W,
+                                    .frame_h = 480, .fmt = SHM3_FMT_FIELD | SHM3_FMT_PARITY };
+    g_fl.gen = 0;
+    fl_stage(&shm, 1);
+    assert(!g_fl.gen);
+    shm.slot[1].rows_ready = 60;
+    fl_stage(&shm, 2);
+    assert(g_fl.gen == 8 && g_fl.lines == 60 && g_fl.rows > 0 && g_fl.rows < H && !g_fl.b->queued);
+    shm.slot[1].rows_ready = 240;
+    shm.active_slot = 1;
+    fl_stage(&shm, 3);
+    assert(g_fl.lines == 60 && !g_fl.b->queued);
+}
+
 static const uint8_t *no_mirror(void) { return NULL; }
 
 int main(void)
@@ -127,5 +193,9 @@ int main(void)
     still(0);
     still(1);
     not_ours();
+    cadence(1, 60);
+    cadence(0, 60);
+    cadence(0, 50);
+    next_strip();
     return 0;
 }

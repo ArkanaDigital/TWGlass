@@ -2,8 +2,9 @@
 import { targets } from "#core/targets.ts";
 
 const { rate, apRate, captureMs } = targets.zv300.analog.decoder;
-export type Format = "phase8" | "cs16" | "fms8" | "fms8-ap";
+export type Format = "iq8x4" | "phase8" | "cs16" | "fms8" | "fms8-ap";
 export function sampleBytes(format: Format) {
+  if (format === "iq8x4") return rate * captureMs / 1000 * 8;
   if (format === "fms8-ap") return apRate * captureMs / 1000;
   if (format !== "cs16" && format !== "phase8" && format !== "fms8") throw new Error("Unsupported N3 recording format.");
   return rate * captureMs / 1000 * (format === "cs16" ? 4 : 1);
@@ -12,9 +13,9 @@ export function sampleBytes(format: Format) {
 // BBD1 from TamairNV/analog-n3 stores signed FM increments after a fixed
 // header and event table. Only read one window, even for very large captures.
 export async function recording(file: Blob, extension: string | undefined) {
-  if (extension !== "bbd" && extension !== "phase8" && extension !== "cs16")
-    throw new Error("Select a .bbd, .cs16 or .phase8 recording.");
-  let format: Format = extension === "cs16" ? "cs16" : "phase8";
+  if (extension !== "iq8x4" && extension !== "bbd" && extension !== "phase8" && extension !== "cs16")
+    throw new Error("Select a .bbd, .cs16, .iq8x4 or .phase8 recording.");
+  let format: Format = extension === "bbd" ? "phase8" : extension;
   let start = 0;
   if (extension === "bbd") {
     const h = new DataView(await file.slice(0, 40).arrayBuffer());

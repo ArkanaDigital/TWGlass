@@ -13,6 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <time.h>
 #include "sdr_shm3.h"
 
 #define VP_PITCH(w) (((w) + 255) & ~255)
@@ -40,7 +41,32 @@ typedef struct {
 _Static_assert(sizeof(vp_blend_t) == 24 && sizeof(vp_frame_t) == 0x330 &&
                offsetof(vp_frame_t, uv_offset) == 0x60 && offsetof(vp_frame_t, planes) == 0xb0, "N3 display ABI");
 
-typedef struct { vp_frame_t frame; uint8_t *px; uint32_t seq; int queued; } vp_buf_t;
+typedef struct { vp_frame_t frame; uint8_t *px; uint32_t seq; int queued, analog; } vp_buf_t;
+
+/* Recycle times are a hint about display cadence, never permission to write a queued buffer.
+ * Accept one missing return (e.g. 50 fields/s on a 60 Hz LCD) and discard irregular callbacks. */
+typedef struct {
+    uint64_t last_us;
+    unsigned period_us, matches;
+} vp_clock_t;
+
+static uint64_t vp_next_cycle(vp_clock_t *c, uint64_t us)
+{
+    const uint64_t interval = us - c->last_us;
+    const unsigned hz60 = (1000000 + 30) / 60, hz50 = 1000000 / 50;
+    const unsigned cycles = interval > (hz50 + 2 * hz60) / 2 ? 2 : 1;
+    const uint64_t tick = interval / cycles;
+    const unsigned period = tick < (hz60 + hz50) / 2 ? hz60 : hz50;
+    c->last_us = us;
+    if (tick < period - period / 16 || tick > period + period / 16) {
+        c->period_us = c->matches = 0;
+        return 0;
+    }
+    if (c->period_us != period) c->matches = 0;
+    c->period_us = period;
+    if (c->matches < 3) c->matches++;
+    return c->matches == 3 ? us + period : 0;
+}
 
 static struct {
     void *(*handle)(void);                      /* display-hook */
@@ -64,7 +90,9 @@ static struct {
     unsigned missed;                            /* in a row */
     unsigned long skipped;                      /* for the presenter's log */
     uint64_t retry_us;
-    pthread_mutex_t mu;                         /* buf[].seq and queued: the display has a thread of its own */
+    vp_clock_t clock;
+    uint64_t next_us;                           /* read by the presenter without taking mu */
+    pthread_mutex_t mu;                         /* buf[].seq, queued and clock: the display has a thread of its own */
 } g_vp = { .mu = PTHREAD_MUTEX_INITIALIZER };
 
 /* Twice the size, and other numbers for the same colours: HDZero sends BT.601 over the full
@@ -104,6 +132,14 @@ static int vp_returned(void *inst, int8_t plane, void *frame, void *user)
     for (int i = 0; i < VP_BUFS; i++) {
         if (frame != &g_vp.buf[i].frame || !g_vp.buf[i].queued) continue;
         const uint32_t seq = g_vp.buf[i].seq;
+        if (g_vp.buf[i].analog) {
+            struct timespec ts;
+            if (!clock_gettime(CLOCK_MONOTONIC, &ts)) {
+                const uint64_t now = (uint64_t)ts.tv_sec * 1000000 + (uint64_t)ts.tv_nsec / 1000;
+                const uint64_t next = vp_next_cycle(&g_vp.clock, now);
+                __atomic_store_n(&g_vp.next_us, next, __ATOMIC_RELAXED);
+            }
+        }
         for (int k = 0; k < VP_BUFS; k++)
             if ((int32_t)(g_vp.buf[k].seq - seq) <= 0) g_vp.buf[k].queued = 0;
         break;
@@ -155,6 +191,8 @@ static void vp_close(void)
     g_vp.mem = 0;
     pthread_mutex_lock(&g_vp.mu);
     memset(g_vp.buf, 0, sizeof g_vp.buf);
+    g_vp.clock = (vp_clock_t){0};
+    __atomic_store_n(&g_vp.next_us, 0, __ATOMIC_RELAXED);
     pthread_mutex_unlock(&g_vp.mu);
     g_vp.missed = 0;
 }
@@ -230,12 +268,13 @@ static int vp_miss(void)
 }
 
 /* 0, or -1: the layer is not to be had, ask again with the next picture. */
-static int vp_push(vp_buf_t *b, uint64_t now_us)
+static int vp_push(vp_buf_t *b, uint64_t now_us, int analog)
 {
     int r = g_vp.mem_sync(b->frame.mem, 1);
     pthread_mutex_lock(&g_vp.mu);
     b->seq = ++g_vp.seq;
     b->queued = 1;
+    b->analog = analog;
     pthread_mutex_unlock(&g_vp.mu);
     if (!r) r = g_vp.push(VP_PLANE, &b->frame, b->px, g_vp.w, g_vp.h, VP_PITCH(g_vp.w));
     if (r) {
@@ -260,7 +299,7 @@ static int vp_show(const sdr_shm3_t *m, unsigned s, uint32_t gen, uint64_t now_u
         g_vp.skipped++;
         return 1;
     }
-    return vp_push(b, now_us);
+    return vp_push(b, now_us, 0);
 }
 
 #endif

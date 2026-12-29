@@ -150,6 +150,7 @@ typedef struct {
     int video_mode;      /* 0 COLOR, 1 B/W LONG RANGE (v9 RAW CLR = 2 migrates to 0) */
     int color_sat;       /* colour saturation, % of the standard level (daemon set-sat), default 100 */
     int deinterlace;     /* 0 BOB, 1 ELA, 2 WEAVE, 3 ADAPTIVE */
+    int search_start;
     int scan_bands;      /* 0 ALL 88, 1 COMMON 48 */
     int rx_bw, picture_preset, click_filter, temporal_filter, hold_lost_lines;
     int aspect;          /* 0 4:3, 1 16:9; legacy Zoom also rendered as 16:9 */
@@ -194,7 +195,7 @@ typedef struct {
 
 typedef struct {
     int  link, armed, signal_db, temp_c, frames, uptime_s;
-    int  recording;
+    int  recording, scan_ready;
     int  hdz_standalone;
     int  hdz_mhz, hdz_search;  /* the HDZero session's channel, and whether it is looking for a camera */
     char die[32];
@@ -259,7 +260,7 @@ typedef struct {
     int stats;            /* 1 = Live Telemetry & Pipeline Stats overlay */
     int chan_band, chan_ch;
 
-    int scan_running;
+    int scan_running, spectrum;
     long scan_start;
     char action[64];      /* backend command queued for analog.cmd */
     char toast[96];
@@ -823,6 +824,8 @@ void am_settings_parse(const char *text, am_settings_t *s)
         else s->deinterlace = atoi(v);
     }
     am_get_int(text, "scan_bands", &s->scan_bands);
+    const char *start = am_find_key(text, "search_start");
+    s->search_start = start && *start == '1' && (!start[1] || start[1] == '\n' || start[1] == '\r');
     am_get_int(text, "aspect", &s->aspect);
     am_get_int(text, "rx_bw", &s->rx_bw);
     am_get_int(text, "picture_preset", &s->picture_preset);
@@ -931,7 +934,7 @@ int am_settings_format(char *out, size_t n, const am_settings_t *s)
     else snprintf(fine, sizeof fine, "%d", s->fine_tune);
     return snprintf(out, n,
         "mode=%d\nband=%s\nchannel=%d\nfreq_mhz=%d\nfine_tune=%s\n"
-        "standard=%d\nvideo_mode=%d\ncolor_sat=%d\nsat_rev=1\ndeinterlace=%d\nscan_bands=%d\naspect=%d\nscale_mode=%d\nantenna=%d\n"
+        "standard=%d\nvideo_mode=%d\ncolor_sat=%d\nsat_rev=1\ndeinterlace=%d\nscan_bands=%d\nsearch_start=%d\naspect=%d\nscale_mode=%d\nantenna=%d\n"
         "gain=%d\nstartup=%d\nmenu_side=%d\ntheme=%s\ntheme_idx=%d\n"
         "night_stock_ui=%d\nbrightness=%d\nhome_bg=%s\nidle_bg=%s\nbg_rev=%d\n"
         "dji_menu_beeps=%d\ndji_warnings=%d\nodji_menu_beeps=%d\n"
@@ -942,7 +945,7 @@ int am_settings_format(char *out, size_t n, const am_settings_t *s)
         "mirror=%d\nflip=%d\npreset_slot=%d\n"
         "rx_bw=%d\npicture_preset=%d\nclick_filter=%d\ntemporal_filter=%d\nhold_lost_lines=%d\n",
         s->mode, TG_CHANNEL_BANDS[s->band], s->channel, s->freq_mhz, fine,
-        s->standard, s->video_mode, s->color_sat, s->deinterlace, s->scan_bands, s->aspect, s->scale_native, s->antenna,
+        s->standard, s->video_mode, s->color_sat, s->deinterlace, s->scan_bands, s->search_start, s->aspect, s->scale_native, s->antenna,
         s->gain, s->startup, s->menu_side, s->theme, s->theme_idx,
         s->night_stock_ui, s->brightness, s->home_bg, s->idle_bg, s->bg_rev,
         s->dji_menu_beeps, s->dji_warnings, s->odji_menu_beeps,
@@ -996,6 +999,8 @@ void am_status_parse(const char *text, am_status_t *st)
     am_get_int(text, "hdz_mhz", &n.hdz_mhz);
     am_get_int(text, "hdz_search", &n.hdz_search);
     /* An incomplete snapshot must not turn missing fields into idle zeros. */
+    n.scan_ready = am_status_flag(text, "armed", '0') && am_status_flag(text, "recording", '0') &&
+                   (am_status_flag(text, "link", '0') || am_status_flag(text, "link", '1'));
     n.hdz_standalone = am_status_flag(text, "hdz_standalone", '1') &&
                        am_status_flag(text, "link", '0') && am_status_flag(text, "armed", '0') &&
                        am_status_flag(text, "recording", '0');
@@ -1050,7 +1055,7 @@ static int am_scan_result(am_ui_t *ui, am_settings_t *s, const am_status_t *st)
 enum {
     /* Analog FPV */
     R_MODE = 0, R_DVR_REC, R_BAND, R_CHANNEL, R_VIDEO_MODE, R_SAT, R_DEINTERLACE, R_ASPECT,
-    R_ANTENNA, R_GAIN, R_STANDARD, R_FINE, R_SEARCH, R_CH_GRID,
+    R_ANTENNA, R_GAIN, R_STANDARD, R_FINE, R_SEARCH, R_CH_GRID, R_SPECTRUM, R_AUTO_SEARCH,
     /* Analog HUD Customization */
     R_HUD_SIDE, R_HUD_LAYOUT, R_HUD_FONT, R_HUD_SIZE, R_HUD_COLOR, R_TOP_BAR,
     /* Audio & Beeps */
@@ -1099,7 +1104,7 @@ static const char *const AM_CLICKS[] = { "Auto", "Single samples", "Median 3", "
 static const int AM_CAT_ROWS[AM_CAT_COUNT][25] = {
     { R_QUICK, R_BANDWIDTH, R_ANTENNA, R_ASPECT, R_PRESET, R_HUD_SIDE,
       R_HUD_SIZE, R_CLICK, R_HOLD, R_TEMPORAL, R_VIDEO_MODE, R_SAT, R_DEINTERLACE,
-      R_CH_GRID, R_SEARCH, R_BAND, R_CHANNEL, R_GAIN, R_STANDARD, R_FINE, R_DVR_REC, R_MODE, -1 },
+      R_CH_GRID, R_SEARCH, R_SPECTRUM, R_AUTO_SEARCH, R_BAND, R_CHANNEL, R_GAIN, R_STANDARD, R_FINE, R_DVR_REC, R_MODE, -1 },
     { R_HUD_SIDE, R_HUD_LAYOUT, R_HUD_FONT, R_HUD_SIZE, R_HUD_COLOR, R_TOP_BAR, -1 },
     { R_DJI_BEEPS, R_DJI_WARNS, R_ODJI_BEEPS, R_VOL_SLIDER, R_SOUND_PACK, R_SILENT_PRESET, -1 },
     { R_THEME, R_NIGHT_STOCK, R_MENU_SIDE, R_HOME_BG, R_IDLE_BG, R_BRIGHT, -1 },
@@ -1184,6 +1189,8 @@ static am_row_meta_t am_row_meta(int id, const am_settings_t *s, const am_status
     case R_GAIN:          return (am_row_meta_t){ "RX gain", AM_RK_CHOICE, 0 };
     case R_STANDARD:      return (am_row_meta_t){ "TV standard", AM_RK_CHOICE, 0 };
     case R_FINE:          return (am_row_meta_t){ "Fine tune", AM_RK_CHOICE, 0 };
+    case R_AUTO_SEARCH:   return (am_row_meta_t){ "Search on Analog start", AM_RK_TOGGLE, 0 };
+    case R_SPECTRUM:      return (am_row_meta_t){ "Live spectrum", AM_RK_ACTION, 0 };
     case R_SEARCH:        return (am_row_meta_t){ "Search channels", AM_RK_ACTION, 0 };
     case R_CH_GRID:       return (am_row_meta_t){ "Channel grid", AM_RK_ACTION, 0 };
 
@@ -1249,6 +1256,7 @@ static int am_screencast_running(void)
 static int am_row_toggle_state(int id, const am_settings_t *s)
 {
     switch (id) {
+    case R_AUTO_SEARCH: return s->search_start;
     case R_TEMPORAL:    return s->temporal_filter;
     case R_HOLD:        return s->hold_lost_lines;
     case R_TOP_BAR:     return s->banner;
@@ -1373,6 +1381,7 @@ static void am_row_value(int id, const am_settings_t *s, const am_status_t *st,
         if (s->fine_tune == 99) snprintf(buf, n, "AUTO");
         else                    snprintf(buf, n, "%+d MHZ", s->fine_tune);
         return;
+    case R_SPECTRUM:      snprintf(buf, n, "%s", s->mode ? "Sweep" : "Analog only"); return;
     case R_SEARCH:        snprintf(buf, n, "%s", (ui && ui->scan_running) ? "SCANNING..." : "RUN"); return;
     case R_CH_GRID:       snprintf(buf, n, "11X8 MATRIX"); return;
 
@@ -2727,7 +2736,7 @@ static void am_open_session(am_ui_t *ui, const am_settings_t *s, const am_status
     /* Left opens Home in either mode. OK remains a shortcut into Analog FPV. */
     int analog = s->mode && key != TG_KEY_LEFT_CODE;
     int results = analog && !key && ui->scan_running;
-    ui->scan_running = 0;
+    ui->scan_running = ui->spectrum = 0;
     ui->cat = analog ? AM_CAT_ANALOG : AM_CAT_HOME;
     ui->depth = analog ? AM_DEPTH_SUB : AM_DEPTH_RAIL;
     ui->sub_row[AM_CAT_ANALOG] = 0;
@@ -2827,6 +2836,8 @@ static int am_confirm(am_ui_t *ui, int id, long ms)
         return 1;
     }
     am_toast(ui, id == R_START_HDZERO ? "Bench only. Disarmed? OK to start" :
+                 id == R_AUTO_SEARCH ? "Disarmed? OK starts Analog and searches" :
+                 id == R_SPECTRUM ? "Video stops. Disarmed? OK to sweep" :
                  id == R_MODE && ui->hdzero ? "Press OK again to exit HDZero" :
                  id == R_MODE ? "Press OK again to exit Analog" :
                  id == R_SEARCH ? "Search interrupts video. Press OK again" :
@@ -2834,6 +2845,13 @@ static int am_confirm(am_ui_t *ui, int id, long ms)
     ui->confirm_id = id;
     ui->toast_until = ui->confirm_until = ms + AM_CONFIRM_MS;
     return 0;
+}
+
+static int am_can_scan(const am_status_t *st, int live)
+{
+    if (!st->scan_ready || st->armed || st->recording) return 0;
+    return live ? !strcmp(st->die, "Sparrow2-Analog-RX") :
+                  !st->link && !strcmp(st->die, "Stock-O4-Digital");
 }
 
 static int am_quick_input(am_ui_t *ui, const am_settings_t *s, const am_status_t *st, int key, long ms)
@@ -3087,6 +3105,10 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
             }
             if (m.kind == AM_RK_TOGGLE) {
                 switch (id) {
+                case R_AUTO_SEARCH:
+                    s->search_start ^= 1;
+                    ui->dirty = 1;
+                    return AM_RES_APPLY;
                 case R_TEMPORAL:
                     s->temporal_filter ^= 1;
                     snprintf(ui->action, sizeof ui->action, "set-tnr %d", s->temporal_filter);
@@ -3161,6 +3183,16 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
                     am_toast(ui, "Aircraft armed");
                     return AM_RES_NONE;
                 }
+                if (!s->mode && s->search_start) {
+                    if (!am_can_scan(st, 0)) {
+                        ui->confirm_until = 0;
+                        am_toast(ui, "Check the receiver and disconnect the aircraft");
+                        return AM_RES_NONE;
+                    }
+                    if (!am_confirm(ui, R_AUTO_SEARCH, now_ms)) return AM_RES_NONE;
+                    snprintf(ui->action, sizeof ui->action, "find-start %s", s->scan_bands ? "common" : "all");
+                    return AM_RES_APPLY_CLOSE;
+                }
                 if (s->mode && !am_confirm(ui, id, now_ms)) return AM_RES_NONE;
                 s->mode ^= 1;
                 ui->dirty = 1;
@@ -3180,6 +3212,16 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
                 }
                 snprintf(ui->action, sizeof ui->action, "record-toggle");
                 am_toast(ui, st->recording ? "DVR STOPPED (SAVED MP4)" : "DVR RECORDING (H.264)...");
+                return AM_RES_APPLY_CLOSE;
+            case R_SPECTRUM:
+                if (ui->scan_running || !s->mode || !am_can_scan(st, 1)) {
+                    ui->confirm_until = 0;
+                    am_toast(ui, !s->mode ? "Start Analog first" : "Check the receiver and stop recording");
+                    return AM_RES_NONE;
+                }
+                if (!am_confirm(ui, id, now_ms)) return AM_RES_NONE;
+                ui->spectrum = 1;
+                snprintf(ui->action, sizeof ui->action, "spectrum %s", s->scan_bands ? "common" : "all");
                 return AM_RES_APPLY_CLOSE;
             case R_SEARCH:
                 if (ui->scan_running) return AM_RES_NONE;
@@ -3386,7 +3428,8 @@ ODJI_MOD_API_EXPORT void odji_analog_menu_open(int key)
     }
     pthread_mutex_lock(&g_state_mtx);
     /* A zero key reports the end of the scan card. Leave web scans alone. */
-    if (!key && !g_ui.scan_running) {
+    if (!key) g_ui.spectrum = 0;
+    if ((!key && !g_ui.scan_running) || (key == ODJI_SCAN_BACK && !g_ui.spectrum)) {
         pthread_mutex_unlock(&g_state_mtx);
         return;
     }
@@ -3843,7 +3886,9 @@ static void am_handle_result(int r)
         r == AM_RES_APPLY || r == AM_RES_APPLY_CLOSE) {
         am_status_t st = {0};
         am_read_status(&st);
-        if (g_ui.hdzero != am_hdzero(&st)) {
+        if (g_ui.hdzero != am_hdzero(&st) ||
+            (!strncmp(g_ui.action, "find-start ", 11) && (!am_can_scan(&st, 0) || am_live_analog_active())) ||
+            (!strncmp(g_ui.action, "spectrum ", 9) && (!am_can_scan(&st, 1) || !am_live_analog_active()))) {
             unlink(AM_FLAG_ON);
             return;
         }
@@ -4202,8 +4247,10 @@ static void *am_worker(void *arg)
             next_st.log_scanned = g_st.log_scanned;
             next_st.log_files = g_st.log_files;
             next_st.log_bytes = g_st.log_bytes;
-            if (next_st.armed && g_ui.confirm_until &&
-                (g_ui.confirm_id == R_SEARCH || g_ui.confirm_id == R_MODE)) {
+            if (g_ui.confirm_until &&
+                ((next_st.armed && (g_ui.confirm_id == R_SEARCH || g_ui.confirm_id == R_MODE)) ||
+                 (g_ui.confirm_id == R_AUTO_SEARCH && !am_can_scan(&next_st, 0)) ||
+                 (g_ui.confirm_id == R_SPECTRUM && !am_can_scan(&next_st, 1)))) {
                 g_ui.confirm_until = 0;
                 g_ui.toast[0] = 0;
                 g_menu_rev++;
