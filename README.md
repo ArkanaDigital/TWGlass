@@ -30,7 +30,8 @@ to root ADB until power-off. `tg adb --persist` keeps it after every boot and `t
 to check the build, firmware and receiver. Use **Mods** for Analog FPV, **Logs** for diagnostics
 and **More** for USB preview and removal. **Install & test decoder** installs
 the decoder in temporary storage and checks synthetic NTSC and PAL signals. Test a 15.36 MS/s
-`.cs16` or `.phase8` recording, or a 10.24 or 15.36 MS/s [analog-n3](https://github.com/TamairNV/analog-n3) `.bbd` capture.
+`.cs16`, `.phase8` or [external four-input `.iq8x4`](mods/analog/n3/README.md#four-input-bench-decoder)
+recording, or a 10.24 or 15.36 MS/s [analog-n3](https://github.com/TamairNV/analog-n3) `.bbd` capture.
 These tests run without installing OpenN3Display. Leave the aircraft off for these checks.
 
 **Include HDZero with Analog FPV** adds the [standalone N3 bench receiver](mods/hdzero/README.md#n3-live-receiver-bench-test)

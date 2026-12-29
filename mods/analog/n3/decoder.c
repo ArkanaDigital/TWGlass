@@ -138,44 +138,66 @@ static int preview(int fd, const struct v4l2_sdr_format *fmt) {
     }
 }
 
+/* A producer may write partial blocks. Never wait indefinitely for the rest,
+ * or accept a truncated block as a clean shutdown. */
+static int stream_block(int8_t *dst, size_t size) {
+    struct pollfd in = { .fd = STDIN_FILENO, .events = POLLIN };
+    for (size_t at = 0; at < size;) {
+        if (poll(&in, 1, N3_TIMEOUT_MS) != 1 || !(in.revents & (POLLIN | POLLHUP))) return -1;
+        ssize_t got = read(in.fd, dst + at, size - at);
+        if (got < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        if (got <= 0) return !got && !at ? 0 : -1;
+        at += (size_t)got;
+    }
+    return 1;
+}
+
+static void diversity_lock_reset(void) {
+    fm_cvbs_init(&demod, N3_RATE, 1);
+    demod.despike = CVBS_CLICK_IMPULSES;
+    demod.steady_black = 1;
+    lines = good = previous = height = 0;
+}
+
 /* Live sources deliver synchronized sample groups on stdin. They carry
  * no USB framing. Present each completed field without the replay window. */
 static int diversity(int continuous) {
     static n3_diversity_t receiver;
     static int8_t iq[CVBS_PIECE * 8];
     uint8_t *phase = (uint8_t *)samples;
-    unsigned quiet = 0;
+    unsigned quiet = 0, locked = 0, unlocked = 0;
     _Static_assert(CVBS_PIECE <= IQLP_MAX, "diversity block too large");
     n3_diversity_init(&receiver);
-    demod.despike = CVBS_CLICK_IMPULSES;
-    demod.steady_black = 1;
+    diversity_lock_reset();
     do {
         unsigned n = continuous || WINDOW - pos >= CVBS_PIECE ? CVBS_PIECE : WINDOW - pos;
-        size_t bytes = fread(iq, 1, 8 * n, stdin);
-        if (!bytes && continuous && feof(stdin)) return 0;
-        if (bytes != 8 * n) return 3;
+        if (continuous) {
+            int rc = stream_block(iq, 8 * n);
+            if (rc <= 0) return rc ? 3 : 0;
+        } else if (fread(iq, 1, 8 * n, stdin) != 8 * n) return 3;
         unsigned mask = n3_diversity_phase(&receiver, iq, n, phase);
-        if (continuous && !mask) {
-            if (!quiet) {
-                fm_cvbs_init(&demod, N3_RATE, 1);
-                demod.despike = CVBS_CLICK_IMPULSES;
-                demod.steady_black = 1;
-                lines = good = previous = height = 0;
-                if (send_field(0)) return 4;
-            }
-            quiet = 1;
-            continue;
-        }
-        quiet = 0;
         if (!continuous) {
             int rc = process(n, 0);
             if (rc) return rc;
-        } else if (fm_cvbs_process_phase8(&demod, phase, n)) {
+            continue;
+        }
+        // Noise can change on every lane without producing any valid sync.
+        // Allow extra time for initial PAL/NTSC detection. Once locked, a
+        // missing pair of fields invalidates the last displayed picture.
+        unlocked += n;
+        if (mask && fm_cvbs_process_phase8(&demod, phase, n)) {
             field_done(1);
-#ifdef N3_BUILD
-            if (panel && !height && previous) continue;  // first lock needs two fields
-#endif
-            if (send_field(height)) return 4;
+            if (height) {
+                locked = 1;
+                quiet = unlocked = 0;
+                if (send_field(height)) return 4;
+            }
+        }
+        if (!mask || unlocked >= (locked ? 2 : 4) * RECENT) {
+            if (!quiet && send_field(0)) return 4;
+            if (!quiet || unlocked > n) diversity_lock_reset();
+            quiet = 1;
+            locked = unlocked = 0;
         }
     } while (continuous || pos);
     return 0;
@@ -187,9 +209,9 @@ static int decode(const char *mode) {
     if (!strcmp(mode, "preview-shared")) return shared_video(0);
     if (!strcmp(mode, "fms8")) return fms8_recording(0);
     if (!strcmp(mode, "fms8-ap")) return fms8_recording(1);
-    fm_cvbs_init(&demod, N3_RATE, 1);
     if (!strcmp(mode, "iq8x4")) return diversity(0);
     if (!strcmp(mode, "stream-iq8x4")) return diversity(1);
+    fm_cvbs_init(&demod, N3_RATE, 1);
     int probe = !strcmp(mode, "probe");
     if (probe || !strcmp(mode, "preview")) {
         int fd = open(N3_SOURCE, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);

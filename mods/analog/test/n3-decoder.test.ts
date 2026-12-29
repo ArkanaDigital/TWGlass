@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { targets } from "#core/targets.ts";
@@ -89,7 +89,9 @@ test("N3 IQ8x4 combines aligned lanes, survives a stuck pair and recovers in the
   verifyPattern(run(iq, format), false);
   const pal = fourInputs(true);
   verifyPattern(run(pal, format), true);
-  const stream = Buffer.concat([input, iq, Buffer.alloc(2048 * 8), pal]);
+  const unlocked = Buffer.alloc(rate / 10 * 8);
+  for (let i = 0; i < unlocked.length; i += 16) unlocked.fill(85, i, i + 8);
+  const stream = Buffer.concat([input, iq, unlocked, Buffer.alloc(2048 * 8), pal]);
   const r = spawnSync(bin, ["stream-iq8x4"], { input: stream, maxBuffer: 12 * 1024 * 1024, timeout: 30000 });
   assert.equal(r.status, 0, r.stderr.toString());
   async function* packets() { yield r.stdout; }
@@ -106,6 +108,21 @@ test("N3 IQ8x4 combines aligned lanes, survives a stuck pair and recovers in the
     assert.equal(short.status, 3);
     assert.equal(short.stdout.length, 0);
   }
+});
+
+test("N3 times out a stalled live producer and marks moving inputs without sync as lost", async () => {
+  const child = spawn(bin, ["stream-iq8x4"], { timeout: timeoutMs + 5000 });
+  const stopped = new Promise<number | null>((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", resolve);
+  });
+  child.stdin.write(Buffer.alloc(7));
+  assert.equal(await stopped, 3);
+  const moving = Buffer.alloc(rate / 10 * 8);
+  for (let i = 0; i < moving.length; i += 16) moving.fill(85, i, i + 8);
+  const r = spawnSync(bin, ["stream-iq8x4"], { input: moving });
+  assert.equal(r.status, 0, r.stderr.toString());
+  assert.equal(r.stdout.toString(), "NONE");
 });
 
 test("N3 rejects broken BBD1 metadata before reading the payload", async () => {
