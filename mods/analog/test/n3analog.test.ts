@@ -365,6 +365,28 @@ for (const hd of [false, true]) test(`N3 recognizes the complete macOS ${hd ? "H
   }
 });
 
+for (const hd of [false, true]) test(`N3 can update any other ${hd ? "HDZero" : "Analog"} build of ours, whatever compiled it`, async () => {
+  const fake = makeFake();
+  const gate = { stock: "unused", patched: md5Hex(readFileSync(join(fake.dir, cfg.gps.slice(1)))) };
+  const manifest = testManifest();
+  const put = (file: string, text: string) => writeFileSync(join(fake.dir, "vendor", file), text);
+  try {
+    for (const e of manifest.entries) if (e.role === "vendor") put(e.path, "compiled elsewhere");
+    put("s2_sdr_daemon", `\x7fELF\0${hd ? "Sparrow2-HDZero-RX" : "Sparrow2-Analog-RX"}\0`);
+    assert.equal((await inspectAnalog(fake, manifest, gate)).installState, "unknown"); // our file names alone
+    put("mod_analog_menu.so", "\x7fELF\n\0\xff\0TWGlass\0");
+    manifest.entries.push(entry("vendor", "tw-music", "music")); // a file that build did not have yet
+    const state = await inspectAnalog(fake, manifest, gate);
+    assert.equal(state.installState, "different");
+    assert.equal(state.previousHDZero, hd);
+    assert.equal(state.installed, false);
+    assert.deepEqual(fake.pushes, []);
+    assert.deepEqual(fake.rootCommands, []);
+  } finally {
+    rmSync(fake.dir, { recursive: true, force: true });
+  }
+});
+
 function entry(role: AnalogEntry["role"], path: string, data: string, mode = 0o644): AnalogEntry & { data: string } {
   const bytes = new TextEncoder().encode(data);
   const remote = role === "vendor" || role === "boot" ? `/vendor/${path}`

@@ -602,6 +602,15 @@ selected for the update and blocked an incomplete set. Recognition of the
 older 19-file Analog build with the expanded manifest was host-tested only.
 No update or radio switch was tested on the goggles in this check.
 
+**2026-12-30, earlier builds by name.** The page now takes an installed
+bundle for one of ours when `mod_analog_menu.so` carries the name TWGlass,
+and for one with HDZero when the receiver names its HDZero mode: two
+compilers share no hash. On one N3 with firmware 01.00.0900 that runs a
+build made on a Mac, the page offered the update and installed it over
+WebUSB, with HDZero still selected. Afterwards the mods ran, and the
+receiver was permanent. Not tested: an install by another project whose
+menu carries our name.
+
 The optional HDZero receiver includes its CPU decoder in the N3 receiver
 executable. Its installer file list matches Analog. On **Left → Mods →
 HDZero FPV**, two **OK** presses confirm a disarmed bench session. The

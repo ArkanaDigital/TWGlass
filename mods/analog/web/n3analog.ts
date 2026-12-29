@@ -423,6 +423,12 @@ async function vendorFilesAbsent(dev: AnalogDevice, entries: AnalogEntry[]) {
   return empty.code === 0;
 }
 
+/** Another compiler changes every byte of a build, but not the names inside it. */
+async function names(dev: AnalogDevice, file: string, text: string) {
+  const data = await dev.pull(`${cfg.vendorDir}/${file}`).catch(() => new Uint8Array());
+  return new TextDecoder("latin1").decode(data).includes(text);
+}
+
 export async function inspectAnalog(dev: AnalogDevice, manifest: AnalogManifest, gate: GpsGate = defaultGate()): Promise<AnalogState> {
   const { abi, firmware } = await checkModel(dev);
   const check = manifest.entries.filter((e) => e.role !== "theme");
@@ -452,7 +458,10 @@ export async function inspectAnalog(dev: AnalogDevice, manifest: AnalogManifest,
     const runtime = [...vendor, ...boot];
     const required = gps === "patched" ? runtime : vendor;
     const shared = vendor.some((e) => hashes.get(e.remote) === e.sha256);
-    if (shared && required.every((e) => hashes.has(e.remote))) {
+    if (hashes.size && await names(dev, "mod_analog_menu.so", "TWGlass")) {
+      installState = "different";
+      previousHDZero = await names(dev, "s2_sdr_daemon", "Sparrow2-HDZero-RX");
+    } else if (shared && required.every((e) => hashes.has(e.remote))) {
       installState = "different";
     } else if (gps === "patched" && hashes.size) {
       // macOS builds can share no vendor binaries with Linux CI. Match the entire
