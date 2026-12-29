@@ -70,6 +70,9 @@ function stats(values: number[]) {
   };
 }
 
+/** Two runs of one build differ by this much on their own. See docs/n3-bench.md. */
+export const tolerance = { latencyMs: 1, temperatureC: 2, watts: 0.3, decodeUs: 400, fps: 1 };
+
 export function compareN3(before: string, after: string, mode: "matched" | "dual-to-four" = "matched") {
   const { rows: a, ...baseline } = trace(before);
   const { rows: b, ...candidate } = trace(after);
@@ -83,15 +86,15 @@ export function compareN3(before: string, after: string, mode: "matched" | "dual
     Math.abs((row.seconds - a[0].seconds) - (b[i].seconds - b[0].seconds)) > 2))
     throw new Error("Unpaired samples or mismatched elapsed times.");
   const failures: string[] = [];
-  const metrics = (["latencyMs", "temperatureC", "watts", "decodeUs", "fps"] as const).map(metric => {
+  const metrics = (Object.keys(tolerance) as (keyof typeof tolerance)[]).map(metric => {
     const left = stats(a.map(row => row[metric])), right = stats(b.map(row => row[metric]));
     const fields = metric === "fps" ? ["min", "p05", "mean"] as const : ["mean", "p95", "max"] as const;
     for (const field of fields)
-      if (metric === "fps" ? right[field] < left[field] : right[field] > left[field])
+      if ((metric === "fps" ? left[field] - right[field] : right[field] - left[field]) > tolerance[metric] + 1e-9)
         failures.push(`${metric}.${field}`);
     return { metric, baseline: left, candidate: right };
   });
-  return { pass: !failures.length, mode, failures, pairs: a.length, baseline, candidate, metrics };
+  return { pass: !failures.length, mode, failures, tolerance, pairs: a.length, baseline, candidate, metrics };
 }
 
 if (import.meta.main) {

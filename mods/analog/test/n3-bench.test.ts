@@ -4,7 +4,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { tmpDir } from "../../../host/leftovers.ts";
-import { compareN3 } from "../../../scripts/n3-bench.ts";
+import { compareN3, tolerance } from "../../../scripts/n3-bench.ts";
 
 function sample(session: string, i: number) {
   return {
@@ -32,11 +32,24 @@ test("N3 benchmark compares measured latency independently of decode time, inclu
   assert.equal(pass.metrics.find(m => m.metric === "temperatureC")?.baseline.p95, 64);
   const worse = compareN3(base, run("new", (s, i) => {
     s.status.dec_us--;
-    if (i === 20) { s.latencyMs++; s.status.temp_c++; s.watts++; s.status.fps--; }
+    if (i === 20) { s.latencyMs += 2; s.status.temp_c += 3; s.watts++; s.status.fps -= 2; }
   }));
   assert.equal(worse.pass, false);
   for (const metric of ["latencyMs.max", "temperatureC.max", "watts.max", "fps.min"])
     assert.ok(worse.failures.includes(metric));
+});
+
+test("N3 benchmark allows what two runs of one build differ by, and no more", () => {
+  const worse = (by: number) => run("new", s => {
+    s.latencyMs += tolerance.latencyMs * by;
+    s.watts += tolerance.watts * by;
+    s.status.temp_c += tolerance.temperatureC * by;
+    s.status.dec_us += tolerance.decodeUs * by;
+    s.status.fps -= tolerance.fps * by;
+  });
+  const same = compareN3(base, worse(1));
+  assert.deepEqual([same.pass, same.failures, same.tolerance], [true, [], tolerance]);
+  assert.equal(compareN3(base, worse(2)).failures.length, 15);
 });
 
 test("N3 benchmark refuses gaps, restarts, mixed sessions, incomplete data and changed conditions", () => {
@@ -84,7 +97,7 @@ test("N3 dual-to-four is opt-in, directional and preserves the full regression g
     run("other", s => s.status.recording = 1), run("other", s => s.status.tuned_ch = 2)])
     assert.throws(() => compareN3(mismatch, next, "dual-to-four"), /conditions/);
   const worse = compareN3(base, four("new", s => {
-    s.latencyMs++; s.watts++; s.status.temp_c = 70; s.status.dec_us++; s.status.fps--;
+    s.latencyMs += 2; s.watts++; s.status.temp_c = 70; s.status.dec_us += 500; s.status.fps -= 2;
   }), "dual-to-four");
   assert.equal(worse.pass, false);
   for (const metric of ["latencyMs.max", "temperatureC.max", "watts.max", "decodeUs.max", "fps.min"])
