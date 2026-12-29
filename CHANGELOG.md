@@ -5,6 +5,11 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 ## Unreleased
 
+### Install page on Goggles N3
+
+- The page updates any earlier TWGlass build of Analog or HDZero, whichever computer compiled it. It used to stop with
+  "The receiver files could not be verified" at one that did not come from the site.
+
 ### Backgrounds on Goggles N3
 
 - N3 Analog bundle ships the G3 background presets (Bromo, Aurora, Stars, Contours) and shows
