@@ -7,8 +7,9 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 ### Analog on Goggles N3
 
-- **All four (bench)** in the antenna menu receives on all four antennas (build 29024 only). It is off
-  unless selected, and still a bench feature ([README](mods/analog/n3/README.md#internal-four-antenna-receiver)).
+- **All four (bench)** in the antenna menu receives on all four antennas (build 29024 only). A new
+  installation starts with it, an installed one keeps its choice. It is still a bench feature
+  ([README](mods/analog/n3/README.md#internal-four-antenna-receiver)).
 - Picture presets Auto and Rescue, a live spectrum, a search when analog starts, and camera profiles in
   the web app ([README](mods/analog/n3/README.md#bench-controls-and-picture-settings)).
 - Stop and a reinstall wait until DJI has its radio back.

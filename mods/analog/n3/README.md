@@ -86,11 +86,11 @@ Submit timing excludes camera capture and panel scanout. Use the
 
 ## Internal four-antenna receiver
 
-On a Goggles N3 running **01.00.0900, build 29024**, keep the aircraft off and
-stop recording. Select **All four (bench)** in the antenna menu and confirm the
-video interruption. The same option is available through the web settings and
-`./tg config analog antennas="ALL FOUR"`. Existing settings stay on the original
-receiver unless you explicitly select this option. Older values 6–8 remain dual.
+A new installation on a Goggles N3 running **01.00.0900, build 29024** starts with
+**All four (bench)**. An installed one keeps its antenna setting: to change it, keep
+the aircraft off, stop recording, select the option in the antenna menu and confirm
+the video interruption. The same option is available through the web settings and
+`./tg config analog antennas="ALL FOUR"`. Older values 6–8 remain dual.
 
 The receiver requests all four internal inputs with maximum-ratio combining
 on the radio's CP. It accepts only the combined `IQ8_MRC4` stream at 15.36 MS/s.
@@ -171,7 +171,7 @@ It can run independently of the internal radio.
 | --- | --- |
 | Remember last mode | The current N3 power-on path resets the mode to DJI O4. System shows this as read-only. Boot auto-start loads the mod. The channel and previous preference remain saved. |
 | Bandwidth | 10 or 20 MHz for colour with both antennas. 20 MHz is sharper and its colours are truer; 10 MHz reaches slightly further. One antenna and B/W long range use 10 MHz and retain the setting. |
-| Antennas | The original Auto, single and dual modes plus opt-in internal four-way MRC on the bench. |
+| Antennas | The original Auto, single and dual modes plus internal four-way MRC, the default of a new installation. |
 | Picture shape | 4:3, 16:9 and Native 2x, drawn with G3's scaler on the display's video layer. Native 2x doubles NTSC pixels. PAL uses full height. |
 | Color saturation | Starts at 100 % of the standard, as does the picture's detail. A saved 60 %, the earlier default, becomes 100 %. |
 | Picture preset | Custom retains manual filters. Sharp disables temporal filtering and line concealment. Rescue enables both. Auto uses the smoothed click rate with hysteresis. Auto in rescue and Rescue reduce sharpening and colour gain as clicks increase. All three managed presets use automatic click filtering. |
