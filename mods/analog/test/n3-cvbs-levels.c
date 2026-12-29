@@ -129,8 +129,23 @@ static double noisy_row(int std, int preset, float clicks)
     return sq / 480 - (sum / 480) * (sum / 480);
 }
 
+/* As clicks grow, Auto takes sharpness away by degrees, also at 20 MHz, where both medians begin at the same rate. */
+static void gradual(int t3, int t5)
+{
+    int recovery = 0, last = 100;
+    for (int rate = 0; rate <= 1200; rate++) {
+        cvbs_cfg_t cfg = { .cm_t3 = t3, .cm_t5 = t5, .sat_pct = 100, .sharp_pct = 100 };
+        n3_picture(&cfg, N3_AUTO, rate / 10000.0f, &recovery);
+        assert(cfg.sharp_pct <= last && last - cfg.sharp_pct < 25);
+        last = cfg.sharp_pct;
+    }
+    assert(recovery && last == 0);
+}
+
 int main(void)
 {
+    gradual(30, 100);
+    gradual(300, 300);
     int8_t offset[72] = {0};
     offset[7] = 6;
     levels(CVBS_NTSC, 60, offset, -4.8f);   /* one outlier, 20% step toward zero */
