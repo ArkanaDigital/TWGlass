@@ -18,13 +18,22 @@ static int owned, opened;
 static volatile int stop;
 static unsigned run, next, seen;
 static uint16_t next_seq;
-static unsigned mask, gaps, failed;
+static unsigned mask, gaps, debt;
+static const char *failed;
 static uint64_t start, last;
 
-static void fail_stream(void)
+#define LONGEST_HOLE (RADIO_RATE / 60)  /* a field: beyond it the decoder has to lock anew anyway */
+
+static void fail_stream(const char *why)
 {
     __atomic_store_n(&mask, 0, __ATOMIC_RELEASE);
-    __atomic_store_n(&failed, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&failed, why, __ATOMIC_RELEASE);
+}
+
+const char *n3_four_error(void)
+{
+    const char *why = __atomic_load_n(&failed, __ATOMIC_ACQUIRE);
+    return why ? why : "the radio did not start";
 }
 
 static void receive(radio_frame_t *f)
@@ -32,7 +41,7 @@ static void receive(radio_frame_t *f)
     if (__atomic_load_n(&failed, __ATOMIC_ACQUIRE)) return;
     if (!f || !f->body || f->u.h.magic != IQP_MAGIC ||
         (f->u.h.fmt & IQP_FMT_MASK) != IQP_FMT_IQ8_MRC4 || f->u.h.n != IQP_SMALL_N) {
-        fail_stream();
+        fail_stream("unexpected data");
         return;
     }
     uint32_t power[4];
@@ -44,21 +53,27 @@ static void receive(radio_frame_t *f)
     if (live != RADIO_ALL || up > 3) {
         /* The first power window may be empty. Never keep an old FOUR
          * indication, or feed a partial window to the video decoder. */
-        if (seen || up > 3) fail_stream();
+        if ((seen && f->run == run) || up > 3) fail_stream(up > 3 ? "unexpected data" : "an antenna went silent");
         return;
     }
     if (seen && (f->run != run || f->pos != next || f->u.h.seq != next_seq || f->u.h.lost)) {
         __atomic_add_fetch(&gaps, 1, __ATOMIC_RELAXED);
-        fail_stream();
-        return;
-    }
+        /* A loss costs the lines it hit. Above some 15 a second two antennas give the better picture. */
+        if ((debt += 512) > 8192) {
+            fail_stream("samples lost");
+            return;
+        }
+        n3_iq_fm_reset(&filter);
+        const uint32_t hole = f->run == run ? f->pos - next : 0;
+        if (hole && hole <= LONGEST_HOLE) push(NULL, hole, f->u.h.peak, f->gain, f->t_us);
+    } else if (debt) debt--;
     seen = 1;
     run = f->run;
     next_seq = (uint16_t)(f->u.h.seq + 1u);
     next = f->pos + IQP_SMALL_N;
     const int8_t *iq = (const int8_t *)(f->body + IQP_IQ8_MRC4_PRELUDE);
     if (n3_iq_fm_process(&filter, iq, IQP_SMALL_N, up, fm) != 0) {
-        fail_stream();
+        fail_stream("unexpected data");
         return;
     }
     push((const unsigned char *)fm, IQP_SMALL_N, f->u.h.peak, f->gain, f->t_us);
@@ -78,7 +93,7 @@ int n3_four_poll(void)
     uint64_t t = __atomic_load_n(&last, __ATOMIC_ACQUIRE);
     uint64_t age = now_us() - (t ? t : start);
     if (!radio_small() || age >= (t ? N3_FOUR_STALL_MS : RADIO_START_MS) * 1000ULL) {
-        fail_stream();
+        fail_stream("the stream stopped");
         return -1;
     }
     return n3_four_mask() == RADIO_ALL;
@@ -90,8 +105,8 @@ int n3_four_retune(unsigned mhz, int wide)
     radio_stop();
     __atomic_store_n(&mask, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&gaps, 0, __ATOMIC_RELAXED);
-    __atomic_store_n(&failed, 0, __ATOMIC_RELEASE);
-    seen = 0;
+    __atomic_store_n(&failed, NULL, __ATOMIC_RELEASE);
+    seen = debt = 0;
     last = 0;
     n3_iq_fm_reset(&filter);
     radio_gain(20); /* upstream GAIN_FAST_START */
@@ -126,6 +141,7 @@ int n3_four_close(void)
     }
     __atomic_store_n(&mask, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&gaps, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&failed, NULL, __ATOMIC_RELEASE);
     opened = owned = 0;
     return radio_stock(1);
 }

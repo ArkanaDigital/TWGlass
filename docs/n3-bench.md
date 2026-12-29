@@ -68,7 +68,7 @@ Every `FOUR` observation must have all of the following live receiver fields.
 | `four_capable` | 1 |
 | `four_fallback` | 0 |
 | `four_mask` | 15 (all four lanes) |
-| `four_gaps` | 0 (no sample discontinuities) |
+| `four_gaps` | 0 (no lost samples, no restart of the stream) |
 
 Use the receiver's current status for each sample. A saved menu choice cannot
 establish active reception. Older single or dual receivers may omit the four-way
