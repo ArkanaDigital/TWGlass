@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <math.h>
+#include "../n3/analog-n3/sdr/cvbs/picture.h"
 #include <string.h>
 #include "../n3/analog-n3/sdr/cvbs/cvbs_int.h"
 
@@ -87,6 +88,47 @@ static void ela(uint32_t a, uint32_t b, uint32_t expected)
     for (int x = 0; x < CVBS_W; x++) assert(frame[CVBS_W + x] == expected);
 }
 
+static double noisy_row(int std, int preset, float clicks)
+{
+    cvbs_cfg_t cfg = { .fs = 15360000, .std = std, .cm_t3 = 30, .cm_t5 = 100,
+                       .sat_pct = 120, .sharp_pct = 100 };
+    int recovery = 0;
+    n3_picture(&cfg, preset, clicks, &recovery);
+    if (!clicks || preset == N3_SHARP || preset == N3_CUSTOM)
+        assert(cfg.sharp_pct == 100 && cfg.sat_pct == 120);
+    else assert(cfg.sharp_pct == 0 && cfg.sat_pct == 90);
+    cvbs_init(&d, &cfg);
+    d.have_grid = d.vs_done = 1;
+    d.gb = d.L_nom;
+    d.lam_meas = d.std->first_active;
+    d.blank = -34;
+    d.tip = -83;
+    d.sync_h = 49;
+    memset(samples, 18, sizeof samples);
+    unsigned seed = 43;
+    for (int i = 0; i < 76; i++) {
+        uint8_t *p = samples + (int)(d.gb * (d.lam_meas + i) + 0.5);
+        memset(p, -83, 72);
+        memset(p + 72, -34, 70);
+        for (int x = 160; x < 900; x++) {
+            seed = seed * 1664525u + 1013904223u;
+            p[x] = 10 + (seed >> 28);
+        }
+        if (i == 24) memset(p + 300, 90, 280);
+    }
+    cvbs_view_t v = { .buf = samples, .mask = sizeof samples - 1, .wr = cvbs_need(&d) };
+    cvbs_out_t out;
+    cvbs_step(&d, &v, &out);
+    assert((d.fb[24 * CVBS_W + 200] & 255) > 200);
+    double sum = 0, sq = 0;
+    for (int x = 80; x < 560; x++) {
+        int y = d.fb[20 * CVBS_W + x] & 255;
+        sum += y;
+        sq += y * y;
+    }
+    return sq / 480 - (sum / 480) * (sum / 480);
+}
+
 int main(void)
 {
     int8_t offset[72] = {0};
@@ -98,6 +140,12 @@ int main(void)
     ela(0xff7f01ffu, 0xff7f01ffu, 0xff7f01ffu);
     ela(0xffff0100u, 0xff03ff01u, 0xff818000u);
     for (int std = CVBS_NTSC; std <= CVBS_PAL; std++) {
+        double original = noisy_row(std, N3_CUSTOM, 0.012f);
+        assert(original > 0 && noisy_row(std, N3_SHARP, 0.012f) == original);
+        assert(noisy_row(std, N3_AUTO, 0) == original);
+        assert(noisy_row(std, N3_RESCUE, 0) == original);
+        assert(noisy_row(std, N3_RESCUE, 0.012f) < original);
+        assert(noisy_row(std, N3_AUTO, 0.012f) < original);
         int raw = streak(std, 0, 1, 1, 0.003f, 0);
         assert(raw > 20 && d.row_ok[20] == 1);
         assert(streak(std, 1, 1, 1, 0.003f, 0) == 0 && d.row_ok[20] == 2);

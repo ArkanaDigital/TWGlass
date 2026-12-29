@@ -560,6 +560,8 @@ export const analogSettings: Record<string, { label: string; options: Record<str
     "4:3": { conf: { aspect: "0", scale_mode: "0" }, send: ["set-scale 0", "set-aspect 0"] },
     "16:9": { conf: { aspect: "1", scale_mode: "0" }, send: ["set-scale 0", "set-aspect 1"] },
     Native: opt("scale_mode", 1, "set-scale 1") } },
+  color_sat: { label: "Color saturation", options: Object.fromEntries([30, 40, 50, 60, 70, 80, 100, 120].map(pct =>
+    [`${pct}%`, { conf: { color_sat: String(pct), sat_rev: "1" }, send: [`set-sat ${pct}`] }])) },
   picture_preset: { label: "Picture preset", options: list("picture_preset", "set-preset", ["Custom", "Auto", "Sharp", "Rescue"]) },
   hud_side: { label: "Reception HUD", options: { Right: opt("hud_side", 1), Left: opt("hud_side", 2), Off: opt("hud_side", 0) } },
   hud_layout: { label: "HUD layout", options: list("hud_layout", null, ["Bottom bar", "Side middle (4:3)"]) },
@@ -583,6 +585,11 @@ function configValues(conf: string) {
 /** The choice each setting has in analog.conf. Mode and channel come from the live receiver. */
 export function currentAnalogSettings(conf: string): Record<string, string | null> {
   const kv = configValues(conf);
+  // Both the N3 menu and receiver migrate the old, unversioned 60% default to 100%.
+  if (!kv.has("sat_rev")) {
+    if (kv.get("color_sat") === "60") kv.set("color_sat", "100");
+    kv.set("sat_rev", "1");
+  }
   return Object.fromEntries(Object.entries(analogSettings).map(([id, s]) => [id,
     Object.entries(s.options).find(([, c]) => Object.keys(c.conf).length &&
       Object.entries(c.conf).every(([k, v]) => kv.get(k) === v))?.[0] ?? null]));

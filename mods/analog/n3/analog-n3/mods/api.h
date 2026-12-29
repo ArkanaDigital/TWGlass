@@ -110,6 +110,8 @@ typedef struct {
     int x, y, w, h;
     void (*row)(uint32_t *px, int y);
 } odji_sheet_t;
+/* Non-key event from sdr-view to the menu when Back interrupts a scan card. */
+enum { ODJI_SCAN_BACK = -1 };
 enum { ODJI_SHEET_MENU, ODJI_SHEET_MUSIC, ODJI_SHEETS };    /* each lies over the ones before it */
 
 /* odji_display_hook_sheet(): shows a sheet, or the rows of it that have changed (a byte for each

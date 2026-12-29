@@ -24,5 +24,19 @@ static inline void n3_picture(cvbs_cfg_t *c, int preset, float clicks, int *resc
     }
     c->no_tnr = c->no_nzhide = !*rescue;
     c->click_med = -1;
+
+    // Use the existing luma kernel and colour gain. Avoid sharpening FM
+    // noise, without adding a pass over the picture or delaying a field.
+    if (*rescue && c->cm_t3 > 0) {
+        float onset = 0.5f * c->cm_t3;
+        float end = c->cm_t5 > c->cm_t3 ? (float)c->cm_t5 : (float)c->cm_t3;
+        float mix = (clicks * 10000.0f - onset) / (end - onset);
+        if (mix > 0) {
+            if (mix > 1) mix = 1;
+            c->sharp_pct = (int)(c->sharp_pct * (1 - mix) + 0.5f);
+            int sat = c->sat_pct > 0 ? c->sat_pct : 100;
+            c->sat_pct = (int)(sat * (1 - 0.25f * mix) + 0.5f);
+        }
+    }
 }
 #endif

@@ -4,6 +4,7 @@
 #include "../view/fm_cvbs_demod.h"
 #include "../view/video.h"
 #include "nv12.h"
+#include "diversity.h"
 #include <errno.h>
 #include <fcntl.h>
 #include "../view/sdr_read.h"
@@ -137,6 +138,49 @@ static int preview(int fd, const struct v4l2_sdr_format *fmt) {
     }
 }
 
+/* Live sources deliver synchronized sample groups on stdin. They carry
+ * no USB framing. Present each completed field without the replay window. */
+static int diversity(int continuous) {
+    static n3_diversity_t receiver;
+    static int8_t iq[CVBS_PIECE * 8];
+    uint8_t *phase = (uint8_t *)samples;
+    unsigned quiet = 0;
+    _Static_assert(CVBS_PIECE <= IQLP_MAX, "diversity block too large");
+    n3_diversity_init(&receiver);
+    demod.despike = CVBS_CLICK_IMPULSES;
+    demod.steady_black = 1;
+    do {
+        unsigned n = continuous || WINDOW - pos >= CVBS_PIECE ? CVBS_PIECE : WINDOW - pos;
+        size_t bytes = fread(iq, 1, 8 * n, stdin);
+        if (!bytes && continuous && feof(stdin)) return 0;
+        if (bytes != 8 * n) return 3;
+        unsigned mask = n3_diversity_phase(&receiver, iq, n, phase);
+        if (continuous && !mask) {
+            if (!quiet) {
+                fm_cvbs_init(&demod, N3_RATE, 1);
+                demod.despike = CVBS_CLICK_IMPULSES;
+                demod.steady_black = 1;
+                lines = good = previous = height = 0;
+                if (send_field(0)) return 4;
+            }
+            quiet = 1;
+            continue;
+        }
+        quiet = 0;
+        if (!continuous) {
+            int rc = process(n, 0);
+            if (rc) return rc;
+        } else if (fm_cvbs_process_phase8(&demod, phase, n)) {
+            field_done(1);
+#ifdef N3_BUILD
+            if (panel && !height && previous) continue;  // first lock needs two fields
+#endif
+            if (send_field(height)) return 4;
+        }
+    } while (continuous || pos);
+    return 0;
+}
+
 static int decode(const char *mode) {
     if (!strcmp(mode, "probe-shared")) return shared_video(1);
 
@@ -144,6 +188,8 @@ static int decode(const char *mode) {
     if (!strcmp(mode, "fms8")) return fms8_recording(0);
     if (!strcmp(mode, "fms8-ap")) return fms8_recording(1);
     fm_cvbs_init(&demod, N3_RATE, 1);
+    if (!strcmp(mode, "iq8x4")) return diversity(0);
+    if (!strcmp(mode, "stream-iq8x4")) return diversity(1);
     int probe = !strcmp(mode, "probe");
     if (probe || !strcmp(mode, "preview")) {
         int fd = open(N3_SOURCE, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
@@ -173,7 +219,7 @@ int main(int argc, char **argv) {
         const char *mode = argv[1] + 6;
         if (!strncmp(mode, "probe", 5)) return 2;
         panel = 1;
-        live = !strcmp(mode, "preview") || !strcmp(mode, "preview-shared");
+        live = !strcmp(mode, "preview") || !strcmp(mode, "preview-shared") || !strcmp(mode, "stream-iq8x4");
         return panel_finish(decode(mode), live);
     }
 #endif

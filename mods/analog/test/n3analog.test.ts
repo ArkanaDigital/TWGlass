@@ -13,6 +13,7 @@ import {
   returnToDji, setAnalogSettings, setKillSwitch, tuneAnalog, validateAnalogManifest, type AnalogEntry, type AnalogManifest,
 } from "../web/n3analog.ts";
 import { md5Hex, patchGpsDefaultSoWith } from "../web/n3gps.ts";
+import { cameraChanges, cameraPicture, cameraProfilesKey, parseCameraProfiles, saveCameraProfiles } from "../web/n3profiles.ts";
 
 const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
@@ -558,6 +559,71 @@ test("N3 settings: a choice rewrites its analog.conf keys in place and sends the
 
     await assert.rejects(setAnalogSettings(fake, { temporal_filter: "Off", bandwidth: "40 MHz" }), /Unknown N3 setting bandwidth=40 MHz/);
     assert.match(readFileSync(conf, "utf8"), /temporal_filter=1/);   // a refused change writes nothing
+  } finally {
+    rmSync(fake.dir, { recursive: true, force: true });
+  }
+});
+
+test("N3 camera profiles keep only known picture controls and preserve a managed preset's manual filters", () => {
+  const settings = { picture_shape: "16:9", picture_preset: "Custom", color_sat: "80%", click_filter: "Median 3",
+    hold_lost_lines: "Off", temporal_filter: "On", deinterlace: "Bob",
+    channel: "R1", mode: "Analog", antennas: "Both combined", hud_color: "Cyan", bandwidth: "10 MHz", standard: "PAL" };
+  const custom = cameraPicture(settings);
+  assert.deepEqual(custom, { picture_shape: "16:9", picture_preset: "Custom", color_sat: "80%", click_filter: "Median 3",
+    hold_lost_lines: "Off", temporal_filter: "On", deinterlace: "Bob" });
+  const managed = cameraPicture({ ...settings, picture_preset: "Rescue", color_sat: null });
+  assert.deepEqual(managed, { picture_shape: "16:9", picture_preset: "Rescue", deinterlace: "Bob" });
+  const profiles = [{ name: "Whoop", picture: custom }, { name: "Garaż", picture: managed }];
+  assert.deepEqual(parseCameraProfiles(JSON.stringify(profiles)), profiles);
+  assert.deepEqual(cameraChanges(profiles[0], settings), {});
+  assert.deepEqual(cameraChanges(profiles[1], settings), { picture_preset: "Rescue" });
+});
+
+test("N3 rejects malformed storage, duplicate camera names and commands disguised as picture settings", () => {
+  const p = { name: "Pilot", picture: { picture_shape: "Native" } };
+  assert.deepEqual(parseCameraProfiles(null), []);
+  assert.throws(() => parseCameraProfiles("{"));
+  for (const value of [null, {}, [null], [{ name: "", picture: p.picture }], [p, { ...p, name: "PILOT" }],
+    [{ name: "Empty", picture: {} }], [{ name: "Damaged", picture: { picture_shape: "toString" } }],
+    [{ name: "Damaged", picture: { picture_preset: "Rescue", temporal_filter: "Off" } }],
+    [{ name: "Unsafe", picture: { ...p.picture, channel: "R1" } }],
+    [{ name: "Unsafe", picture: { color_sat: "80%\nset-mode digital" } }]])
+    assert.throws(() => parseCameraProfiles(JSON.stringify(value)), /Invalid N3 camera/);
+});
+
+test("N3 camera profiles protect edits in other tabs and report blocked storage", () => {
+  const values = new Map<string, string>();
+  const storage = {
+    getItem(key: string) { return values.get(key) ?? null; },
+    setItem(key: string, value: string) { values.set(key, value); },
+  };
+  const next = [{ name: "Cam", picture: { color_sat: "80%" } }];
+  const created = saveCameraProfiles(storage, null, next);
+  assert.ok(created);
+  assert.deepEqual(parseCameraProfiles(storage.getItem(cameraProfilesKey)), next);
+  assert.equal(saveCameraProfiles(storage, null, []), null);
+  assert.equal(storage.getItem(cameraProfilesKey), created.raw);
+  assert.throws(() => saveCameraProfiles(storage, created.raw, [...next, ...next]), /Invalid/);
+  assert.throws(() => saveCameraProfiles({ ...storage, setItem() { throw Error("Quota"); } }, created.raw, []), /Quota/);
+  assert.equal(storage.getItem(cameraProfilesKey), created.raw);
+  assert.deepEqual(saveCameraProfiles(storage, created.raw, [])?.profiles, []);
+});
+
+test("N3 recalling a camera profile updates only changed picture keys and honors the saturation migration", async () => {
+  const fake = makeFake();
+  try {
+    const conf = join(fake.dir, cfg.config.slice(1)), cmd = join(fake.dir, cfg.commands.slice(1));
+    mkdirSync(join(conf, ".."), { recursive: true });
+    writeFileSync(conf, "antenna=5\nrx_bw=20\nhud_side=2\ncolor_sat=60\naspect=1\nscale_mode=0\npicture_preset=0\ntemporal_filter=1\n");
+    writeFileSync(cmd, "");
+    const before = await readAnalogSettings(fake);
+    assert.equal(before.color_sat, "100%");
+    const profile = { name: "Night", picture: { color_sat: "60%", picture_shape: "16:9", picture_preset: "Sharp" } };
+    await setAnalogSettings(fake, cameraChanges(profile, before));
+    assert.equal(readFileSync(cmd, "utf8"), "set-sat 60\nset-preset 2\n");
+    const after = await readAnalogSettings(fake);
+    assert.deepEqual(after, { ...before, color_sat: "60%", picture_preset: "Sharp" });
+    assert.deepEqual(cameraChanges(profile, after), {});
   } finally {
     rmSync(fake.dir, { recursive: true, force: true });
   }

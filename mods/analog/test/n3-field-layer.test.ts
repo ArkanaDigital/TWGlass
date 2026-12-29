@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpDir } from "../../../host/leftovers.ts";
 import { ccSanitized, hostC } from "../../../host/testing.ts";
 
-hostC.test("N3 analog fields and the flight controller's text stand still on the video layer", t => {
+hostC.test("N3 stages analog fields, tracks display cycles and keeps the flight controller's text still", t => {
   const dir = tmpDir("tw-n3-fields-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const bin = join(dir, "fields");
