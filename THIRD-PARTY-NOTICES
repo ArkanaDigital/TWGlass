@@ -602,3 +602,17 @@ The optional build uses the receiver sources and DSP assets at that revision.
 See mods/hdzero/NOTICE for the original credits, including fpvDROID and kepyur
 (GPL-2.0-or-later) and OpenDJI (MIT, LAP87 and contributors). The OpenDJI
 license text is reproduced above.
+
+===================================================================
+Goggles N3 four-antenna receiver
+(third_party/tinkerglass-mod-analog-61d6bfc07f896860a367a3fcf7b8e7de86102eac.zip)
+===================================================================
+Unmodified receiver subset of tinkerglass-org/tinkerglass-mod-analog, AGPL-3.0-or-later.
+https://github.com/tinkerglass-org/tinkerglass-mod-analog/tree/61d6bfc07f896860a367a3fcf7b8e7de86102eac
+Both N3 builds compile it into s2_sdr_daemon, radio_hook.bin and cp_hook.bin.
+mods/analog/n3/analog-n3/sdr/n3_iq_fm.h adapts its low-pass filter and phase lookup.
+The archive keeps LICENSE, LICENSE.analog-n3, NOTICE and THIRD-PARTY-NOTICES. They credit
+OpenDJI (MIT, LAP87; text reproduced above), OpenN3Display v0.4.2 by nitinbngowda and
+analog-n3 (GPL-3.0-or-later; text in mods/analog/n3/analog-n3/LICENSE) and Raven
+(AGPL-3.0-or-later, https://github.com/raven-analog/raven). Section 13 of both licences
+allows that combination.

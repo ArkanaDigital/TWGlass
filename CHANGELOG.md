@@ -5,6 +5,14 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 ## Unreleased
 
+### Analog on Goggles N3
+
+- **All four (bench)** in the antenna menu receives on all four antennas (build 29024 only). It is off
+  unless selected, and still a bench feature ([README](mods/analog/n3/README.md#internal-four-antenna-receiver)).
+- Picture presets Auto and Rescue, a live spectrum, a search when analog starts, and camera profiles in
+  the web app ([README](mods/analog/n3/README.md#bench-controls-and-picture-settings)).
+- Stop and a reinstall wait until DJI has its radio back.
+
 ### Install page on Goggles N3
 
 - The page updates any earlier TWGlass build of Analog or HDZero, whichever computer compiled it. It used to stop with
