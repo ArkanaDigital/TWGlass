@@ -5,6 +5,7 @@
 // and drives the same analog.cmd / analog.status interface the in-goggles menu uses.
 import { sha256Hex } from "#core/bundle.ts";
 import { replyNote, type RootReply } from "#core/blackbox.ts";
+import { device } from "#core/contract.ts";
 import { shOk, shq, sleep, type Device } from "#core/device.ts";
 import { rootTarget, targets } from "#core/targets.ts";
 import { antennas, channels, checkModel, modes } from "./n3.ts";
@@ -57,6 +58,10 @@ export interface AnalogStatus {
   conc_pct?: number;
   ant_active?: string;
   dual_fallback?: number;
+  four_capable?: number;
+  four_fallback?: number;
+  four_mask?: number;
+  four_gaps?: number;
   /** Receiver width in use: 20 MHz needs both antennas and falls back to 10. */
   rx_mhz?: number;
   tuned_band?: number;
@@ -402,6 +407,27 @@ export function n3RuntimeBlock(state: Pick<AnalogState, "switching" | "running" 
   return video.mode === "DJI" || video.live ? "" : "Return to DJI O4 before stopping the receiver.";
 }
 
+export const allFour = "All four";
+export const fourNotice = "All four is for bench tests only. Keep the aircraft off. Reloading interrupts video. " +
+  "All four uses Auto gain, zero fine tune and color. Choosing manual gain, a frequency offset or B/W switches back to dual. " +
+  "Channels outside " + cfg.four.minMHz + "–" + cfg.four.maxMHz + " MHz also fall back.";
+
+/** A saved request does not imply the receiver is running with four inputs. */
+export function activeAntenna(status: AnalogStatus) {
+  if (!status.ant_active || status.link !== 1 || (status.die && status.die !== "Sparrow2-Analog-RX")) return "—";
+  if (status.ant_active === "FOUR")
+    return status.die === "Sparrow2-Analog-RX" && status.four_capable === 1 && status.four_mask === 15 &&
+      status.four_fallback === 0 && !status.dual_fallback ? allFour : "—";
+  return status.ant_active + (status.four_fallback || status.dual_fallback ? " (fallback)" : "");
+}
+
+export function canRequestFour(status: AnalogStatus) {
+  return status.four_capable === 1 && status.armed === 0 && status.recording === 0 &&
+    (status.temp_c == null || status.temp_c < device.temperature.chip_hot) &&
+    ((status.die === "Sparrow2-Analog-RX" && (status.link === 0 || status.link === 1)) ||
+      (status.die === "Stock-O4-Digital" && status.link === 0));
+}
+
 function parseStatus(text: string): AnalogStatus {
   const out: AnalogStatus = {};
   for (const line of text.split(/\r?\n/)) {
@@ -409,7 +435,8 @@ function parseStatus(text: string): AnalogStatus {
     if (i <= 0) continue;
     const key = line.slice(0, i).trim(), raw = line.slice(i + 1).trim();
     if (["link", "armed", "signal_db", "temp_c", "frames", "uptime_s", "recording", "fps",
-      "dec_us", "conc_pct", "dual_fallback", "rx_mhz", "tuned_band", "tuned_ch"].includes(key)) {
+      "dec_us", "conc_pct", "dual_fallback", "four_capable", "four_fallback", "four_mask", "four_gaps",
+      "rx_mhz", "tuned_band", "tuned_ch"].includes(key)) {
       const n = Number(raw);
       out[key] = /^-?\d+$/.test(raw) && Number.isSafeInteger(n) ? n : undefined;
     } else if (key === "version" || key === "ant_active" || key === "scan_mask" || key === "die") out[key] = raw;
@@ -470,7 +497,11 @@ export async function inspectAnalog(dev: AnalogDevice, manifest: AnalogManifest,
       const digest = await sha256Hex(new TextEncoder().encode(lines));
       if (digest === cfg.legacyAnalog920Sha256 || digest === cfg.legacyHDZero920Sha256) {
         const missing = check.filter(e => !hashes.has(e.remote));
-        if (!missing.length || (missing.every(e => e.role === "vendor") && await vendorFilesAbsent(dev, missing))) {
+        // Both pinned 9.20 sets predate the optional four-input receiver.
+        // Even those specific new files must be absent, including dangling links.
+        const expected = missing.every(e => e.role === "vendor" ||
+          (e.role === "state" && [cfg.four.radio, cfg.four.cp].some(name => e.remote === cfg.stateDir + "/" + name)));
+        if (!missing.length || (expected && await vendorFilesAbsent(dev, missing))) {
           installState = "different";
           previousHDZero = digest === cfg.legacyHDZero920Sha256;
         }
@@ -506,7 +537,7 @@ export async function readAnalogStatus(dev: AnalogDevice) {
   const text = (await dev.sh(`cat ${shq(cfg.status)} 2>/dev/null`)).out.trim();
   // pidof cannot see the daemon across SELinux domains. Ignore its last status once it stops.
   // During setup or revert the daemon waits on the RF script longer than its usual heartbeat.
-  const age = await shOk(dev, `if test -d ${shq(cfg.radioLock)}; then echo switching; ` +
+  const age = await shOk(dev, `if test -d ${shq(cfg.radioLock)} && ! test -f ${shq(cfg.radioLock + "/live")}; then echo switching; ` +
     `elif test -f ${shq(cfg.status)}; then echo $(( $(date +%s) - $(stat -c %Y ${shq(cfg.status)}) )); fi`);
   const running = !!text && /^\d+$/.test(age.trim()) && Number(age) <= 10;
   return { text, status: parseStatus(text), running, switching: age.trim() === "switching" };
@@ -555,7 +586,8 @@ export const analogSettings: Record<string, { label: string; options: Record<str
   bandwidth: { label: "Bandwidth", options: { "10 MHz": opt("rx_bw", 10, "set-rxbw 10"), "20 MHz": opt("rx_bw", 20, "set-rxbw 20") } },
   antennas: { label: "Antennas", options: {
     "Best one": opt("antenna", 0, "set-antenna auto"), "Antenna 2": opt("antenna", 1, "set-antenna ant2"),
-    "Antenna 3": opt("antenna", 2, "set-antenna ant3"), "Both combined": opt("antenna", 5, "set-antenna dual") } },
+    "Antenna 3": opt("antenna", 2, "set-antenna ant3"), "Both combined": opt("antenna", 5, "set-antenna dual"),
+    [allFour]: opt("antenna", 9, "set-antenna four") } },
   picture_shape: { label: "Picture shape", options: {
     "4:3": { conf: { aspect: "0", scale_mode: "0" }, send: ["set-scale 0", "set-aspect 0"] },
     "16:9": { conf: { aspect: "1", scale_mode: "0" }, send: ["set-scale 0", "set-aspect 1"] },
@@ -585,6 +617,8 @@ function configValues(conf: string) {
 /** The choice each setting has in analog.conf. Mode and channel come from the live receiver. */
 export function currentAnalogSettings(conf: string): Record<string, string | null> {
   const kv = configValues(conf);
+  // 6–8 were all dual modes. None should ever select the four-input path.
+  if (["6", "7", "8"].includes(kv.get("antenna") ?? "")) kv.set("antenna", "5");
   // Both the N3 menu and receiver migrate the old, unversioned 60% default to 100%.
   if (!kv.has("sat_rev")) {
     if (kv.get("color_sat") === "60") kv.set("color_sat", "100");
@@ -610,14 +644,25 @@ export async function setAnalogSettings(dev: AnalogDevice, changes: Record<strin
     return analogSettings[id].options[name];
   });
   const hudChanged = hudKeys.some(key => Object.hasOwn(changes, key));
-  if (hudChanged) {
+  const four = changes.antennas === allFour;
+  if (hudChanged || four) {
     const { firmware, abi } = await checkModel(dev);
     if (firmware !== profile.firmware || abi !== profile.analog.decoder.abi)
-      throw new Error("Cannot verify the N3 firmware and CPU for HUD settings.");
+      throw new Error("Cannot verify the N3 firmware and CPU for " + (four ? "all four antennas." : "HUD settings."));
+  }
+  if (four) {
+    const { status, running, switching } = await readAnalogStatus(dev);
+    if (!running || switching || !canRequestFour(status))
+      throw new Error("All four needs a compatible receiver on the bench. Check the link, recording and temperature.");
   }
   const file = shq(cfg.config);
   const r = await dev.sh(`cat ${file}`);
   if (r.code !== 0) throw new Error("No receiver settings on the goggles. Install and start the N3 analog receiver first.");
+  if (changes.antennas && !four && configValues(r.out).get("antenna") === "9") {
+    const { status, running, switching } = await readAnalogStatus(dev);
+    if (switching || (running && status.recording === 1))
+      throw new Error("Wait for switching to finish and stop DVR before changing antennas.");
+  }
   const lines = r.out.split(/\r?\n/).filter(Boolean);
   for (const [k, v] of picked.flatMap((c) => Object.entries(c.conf))) {
     const i = lines.findIndex((l) => l.startsWith(`${k}=`));

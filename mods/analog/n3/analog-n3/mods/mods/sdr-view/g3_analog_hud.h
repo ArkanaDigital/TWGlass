@@ -68,7 +68,7 @@ typedef struct {
     int      hud_color;     /* 0..7 (G3H_COL_*) */
     int      is_4_3;        /* 1 = 4:3 pillarboxed (video x=240..1680), 0 = 16:9 */
     int      show_banner;   /* 1 = top debug bar visible */
-    uint32_t ant_sel;       /* 0=AUTO, 1=ANT2, 2=ANT3, 3=RX0, 4=RX1, 5=DUAL 2+3 */
+    uint32_t ant_sel;       /* 0=AUTO, 1=ANT2, 2=ANT3, 3=RX0, 4=RX1, 5=DUAL 2+3, 9=all four */
     uint32_t auto_ant_idx;  /* 0=A2, 1=A3, 2=R0, 3=R1 */
     uint32_t band_idx;      /* 0..10 -> A,B,E,F,R,L,X,H,U,O,D */
     uint32_t ch_idx;        /* 0..7  -> channel 1..8 */
@@ -885,7 +885,9 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
                          c->last_main.bat_pct      != p->bat_pct);
         if (need_main) {
             uint32_t mask = 0u;
-            if (p->ant_sel >= 5u)      mask = 0x03u;
+            const int four = p->ant_sel == 9u;
+            if (four)                  mask = 0x0fu;
+            else if (p->ant_sel >= 5u) mask = 0x03u;
             else if (p->ant_sel == 0u) mask = 1u << (p->auto_ant_idx & 3u);
             else                       mask = 1u << ((p->ant_sel - 1u) & 3u);
 
@@ -897,11 +899,11 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
             const uint32_t txt_hi = (col_i == G3H_COL_NGREEN) ? 0xd0ffdeu : 0xffffffu;
             const uint32_t txt_lo = (col_i == G3H_COL_NGREEN) ? 0x8be8a8u : 0xe2f0fau;
             const int use_int   = (mask & 0x0cu) != 0u;
-            const char *n1      = use_int ? "R0" : "A2";
+            const char *n1      = four ? "RX" : use_int ? "R0" : "A2";
             const char *n2      = use_int ? "R1" : "A3";
             const int on1       = use_int ? ((mask & 4u) != 0u) : ((mask & 1u) != 0u);
             const int on2       = use_int ? ((mask & 8u) != 0u) : ((mask & 2u) != 0u);
-            const char *mtag    = is_dual ? "MRC" : (is_auto ? "AUTO" : "FIX");
+            const char *mtag    = four ? "ALL 4" : is_dual ? "MRC" : (is_auto ? "AUTO" : "FIX");
             char ch_s[8], db_s[16], bat_s[8];
             g3h_fmt_ch(p->band_idx, p->ch_idx, ch_s);
             if (p->cvbs_ok) g3h_fmt_dbm(p->sig_db, db_s);
@@ -915,7 +917,9 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
                 const float k = SCALE[sz_i];
                 int row_ant[4], row_count = 0;
                 if (p->cvbs_ok && mask) {
-                    for (int a = 0; a < 4; a++)
+                    /* Four inputs supply one combined signal reading, not four RSSIs. */
+                    if (four) row_ant[row_count++] = 4;
+                    else for (int a = 0; a < 4; a++)
                         if (mask & (1u << a)) row_ant[row_count++] = a;
                 }
                 const float foot = (row_count ? 94.0f + 30.0f * (float)row_count : 84.0f) * k;
@@ -928,11 +932,10 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
                 const float icon_w = 52.0f * k;
                 g3h_draw_design4_goggles(c->fg_tmp, W, H, mid - icon_w * 0.5f, 10.0f * k,
                                          icon_w, mask, is_dual, acc, txt_hi);
-                const char *mt = is_dual ? "MRC" : (is_auto ? "AUTO" : "FIX");
                 g3h_draw_text_font(c->fg_tmp, W, H,
-                                   mid - g3h_measure_text_font(mt, 14.5f * k, font) * 0.5f,
-                                   60.0f * k, mt, 14.5f * k, 1.30f * k, font, acc, 0.96f);
-                static const char *const ANT_NAMES[4] = { "A2", "A3", "R0", "R1" };
+                                   mid - g3h_measure_text_font(mtag, 14.5f * k, font) * 0.5f,
+                                   60.0f * k, mtag, 14.5f * k, 1.30f * k, font, acc, 0.96f);
+                static const char *const ANT_NAMES[5] = { "A2", "A3", "R0", "R1", "RX" };
                 for (int i = 0; i < row_count; i++) {
                     int a = row_ant[i];
                     float ry = (94.0f + 30.0f * (float)i) * k;
@@ -965,11 +968,13 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
                 if (H > 96)  H = 96;
                 memset(c->fg_tmp, 0, (size_t)W * (size_t)H * 4u);
 
-                g3h_draw_text_font(c->fg_tmp, W, H, 14.0f * k, 16.0f * k, n1, 14.0f * k, 1.25f * k, font, on1 ? acc : txt_hi, on1 ? 1.0f : 0.34f);
-                g3h_draw_signal_bars(c->fg_tmp, W, H, 48.0f * k, 30.0f * k, 7.5f * k, 4.5f * k, 17.0f * k, bars, on1, font, acc, on1 ? 1.0f : 0.34f);
-
-                g3h_draw_text_font(c->fg_tmp, W, H, 14.0f * k, 42.0f * k, n2, 14.0f * k, 1.25f * k, font, on2 ? acc : txt_hi, on2 ? 1.0f : 0.34f);
-                g3h_draw_signal_bars(c->fg_tmp, W, H, 48.0f * k, 56.0f * k, 7.5f * k, 4.5f * k, 17.0f * k, bars, on2, font, acc, on2 ? 1.0f : 0.34f);
+                const float top = four ? 29.0f : 16.0f;
+                g3h_draw_text_font(c->fg_tmp, W, H, 14.0f * k, top * k, n1, 14.0f * k, 1.25f * k, font, on1 ? acc : txt_hi, on1 ? 1.0f : 0.34f);
+                g3h_draw_signal_bars(c->fg_tmp, W, H, 48.0f * k, (top + 14.0f) * k, 7.5f * k, 4.5f * k, 17.0f * k, bars, on1, font, acc, on1 ? 1.0f : 0.34f);
+                if (!four) {
+                    g3h_draw_text_font(c->fg_tmp, W, H, 14.0f * k, 42.0f * k, n2, 14.0f * k, 1.25f * k, font, on2 ? acc : txt_hi, on2 ? 1.0f : 0.34f);
+                    g3h_draw_signal_bars(c->fg_tmp, W, H, 48.0f * k, 56.0f * k, 7.5f * k, 4.5f * k, 17.0f * k, bars, on2, font, acc, on2 ? 1.0f : 0.34f);
+                }
 
                 float ch_w = g3h_draw_text_font(c->fg_tmp, W, H, 118.0f * k, 14.0f * k, ch_s, 23.0f * k, 2.0f * k, font, txt_hi, 1.0f);
                 float pill_x = 118.0f * k + ch_w + 7.0f * k;

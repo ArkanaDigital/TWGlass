@@ -6,11 +6,13 @@ It cannot certify flight performance or infer camera-to-eye latency from decode 
 
 ## Collect paired observations
 
-1. Use the same disarmed bench setup, firmware, camera, video standard, channel, antenna
-   mode, bandwidth, scene, RF level, DVR state, brightness, power supply, starting battery
+1. Use the same disarmed bench setup, firmware, camera, video standard, channel,
+   bandwidth, scene, RF level, DVR state, brightness, power supply, starting battery
    charge, airflow and ambient temperature. Match the initial device temperature and
    warm-up. Give this setup one ID and each uninterrupted run its own session ID.
-   Use a separate pair for each standard, bandwidth and workload.
+   Keep the antenna mode fixed unless testing the move from dual to four antennas.
+   Use a separate pair for each standard, bandwidth and workload, including DVR and
+   Screen Cast. Keep the same physical antenna arrangement in both runs.
 2. Keep the checkout and local bundle matched to the installed build for each run.
    Record the N3 output of `./tg status --json` at fixed intervals during live analog.
    Aim for one observation every 30 seconds for at least 20 minutes, longer for heat soak.
@@ -42,11 +44,39 @@ jq -c --arg setup "$SETUP" --arg session "$SESSION" --arg standard "$STANDARD" \
 
 ## Compare
 
-From the repository root with dependencies installed and Node 24.2 or newer, run
+From the repository root with dependencies installed and Node 24.2 or newer,
+compare two runs with the same active antenna mode.
 
 ```sh
 node scripts/n3-bench.ts baseline.jsonl candidate.jsonl
 ```
+
+To test the cost of enabling four antennas, explicitly compare a `DUAL2+3` baseline
+against a `FOUR` candidate. This permits only that change in the recorded conditions.
+The report preserves the active antenna mode for each run.
+
+```sh
+node scripts/n3-bench.ts --dual-to-four dual.jsonl four.jsonl
+```
+
+Every `FOUR` observation must have all of the following live receiver fields.
+
+| Status field | Required value |
+| --- | --- |
+| `ant_active` | `FOUR` |
+| `dual_fallback` | 0 |
+| `four_capable` | 1 |
+| `four_fallback` | 0 |
+| `four_mask` | 15 (all four lanes) |
+| `four_gaps` | 0 (no sample discontinuities) |
+
+Use the receiver's current status for each sample. A saved menu choice cannot
+establish active reception. Older single or dual receivers may omit the four-way
+fields. On these modes, any reported four-way mask, fallback or gap count must be
+zero. Both sessions require `dual_fallback=0`. If a receiver loses a lane, preserve
+the failed trace and investigate it before repeating the complete run.
+
+## Interpret the result
 
 - Exit **0** means the candidate met the comparison below. Exit **1** lists regressions
   in `failures`. Exit **2** means invalid or unpaired evidence. Keep the JSON report
@@ -59,4 +89,5 @@ node scripts/n3-bench.ts baseline.jsonl candidate.jsonl
 - Mean, p95 and maximum latency, temperature, input power and decode time must not
   increase. Minimum, p05 and mean reported FPS must not decrease. No rounding or
   tolerance is applied. Sampling can miss short transients. Repeat the pair in reverse
-  order and investigate any failures before changing defaults.
+  acquisition order, keeping the baseline file first in the command. Investigate any
+  failures before changing defaults.

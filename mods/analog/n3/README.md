@@ -75,11 +75,65 @@ the hint. This adds no intentional wait and leaves panel clocks unchanged.
 Submit timing excludes camera capture and panel scanout. Use the
 [paired bench procedure](../../../docs/n3-bench.md) for optical latency, power and heat.
 
+## Internal four-antenna receiver
+
+On a Goggles N3 running **01.00.0900, build 29024**, keep the aircraft off and
+stop recording. Select **All four (bench)** in the antenna menu and confirm the
+video interruption. The same option is available through the web settings and
+`./tg config analog antennas="ALL FOUR"`. Existing settings stay on the original
+receiver unless you explicitly select this option. Older values 6–8 remain dual.
+
+The receiver requests all four internal inputs with maximum-ratio combining
+on the radio's CP. It accepts only the combined `IQ8_MRC4` stream at 15.36 MS/s.
+Each piece contains four power measurements and 2,016 complex samples. A
+seven-tap low-pass filter and phase detector feed signed FM samples straight
+into the existing TWGlass ring. There is no additional field queue. The
+TWGlass CVBS decoder, video layer, HUD, DVR and Screen Cast use their usual
+interfaces. HDZero has its own receiver path and starts from DJI mode.
+
+- **All four** uses Auto gain, nominal tuning and colour at 10 or 20 MHz
+  within 5470–5969 MHz. The previous gain, fine tuning and colour preferences
+  stay in the configuration for the legacy receiver.
+- Check `./tg status --json` during live reception. Look for `ant_active=FOUR`,
+  `four_mask=15`, `four_gaps=0` and `four_fallback=0`. The mask means all four
+  inputs reported nonzero power. Noise can also produce power. The HUD uses
+  one estimated composite level. Confirm RF contribution separately by varying
+  attenuation on each receive path on the bench.
+- Selecting manual gain, a nonzero fine adjustment or B/W long range during
+  reception selects the legacy path. A missing input, discontinuity, stall,
+  hot chip reading or unavailable CP also sends reception back to the legacy
+  path. It tries the usual dual mode, which can itself fall back to single.
+  Check the active receiver in the HUD. To retry, select another antenna mode
+  and then select All four again. Search and spectrum interrupt reception and
+  use the legacy scanner.
+- Before use beyond the bench, run the [matched comparison](../../../docs/n3-bench.md)
+  and check DVR playback, Screen Cast, return to DJI and a subsequent HDZero
+  session. N3 can lack temperature telemetry and reports a constant armed flag.
+  Keep the aircraft off and use an external temperature probe when needed.
+
+### Receiver source
+
+The offline build uses the unmodified receiver subset of
+[tinkerglass-org/tinkerglass-mod-analog](https://github.com/tinkerglass-org/tinkerglass-mod-analog/tree/61d6bfc07f896860a367a3fcf7b8e7de86102eac)
+under AGPL-3.0-or-later with upstream notices and component licenses in the
+archive. It builds the upstream images and radio library from source, selecting
+the `zv300` contract independently of TWGlass G3. The settings, viewer, recording
+and panel control code from upstream are outside the subset. The SHA-256 pin
+is in [n3four.ts](../../../host/cli/src/n3four.ts). Reproduce the source archive
+in an upstream checkout with Bash.
+
+```sh
+rev=61d6bfc07f896860a367a3fcf7b8e7de86102eac
+git archive --format=zip --prefix="tinkerglass-mod-analog-$rev/" \
+  -o "tinkerglass-mod-analog-$rev.zip" "$rev" \
+  LICENSE LICENSE.analog-n3 NOTICE THIRD-PARTY-NOTICES README.md N3-receiver-notes.md \
+  mod.json contract.json hook view/{antenna.h,fastgain.h,headband.h,iq_pack.h,load.c,load.h,radio.c,radio.h,ram_free.h,LICENSE.OpenDJI}
+```
+
 ## Four-input bench decoder
 
-The internal receiver still delivers one demodulated FM-S8 stream from a single
-antenna or ANT2+3. Its output cannot recover four independent antenna signals.
 The standalone decoder accepts a separate, synchronized raw I/Q source.
+It can run independently of the internal radio.
 
 - Interleave signed 8-bit `I0 Q0 I1 Q1 I2 Q2 I3 Q3` in sample order at 15.36 MS/s
   per lane, with no header or USB framing. In the web app choose an `.iq8x4`
@@ -91,7 +145,7 @@ The standalone decoder accepts a separate, synchronized raw I/Q source.
 - The decoder drops constant lanes, combines the surviving lanes with MRC,
   filters the combined I/Q before taking phase and repairs impulse noise.
   Losing both extra lanes leaves the remaining pair. A changing noise source
-  can still count as a lane. No internal four-antenna mode is advertised.
+  can still count as a lane.
 
 ## Differences from Goggles 3
 
@@ -99,13 +153,13 @@ The standalone decoder accepts a separate, synchronized raw I/Q source.
 | --- | --- |
 | Remember last mode | The current N3 power-on path resets the mode to DJI O4. System shows this as read-only. Boot auto-start loads the mod. The channel and previous preference remain saved. |
 | Bandwidth | 10 or 20 MHz for colour with both antennas. 20 MHz is sharper and its colours are truer; 10 MHz reaches slightly further. One antenna and B/W long range use 10 MHz and retain the setting. |
-| Antennas | Auto, either N3 antenna, or both together. Four-way MRC requires an external synchronized I/Q source on N3. |
+| Antennas | The original Auto, single and dual modes plus opt-in internal four-way MRC on the bench. |
 | Picture shape | 4:3, 16:9 and Native 2x, drawn with G3's scaler on the display's video layer. Native 2x doubles NTSC pixels. PAL uses full height. |
 | Color saturation | Starts at 100 % of the standard, as does the picture's detail. A saved 60 %, the earlier default, becomes 100 %. |
 | Picture preset | Custom retains manual filters. Sharp disables temporal filtering and line concealment. Rescue enables both. Auto uses the smoothed click rate with hysteresis. Auto in rescue and Rescue reduce sharpening and colour gain as clicks increase. All three managed presets use automatic click filtering. |
 | Reception HUD and HUD size | Right, left or off, four sizes, layout, font, colour and preview. HUD changes send only the HUD settings. Beside a 4:3 picture the card includes the goggles' battery. |
 | Click filter | Auto, single samples, median 3 or median 5. N3 processes demodulated samples. G3's phase impulse option needs earlier phase data. |
-| Channel filter | Pre-demodulation filtering applies to the standalone four-input decoder. The internal N3 picture decoder receives FM-S8. |
+| Channel filter | Internal four-way MRC and the standalone four-input decoder filter I/Q before demodulation. The picture decoder receives FM-S8. |
 | Steady black level and sync flywheel | The N3 decoder tracks levels and timing internally. It has no independent G3-compatible switches. |
 | Hold lost lines | Repairs groups of noisy lines and single lines with both noisy sync and unusually frequent FM clicks. Select Custom to compare on and off with the other filters unchanged. |
 | Temporal filter | Uses N3 luma history. Switching the filter invalidates both field histories. |

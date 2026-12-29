@@ -6,10 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { sha256Hex } from "#core/bundle.ts";
+import { device } from "#core/contract.ts";
 import type { RootReply } from "#core/blackbox.ts";
 import { targets } from "#core/targets.ts";
 import {
-  n3RuntimeBlock, n3VideoStatus, tunedChannel, appendAnalogCommands, inspectAnalog, installAnalog, installMode, n3AnalogConfig as cfg, readAnalogSettings, readAnalogStatus, removeAnalog,
+  activeAntenna, allFour, currentAnalogSettings, n3RuntimeBlock, n3VideoStatus, tunedChannel, appendAnalogCommands, inspectAnalog, installAnalog, installMode, n3AnalogConfig as cfg, readAnalogSettings, readAnalogStatus, removeAnalog,
   returnToDji, setAnalogSettings, setKillSwitch, tuneAnalog, validateAnalogManifest, type AnalogEntry, type AnalogManifest,
 } from "../web/n3analog.ts";
 import { md5Hex, patchGpsDefaultSoWith } from "../web/n3gps.ts";
@@ -333,6 +334,7 @@ for (const hd of [false, true]) test(`N3 recognizes the complete macOS ${hd ? "H
     const entries = manifest.entries.filter(e => e.role !== "theme");
     for (const e of entries) writeFileSync(join(fake.dir, e.remote.slice(1)), e.data);
     cfg[key] = sha256(Buffer.from(entries.map(e => `${e.remote} ${e.sha256}`).sort().join("\n")));
+    manifest.entries.push(entry("state", cfg.four.radio, "radio"), entry("state", cfg.four.cp, "cp"));
     if (!hd) manifest.entries.push(extra); // Music first shipped after this Analog build.
     for (const e of entries) if (e.role === "vendor") e.sha256 = "f".repeat(64);
     manifest.entries.reverse();
@@ -341,6 +343,10 @@ for (const hd of [false, true]) test(`N3 recognizes the complete macOS ${hd ? "H
     assert.equal(state.previousHDZero, hd);
     assert.equal(state.installed, false);
     assert.equal((await inspectAnalog(fake, manifest)).installState, "unknown");
+    const missingImage = join(fake.dir, cfg.stateDir.slice(1), cfg.four.radio);
+    symlinkSync("missing", missingImage);
+    assert.equal((await inspectAnalog(fake, manifest, gate)).installState, "unknown");
+    rmSync(missingImage);
     if (!hd) {
       const file = join(fake.dir, extra.remote.slice(1));
       writeFileSync(file, "unknown");
@@ -539,6 +545,77 @@ function makeFake(identity = ["e3t_zv300", "zv300", "29024", "arm64-v8a", "01.00
   return fake;
 }
 
+test("N3 CLI and web require a compatible idle receiver or live Analog to opt into all four", async t => {
+  const fake = makeFake();
+  t.after(() => rmSync(fake.dir, { recursive: true, force: true }));
+  const conf = join(fake.dir, cfg.config.slice(1)), cmd = join(fake.dir, cfg.commands.slice(1));
+  const file = join(fake.dir, cfg.status.slice(1));
+  mkdirSync(join(conf, ".."), { recursive: true });
+  const initial = "antenna=0\ngain=0\nhud_side=1\n";
+  writeFileSync(conf, initial);
+  writeFileSync(cmd, "");
+  assert.equal(currentAnalogSettings(initial).antennas, "Best one");
+  for (const legacy of [5, 6, 7, 8]) assert.equal(currentAnalogSettings("antenna=" + legacy).antennas, "Both combined");
+  const idle = "die=Stock-O4-Digital\narmed=0\nlink=0\nrecording=0\nfour_capable=1\n";
+  const live = idle.replace("Stock-O4-Digital", "Sparrow2-Analog-RX").replace("link=0", "link=1");
+  const request = () => setAnalogSettings(fake, { antennas: allFour });
+  for (const blocked of [
+    idle.replace("four_capable=1", ""), idle.replace("four_capable=1", "four_capable=1extra"),
+    idle.replace("link=0", "link=1"), idle.replace("armed=0", "armed=1"),
+    live.replace("Sparrow2-Analog-RX", "Sparrow2-HDZero-RX"), live.replace("recording=0", "recording=1"),
+    live.replace("recording=0", ""), live + "temp_c=" + device.temperature.chip_hot + "\n",
+  ]) {
+    writeFileSync(file, blocked);
+    await assert.rejects(request(), /compatible receiver/);
+  }
+  writeFileSync(file, idle);
+  const old = Math.floor(Date.now() / 1000) - 60;
+  utimesSync(file, old, old);
+  await assert.rejects(request(), /compatible receiver/);
+  const unverified = { ...fake, sh: (command: string) => command.startsWith("getprop") ?
+    Promise.resolve({ code: 0, out: "e3t_zv300\nzv300\n29024\narm64-v8a\n\n\n" }) : fake.sh(command) };
+  await assert.rejects(setAnalogSettings(unverified, { antennas: allFour }), /Cannot verify/);
+  assert.equal(readFileSync(conf, "utf8"), initial);
+  assert.equal(readFileSync(cmd, "utf8"), "");
+  writeFileSync(file, idle);
+  await request();
+  assert.equal((await readAnalogSettings(fake)).antennas, "All four");
+  assert.equal(readFileSync(conf, "utf8"), initial.replace("antenna=0", "antenna=9"));
+  assert.equal(readFileSync(cmd, "utf8"), "set-antenna four\n");
+  writeFileSync(file, live.replace("recording=0", "recording=1"));
+  await assert.rejects(setAnalogSettings(fake, { antennas: "Both combined" }), /stop DVR/);
+  assert.equal((await readAnalogSettings(fake)).antennas, allFour);
+  writeFileSync(file, live);
+  await setAnalogSettings(fake, { antennas: "Both combined" });
+  await request();
+  await setAnalogSettings(fake, { antennas: "Best one" });
+  assert.equal(readFileSync(conf, "utf8"), initial);
+  assert.equal(readFileSync(cmd, "utf8"), "set-antenna four\nset-antenna dual\nset-antenna four\nset-antenna auto\n");
+  assert.deepEqual(fake.rootCommands, []);
+});
+
+test("N3 reports all four only with a complete live mask, and shows the actual fallback", async t => {
+  const fake = makeFake();
+  t.after(() => rmSync(fake.dir, { recursive: true, force: true }));
+  const file = join(fake.dir, cfg.status.slice(1));
+  mkdirSync(join(file, ".."), { recursive: true });
+  const live = "die=Sparrow2-Analog-RX\nlink=1\n";
+  writeFileSync(file, live + "ant_active=DUAL2+3\n");
+  const legacy = (await readAnalogStatus(fake)).status;
+  assert.equal(activeAntenna(legacy), "DUAL2+3");
+  assert.equal(legacy.four_gaps, undefined);
+  assert.equal(legacy.four_mask, undefined);
+  writeFileSync(file, live + "ant_active=FOUR\nfour_capable=1\nfour_fallback=0\nfour_mask=15\nfour_gaps=0\n");
+  const { status } = await readAnalogStatus(fake);
+  assert.deepEqual([status.four_capable, status.four_fallback, status.four_mask, status.four_gaps], [1, 0, 15, 0]);
+  assert.equal(activeAntenna(status), "All four");
+  for (const changed of [{ link: 0 }, { die: "Stock-O4-Digital" }, { die: "Sparrow2-HDZero-RX" },
+    { four_mask: 3 }, { four_mask: undefined }, { four_fallback: 1 }, { dual_fallback: 1 }, { four_capable: 0 }])
+    assert.equal(activeAntenna({ ...status, ...changed }), "—");
+  for (const active of ["DUAL2+3", "ANT2"])
+    assert.equal(activeAntenna({ ...status, ant_active: active, four_fallback: 1 }), active + " (fallback)");
+});
+
 test("N3 settings: a choice rewrites its analog.conf keys in place and sends the receiver its lines", async () => {
   const fake = makeFake();
   try {
@@ -645,6 +722,9 @@ test("N3 blocks manual start during a radio switch or with the launcher disabled
     assert.match(n3RuntimeBlock(await read()), /Switching/);
     writeFileSync(file, "die=Sparrow2-Analog-RX\nlink=1\n");
     assert.equal(n3VideoStatus(await read()).live, false);
+    writeFileSync(join(lock, "live"), "");
+    assert.equal((await read()).switching, false);
+    assert.equal((await read()).running, true);
     rmSync(lock, { recursive: true });
     assert.equal(n3RuntimeBlock(await read()), "");
     writeFileSync(file, "die=Sparrow2-Analog-RX\nlink=0\n");

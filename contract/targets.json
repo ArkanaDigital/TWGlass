@@ -79,6 +79,7 @@
         "stateDir": "/data/local/tmp/odji",
         "sharedDir": "/data/local/tmp/o",
         "radioLock": "/data/local/tmp/o/rf-switch.lock",
+        "four": { "radio": "radio_hook.bin", "cp": "cp_hook.bin", "stallMs": 100, "minMHz": 5470, "maxMHz": 5969 },
         "stageDir": "/data/dji/n3analog-stage",
         "backupDir": "/data/dji/n3analog-backup",
         "frames": "/data/local/tmp/o/shm",

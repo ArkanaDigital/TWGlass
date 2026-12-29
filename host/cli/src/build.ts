@@ -13,6 +13,7 @@ import targets from "../../../contract/targets.json" with { type: "json" };
 import { G2_BUNDLE_PATHS, g2AnalogFlags, g2ScreenFlags } from "../../core/src/g2analog.ts";
 import type { G2BundleEntry, G2BundleManifest, G2BundleRole } from "../../../mods/analog/web/g2bundle.ts";
 import { RTOS_HOOK_MAX_BYTES } from "../../../mods/analog/web/pigeon-image.ts";
+import { prepareN3Four } from "./n3four.ts";
 import { n3HDZeroSources, prepareHDZero } from "./hdzero.ts";
 import { gen, genMod, MOD_CONTRACT } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
@@ -380,7 +381,7 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, decoder
   const tc = toolchain(ndk);
   const cfg = targets.zv300.analog.n3Analog;
   const replay = targets.zv300.hdzeroReplay;
-  // Leave normal N3 Analog builds untouched. The IQ source is for a bench receiver only.
+  // The HDZero IQ source remains exclusive to the bench receiver.
   const iqp = decoder ? [
     "-DN3_HDZERO_IQP", "-I", join(root, "mods/hdzero/n3"),
     `-DN3_IQP_FIFO=${JSON.stringify(replay.fifo)}`, `-DN3_CHANNEL_MHZ=${replay.channelMHz}`,
@@ -410,6 +411,20 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, decoder
   armHook("s2_ap_hook_cp.bin", ["-DENABLE_CP_OFFLOAD", "-DODJI_N3_RX_ONLY", ...iqp], "s2_ap_hook.c", "s2_ap_hook.ld", 24576);
   armHook("s2_cp_hook_n3.bin", ["-fno-stack-protector"], "s2_cp_hook_n3.c", "s2_cp_hook.ld", 6912);
 
+  const four = prepareN3Four(tmp);
+  for (const name of [cfg.four.radio, cfg.four.cp]) {
+    const img = four.images[name];
+    const obj = join(tmp, name + ".o"), elf = join(tmp, name + ".elf"), bin = join(tmp, name);
+    run(tc.cc, ["--target=armv7em-none-eabi", "-mcpu=cortex-m7", "-mthumb", "-mfloat-abi=soft", "-O2",
+      "-ffreestanding", "-fno-builtin", "-std=gnu11", "-Wall", "-Wextra", "-Werror", ...img.cflags ?? [],
+      "-c", "-o", obj, join(four.dir, img.src)]);
+    run(tc.lld, ["-T", join(four.dir, img.ld), "-o", elf, obj]);
+    run(tc.objcopy, ["-O", "binary", elf, bin]);
+    const data = readFileSync(bin);
+    if (!data.length || data.length > img.max) throw new Error(`N3 analog: ${name} is ${data.length} bytes (limit ${img.max})`);
+    outputs.set(name, { data, mode: 0o644, role: "state", remote: `${cfg.stateDir}/${name}` });
+  }
+
   const bso = join(tmp, "b.so");
   run(tc.cc, [tc.target, "-mcpu=cortex-a53", "-Os", "-Wall", "-Wextra", "-fPIC", "-ffreestanding", "-nostdlib",
     "-fno-builtin", "-fno-stack-protector", "-shared", "-Wl,-soname,libodji_boot.so", "-Wl,--build-id=none",
@@ -430,16 +445,19 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, decoder
     ...iqp, `-DN3_SPECTRUM_MS=${targets.zv300.analog.menu.spectrumMs}`,
     // All four cores. Without its dot product the HDZero decoder falls behind the radio.
     "-mcpu=cortex-a55", "-mno-outline-atomics", "-O3", "-Wall", "-Wextra",
-    // The optional receiver reuses its own ELF for the decoder child. The
-    // stock Analog target stays freestanding and has no decoder dependency.
-    ...(decoder ? ["-fstack-protector-strong"] : ["-fno-stack-protector", "-ffreestanding", "-fno-builtin", "-nostdlib"]), "-static", "-Wl,--build-id=none",
+    // Both variants link the receiver's pthread reader statically.
+    "-DN3_FOUR", `-DN3_FOUR_IMAGE=${JSON.stringify(cfg.stateDir + "/" + cfg.four.radio)}`,
+    `-DN3_FOUR_MIN_MHZ=${cfg.four.minMHz}`, `-DN3_FOUR_MAX_MHZ=${cfg.four.maxMHz}`,
+    `-DN3_RF_LOCK=${JSON.stringify(cfg.radioLock)}`, `-DN3_HOT_C=${device.temperature.chip_hot}`,
+    `-DN3_FOUR_STALL_MS=${cfg.four.stallMs}`, "-I", join(root, "device/sdk"), "-I", four.dir,
+    join(four.dir, "view/radio.c"), join(four.dir, "view/load.c"), join(src, "sdr/n3_four.c"),
+    "-fstack-protector-strong", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", "-s", "-static", "-Wl,--build-id=none",
     "-Wl,-z,noseparate-code", "-Wl,-z,max-page-size=4096",
     join(src, "sdr/s2_sdr_daemon.c"), join(src, "sdr/cvbs/cvbs.c"), join(src, "sdr/cvbs/cvbs_sync.c"),
     join(src, "sdr/cvbs/cvbs_line.c"), join(src, "sdr/cvbs/cvbs_field.c"),
     ...(decoder ? [
-      "-ffp-contract=fast", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", "-s",
-      "-DN3_RECEIVER_EXE=" + JSON.stringify(cfg.vendorDir + "/s2_sdr_daemon"), ...decoder, "-lm",
-    ] : []),
+      "-ffp-contract=fast", "-DN3_RECEIVER_EXE=" + JSON.stringify(cfg.vendorDir + "/s2_sdr_daemon"), ...decoder,
+    ] : []), "-lm",
   ]);
   const usb3 = freestanding("s2_usb3_ctl", [
     "-mcpu=cortex-a53", "-O2", "-Wall", "-Wextra", "-fno-stack-protector", "-nostdlib", "-nostdinc", "-fno-builtin",

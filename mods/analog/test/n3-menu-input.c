@@ -91,6 +91,76 @@ static void channels(void) {
     KEY(BACK); assert(!ui.channel_panel && !ui.dirty);
 }
 
+static void four_antennas(void) {
+    char text[1536];
+    focus(AM_CAT_ANALOG, R_ANTENNA);
+    assert(!settings.antenna && am_pick_count(R_ANTENNA, 0) == 5);
+    KEY(OK); KEY(UP);
+    assert(ui.depth == AM_DEPTH_PICK && am_ant_pick_val(ui.pick_idx) == 9);
+    am_pick_label(R_ANTENNA, ui.pick_idx, &settings, &status, text, sizeof text, NULL);
+    assert(!strcmp(text, "All four (bench)"));
+    am_status_parse("die=Sparrow2-Analog-RX\narmed=0\nlink=1\nrecording=0\n", &status);
+    assert(KEY(OK) == AM_RES_NONE && !ui.confirm_until && !ui.dirty);  /* older receiver */
+    am_status_parse("die=Sparrow2-Analog-RX\narmed=0\nlink=1\nrecording=0\nfour_capable=1\n", &status);
+    assert(KEY(OK) == AM_RES_NONE && ui.confirm_until && !settings.antenna && !ui.action[0]);
+    assert(strstr(ui.toast, "Video stops"));
+    KEY(DOWN); KEY(UP);
+    assert(!ui.confirm_until && KEY(OK) == AM_RES_NONE && ui.confirm_until);
+    status.recording = 1;
+    assert(KEY(OK) == AM_RES_NONE && !ui.confirm_until && !ui.dirty);
+    status.recording = 0;
+    status.temp_c = TG_TEMP_CHIP_HOT;
+    assert(KEY(OK) == AM_RES_NONE && !ui.confirm_until && !ui.dirty);
+    status.temp_c = 0;
+    assert(KEY(OK) == AM_RES_NONE && ui.confirm_until);
+    assert(KEY(OK) == AM_RES_APPLY && ui.dirty && settings.antenna == 9);
+    assert(!strcmp(ui.action, "set-antenna 9") && !ui.backend_dirty);
+    assert(am_settings_format(text, sizeof text, &settings) < (int)sizeof text);
+    am_settings_parse(text, &settings);
+    assert(settings.antenna == 9 && am_pick_current(R_ANTENNA, &settings, &status) == 4);
+    settings.mode = 1;
+    am_status_parse("die=Sparrow2-Analog-RX\nlink=1\nfour_capable=1\nant_active=FOUR\nfour_fallback=0\nfour_mask=3\n", &status);
+    am_row_value(R_ANTENNA, &settings, &status, &ui, text, sizeof text);
+    assert(!strcmp(text, "4 requested"));
+    am_status_parse("die=Sparrow2-Analog-RX\nlink=1\nfour_capable=1\nant_active=FOUR\nfour_fallback=0\nfour_mask=15\n", &status);
+    am_row_value(R_ANTENNA, &settings, &status, &ui, text, sizeof text);
+    assert(!strcmp(text, "All four"));
+    status.recording = 1;
+    KEY(OK); KEY(DOWN);
+    assert(KEY(OK) == AM_RES_NONE && settings.antenna == 9 && !ui.action[0] && strstr(ui.toast, "DVR"));
+    KEY(BACK);
+    status.recording = 0;
+    settings.video_mode = 1;
+    settings.gain = 5;
+    settings.fine_tune = -1;
+    assert(am_pick_current(R_VIDEO_MODE, &settings, &status) == 0);
+    assert(am_pick_current(R_GAIN, &settings, &status) == 0);
+    assert(am_pick_current(R_FINE, &settings, &status) == 4);
+    assert(am_apply_pick(R_GAIN, 6, &ui, &settings, 1) == AM_RES_APPLY && !ui.backend_dirty);
+    assert(!strcmp(ui.action, "set-gain 6") && settings.video_mode == 1 && settings.fine_tune == -1);
+    assert(am_apply_pick(R_FINE, 6, &ui, &settings, 1) == AM_RES_APPLY && !ui.backend_dirty);
+    assert(!strcmp(ui.action, "set-finetune 2"));
+    assert(am_apply_pick(R_VIDEO_MODE, 1, &ui, &settings, 1) == AM_RES_APPLY && !ui.backend_dirty);
+    assert(!strcmp(ui.action, "set-vmode 1"));
+    am_status_parse("die=Sparrow2-Analog-RX\nlink=1\nfour_capable=1\nant_active=DUAL2+3\nfour_fallback=1\n", &status);
+    am_row_value(R_ANTENNA, &settings, &status, &ui, text, sizeof text);
+    assert(status.four_fallback && !strcmp(text, "4 > DUAL2+3"));
+    assert(am_pick_current(R_VIDEO_MODE, &settings, &status) == 1);
+    assert(am_pick_current(R_GAIN, &settings, &status) == 6);
+    assert(am_pick_current(R_FINE, &settings, &status) == 6);
+    for (int i = 6; i <= 8; i++) {
+        snprintf(text, sizeof text, "antenna=%d\n", i);
+        am_settings_parse(text, &settings);
+        assert(settings.antenna == 5 && am_pick_current(R_ANTENNA, &settings, &status) == 1);
+    }
+    am_settings_parse("antenna=9extra\n", &settings);
+    assert(settings.antenna == 5);
+    g_has_oled_100hz = 1;
+    am_settings_parse("antenna=9\n", &settings);
+    assert(settings.antenna == 5 && am_pick_count(R_ANTENNA, 0) == 6 && am_ant_pick_val(4) == 3);
+    g_has_oled_100hz = 0;
+}
+
 static void spectrum_and_start(void) {
     const char *idle = "die=Stock-O4-Digital\narmed=0\nlink=0\nrecording=0\n";
     const char *analog = "die=Sparrow2-Analog-RX\narmed=0\nlink=1\nrecording=0\n";
@@ -481,7 +551,7 @@ static void picture(void) {
 
 int main(void) {
     ms = am_now_ms();
-    navigation(0); navigation(1); channels(); spectrum_and_start(); shortcuts(); hdzero(); hdzero_start(); music_entries();
+    navigation(0); navigation(1); channels(); four_antennas(); spectrum_and_start(); shortcuts(); hdzero(); hdzero_start(); music_entries();
     screencast_entry(); backgrounds(); confirmations(); snapshots(); picture();
     focus(AM_CAT_HUD, R_HUD_SIZE);
     assert(KEY(RIGHT) == AM_RES_APPLY && settings.hud_size == G3H_SIZE_LARGE);

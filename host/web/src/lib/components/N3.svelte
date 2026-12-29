@@ -14,7 +14,8 @@
   import { antennas, channels, checkModel, connectReceiver, firmwareVersions, modes, type Reception } from "#mods/analog/web/n3.ts";
   import { n3Decoder } from "#mods/analog/web/n3install.ts";
   import {
-    analogSettings, inspectAnalog, installAnalog, installMode, n3AnalogConfig, n3RuntimeBlock, n3VideoStatus, readAnalogLogs, readAnalogSettings, readAnalogStatus, removeAnalog,
+    activeAntenna, allFour, analogSettings, canRequestFour, fourNotice, inspectAnalog, installAnalog, installMode,
+    n3AnalogConfig, n3RuntimeBlock, n3VideoStatus, readAnalogLogs, readAnalogSettings, readAnalogStatus, removeAnalog,
     returnToDji, setAnalogSettings, setKillSwitch, startAnalog, stopAnalog, validateAnalogManifest,
     type AnalogManifest, type AnalogState,
   } from "#mods/analog/web/n3analog.ts";
@@ -216,6 +217,7 @@
       const session = kind === "hdzero-live" ? "The goggles will continue receiving after USB disconnects. Exit with Back, then OK twice." : "Keep USB connected until DJI mode returns.";
       if (!hdInstalled || video?.mode !== "DJI" || !confirm("Confirm the aircraft is disarmed and on the bench. HDZero interrupts DJI video and control. " + session + " Start now?")) return;
     } else if (kind !== "logs" && !analogState.installed) return;
+    if (kind === "set" && changes.antennas === allFour && !confirm(fourNotice + " Request all four?")) return;
     clearTimeout(analogTimer);
     error = message = analogProgress = "";
     saved = false;
@@ -289,11 +291,12 @@
         tab = "mods";
       } else if (kind === "set") {
         await setAnalogSettings(dev, changes);
-        if (changes.channel || changes.mode) {
+        if (changes.channel || changes.mode || changes.antennas) {
           await new Promise((resolve) => setTimeout(resolve, 900));
           const { status, text, running, switching } = await readAnalogStatus(dev);
           analogState = { ...analogState, status, statusText: text, running, switching };
-          message = changes.channel ? `Requested channel ${changes.channel}.` : "Analog mode requested.";
+          message = changes.antennas ? "Antenna setting requested. Check the active antenna during video." :
+            changes.channel ? `Requested channel ${changes.channel}.` : "Analog mode requested.";
         }
       } else if (kind === "start" || kind === "stop") {
         if (!dev.root) throw new Error("The N3 log-export interface is unavailable.");
@@ -660,7 +663,7 @@
               <VideoStatus name="N3 Analog" live={video.live} label={video.label} channel={video.channel}
                 metrics={video.live ? [
                   { label: "Signal", value: status.signal_db != null ? `${status.signal_db} dB` : "—" },
-                  { label: "Antenna", value: status.ant_active || "—" },
+                  { label: "Antenna", value: activeAntenna(status) },
                   { label: "Bandwidth", value: status.rx_mhz ? `${status.rx_mhz} MHz` : "—" },
                   { label: "Decode time", value: status.dec_us != null ? `${(status.dec_us / 1000).toFixed(2)} ms` : "—",
                     title: "Mean decoder time per field" },
@@ -685,7 +688,7 @@
                       }} /> {setting.label}</label>
                     {:else}
                       <label class="small control">{setting.label}
-                        <select value={current} disabled={busy} onchange={(e) => {
+                        <select value={current} disabled={busy || (id === "antennas" && current === allFour && status.recording === 1)} onchange={(e) => {
                           const value = e.currentTarget.value;
                           e.currentTarget.value = current;
                           void analogAction("set", { [id]: value });
@@ -696,13 +699,19 @@
                           {#if id === "channel"}
                             {#each channels as c (c.name)}<option value={c.name}>{c.name} · {c.mhz} MHz</option>{/each}
                           {:else}
-                            {#each Object.keys(setting.options) as option (option)}<option>{option}</option>{/each}
+                            {#each Object.keys(setting.options) as option (option)}
+                              {@const four = id === "antennas" && option === allFour}
+                              <option value={option} disabled={four && !canRequestFour(status)}>{four ? "All four (bench)" : option}</option>
+                            {/each}
                           {/if}
                         </select>
                       </label>
                     {/if}
                   {/each}
                 </div>
+                {#if settings.antennas === allFour}
+                  <p class="small muted">{fourNotice}</p>
+                {/if}
                 <p class="small muted save-hint">Changes are saved to the goggles immediately. During video, tap Up for the quick bar or Back for Exit Analog. Press OK twice to confirm exit.</p>
               {/if}
             {:else if analogState.installState === "unknown"}

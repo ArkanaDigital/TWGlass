@@ -110,6 +110,17 @@ test("built site: N3 Analog and the HDZero bench receiver have separate verified
   assert.deepEqual(bench.decoder, digest(`${hdzeroReplay.bundle}/hdzero-decode`));
   assert.ok(!bench.entries.some(e => e.path === "hdzero-decode"));
   assert.deepEqual(bench.entries.map(e => e.id), analog.entries.map(e => e.id));
+  for (const path of [n3Analog.four.radio, n3Analog.four.cp]) {
+    const image = analog.entries.find(e => e.path === path);
+    assert.equal(image?.role, "state");
+    assert.equal(image?.remote, n3Analog.stateDir + "/" + path);
+    assert.deepEqual(bench.entries.find(e => e.path === path), image);
+  }
+  for (const build of [n3Analog, hdzeroReplay]) {
+    const binary = read(build.bundle + "/s2_sdr_daemon");
+    assert.ok(binary.includes("four_capable=1"));
+    assert.ok(binary.includes(n3Analog.stateDir + "/" + n3Analog.four.radio));
+  }
   for (const path of ["s2_ap_hook_cp.bin", "s2_sdr_daemon"]) {
     const ordinary = analog.entries.find(e => e.path === path);
     const iqp = bench.entries.find(e => e.path === path);
