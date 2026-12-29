@@ -65,6 +65,13 @@ for (const pal of [false, true]) {
   });
 }
 
+test("N3 MRC lowers phase noise compared to two live lanes and resets on each lane change", t => {
+  const out = join(dir, "diversity");
+  ccSanitized(out, "mods/analog/test/n3-diversity.c", ["-std=gnu11", "-O3"],
+    ["mods/analog/view/mrc4.c", "mods/analog/view/iqlp.c", "-lm"]);
+  t.diagnostic(execFileSync(out, { encoding: "utf8", timeout: 5000 }).trim());
+});
+
 function fourInputs(pal: boolean) {
   const ph = pattern(pal);
   const iq = Buffer.alloc(ph.length * 8);
