@@ -103,8 +103,8 @@ the decoder found about 470 of them.
 - [ ] **Verify recovery.** The radio and DJI's screen return after every session.
   Still open: DJI video and control with an aircraft, loss of signal and its
   return, a busy presenter.
-- [ ] **Match the rest of G3.** RF Band, web status and recording. Keep
-  unsupported modes unavailable. Wide needs more than this path gives.
+- [ ] **Match the rest of G3.** RF Band and web status (DJI's recorder takes
+  HDZero since 2026-12-30). Keep unsupported modes unavailable. Wide needs more than this path gives.
 - [ ] **Demodulate in the radio.** G3's other receiver does, and the host
   reference for it runs on N3 packets
   ([n3-s2-ref.test.ts](../mods/hdzero/test/n3-s2-ref.test.ts)). It would

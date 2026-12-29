@@ -706,6 +706,14 @@ int odji_display_hook_push_direct(int plane_id, void *frame_buf, const uint8_t *
     return rc;
 }
 
+/* A menu of DJI's is open above our picture, or on its way (input-guard): held back, it opened up to 1.5 s late */
+static int dh_ui_theirs(void)
+{
+    static int (*theirs)(void);
+    if (!theirs) theirs = (int (*)(void))dlsym(RTLD_DEFAULT, "odji_ui_theirs");
+    return theirs && theirs();
+}
+
 /* ---- Stock UI render gate ------------------------------------------------
  * libewrte_gfx_soft double-buffers blindly: GfxBeginUpdate(h) returns h[1], the surface it did
  * not commit last, and GfxEndUpdate swaps h[0]/h[1] and commits. Its only throttle is the
@@ -728,7 +736,7 @@ static void dh_ew_begin(const void *ew_fb)
          * costs it 36 ms on a core (N3, 2026-12-25: ten a second) and takes the video's back buffer
          * for longer than that. */
         uint64_t now = dh_now_us();
-        if (t < 0 || (now - g_flip_us >= DH_EW_HOLD_US && !dh_covered_locked()) || now - g_ew_begin_us >= DH_EW_COVERED_US) break;
+        if (t < 0 || dh_ui_theirs() || (now - g_flip_us >= DH_EW_HOLD_US && !dh_covered_locked()) || now - g_ew_begin_us >= DH_EW_COVERED_US) break;
         pthread_mutex_unlock(&g_push_mtx);
         usleep(8000);
         pthread_mutex_lock(&g_push_mtx);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // DJI's own UI keeps drawing under our video. Nobody sees that, so it may only
-// do so twice a second there, and at once again when the video stops.
+// do so twice a second there, and at once again when the video stops or its menu opens.
 // And what the PC mirror shows while the picture is on the layer below the UI.
 #define ODJI_DISPLAY_HOOK_TEST 1
 #include "../n3/analog-n3/mods/mods/display-hook/display_hook.c"
@@ -9,6 +9,9 @@
 static uint32_t pixels[2][16];
 static int frames[2];
 static volatile int playing = 1;
+
+static volatile int dji_menu;
+int odji_ui_theirs(void) { return dji_menu; }    /* input-guard */
 
 static int shown(void *h, int plane, void *buf) { (void)h; (void)plane; (void)buf; return 0; }
 
@@ -119,14 +122,18 @@ int main(void)
     const unsigned long before = g_pushes;
     const int covered = draws(1600000);
     const unsigned long pictures = g_pushes - before;
+    /* A menu of DJI's is open above the video: it draws as often as it likes. */
+    dji_menu = 1;
+    const int open = draws(1000000);
+    dji_menu = 0;
     usleep(100000);
     playing = 0;
     pthread_join(thread, NULL);
     const uint64_t t0 = dh_now_us();
     draws(1);
     const uint64_t back = dh_now_us() - t0;
-    printf("draws: %d in 0.3 s alone, %d in 1.6 s under %lu pictures, the next %lu ms after the video\n",
-           alone, covered, pictures, (unsigned long)(back / 1000));
-    assert(alone >= 20 && covered >= 3 && covered <= 5 && pictures >= 60 && back < 200000);
+    printf("draws: %d in 0.3 s alone, %d in 1.6 s under %lu pictures, %d in 1 s with DJI's menu open, the next %lu ms after the video\n",
+           alone, covered, pictures, open, (unsigned long)(back / 1000));
+    assert(alone >= 20 && covered >= 3 && covered <= 5 && pictures >= 60 && open >= 15 && back < 200000);
     return 0;
 }

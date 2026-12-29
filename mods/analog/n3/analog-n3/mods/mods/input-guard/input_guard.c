@@ -123,6 +123,48 @@ void ig_stay_awake(const ig_idle_t *u, int on, int *held)
     *held = on;
 }
 
+/* While our picture is on the display layer below DJI's UI, its menus open above it as on Goggles 3.
+ * At DJI's home these keys of N3's joystick are TWGlass's; DOWN opens DJI's bar and RIGHT its left menu. */
+static const int IG_OURS[] = { 106, 108, 158, 28 };      /* LEFT, UP, Back, OK */
+#define IG_OPENS_MS  2000L      /* DJI's UI leaves its home that soon after the key that opens a menu (0.4 to 1.5 s seen) */
+#define IG_CLOSED_MS 500L       /* the key that closed the menu is not ours: sdr-view reads it a little later */
+typedef struct {
+    int over;                   /* our picture is on the layer below */
+    int shown;                  /* and a menu that the user opened is above it */
+    long asked_ms, closed_ms;   /* DOWN or RIGHT pressed and nothing open yet, or 0; the menu closed */
+    unsigned given;             /* keys of IG_OURS whose press DJI's UI got: so it gets the release */
+} ig_over_t;
+
+/* `home`: DJI's UI is on its home screen. What it opens there by itself stays covered. */
+void ig_over_tick(ig_over_t *s, int over, int home, long now)
+{
+    const int was = s->shown;
+    if (!over || now - s->asked_ms > IG_OPENS_MS) s->asked_ms = 0;
+    s->over = over;
+    s->shown = over && !home && (was || s->asked_ms);
+    if (s->shown) s->asked_ms = 0;
+    else if (was) s->closed_ms = over ? now : 0;
+}
+
+/* The keys are DJI's: its menu is open, was when the last one was pressed, or is about to open. */
+int ig_over_theirs(const ig_over_t *s, long now)
+{
+    return s->shown || s->asked_ms || (s->closed_ms && now - s->closed_ms < IG_CLOSED_MS);
+}
+
+/* 1: DJI's UI gets this press or release. `k`: which of IG_OURS, or -1 */
+int ig_over_key(ig_over_t *s, int k, int down, long now)
+{
+    if (k < 0) {
+        if (down && s->over && !s->shown) s->asked_ms = now;
+        return 1;
+    }
+    const unsigned bit = 1u << k;
+    const int give = down ? !s->over || s->shown || s->asked_ms : !!(s->given & bit);
+    s->given = down && give ? s->given | bit : s->given & ~bit;
+    return give;
+}
+
 /* ------------------------------------------------------------- runtime ---- */
 
 #if defined(__aarch64__) && !defined(ODJI_INPUT_TEST)
@@ -130,6 +172,10 @@ void ig_stay_awake(const ig_idle_t *u, int on, int *held)
 #include <pthread.h>
 #include <dlfcn.h>
 #include <sys/syscall.h>
+
+#include "record.h"
+#include "stock_ui.h"
+#include "../../../../../../../device/core/display/bgsupp.h"
 
 #define IG_AT_FDCWD (-100)
 
@@ -180,13 +226,18 @@ static long ig_now_ms(void)
     return (long)ts.tv_sec * 1000L + (long)(ts.tv_nsec / 1000000L);
 }
 
+static volatile int g_over;         /* sdr-view: the picture is on the layer below DJI's UI */
+static volatile int g_own_dvr;      /* and our own recorder runs */
+static ig_over_t g_ui;              /* the UI thread's, others only read it */
+
+static int ig_picture(void) { return ig_exists(IG_FLAG_SHM) || ig_exists(IG_FLAG_VID); }
+
 static int ig_flag_on(void)
 {
     return (ig_exists(IG_FLAG)      ||
             ig_exists(IG_FLAG_ANLG) ||
             ig_exists(IG_FLAG_POP)  ||
-            ig_exists(IG_FLAG_VID)  ||
-            ig_exists(IG_FLAG_SHM)  ||
+            (!g_ui.over && ig_picture()) ||
             ig_exists(IG_FLAG_MUSIC));
 }
 
@@ -302,10 +353,168 @@ static void ig_hold_awake(void)
             return;
         }
     }
-    ig_stay_awake(&u, ig_exists(IG_FLAG_SHM) || ig_exists(IG_FLAG_VID) || ig_exists(IG_FLAG_MUSIC), &held);
+    ig_stay_awake(&u, ig_picture() || ig_exists(IG_FLAG_MUSIC), &held);
     if (held == g_awake) return;
     g_awake = held;
     ig_log(held ? "idle: held awake" : "idle: DJI's own again");
+}
+
+/* ---- DJI's menus over our picture (UI thread) ---- */
+
+typedef struct { int32_t x1, y1, x2, y2; } ig_rect_t;
+static struct {
+    int (*count)(void *);
+    void *(*at)(void *, int);
+    int (*get_opacity)(void *);
+    void (*set_opacity)(void *, int);
+    void (*invalidate)(void *, ig_rect_t);
+    int (*mapped)(int);
+    void *vmt_wallpaper;
+} g_ew;
+static int g_ew_sym = -1;           /* as g_home_sym */
+
+static int ig_ew_ready(void)
+{
+    if (g_ew_sym >= 0) return g_ew_sym;
+    g_ew.count = (int (*)(void *))dlsym(RTLD_DEFAULT, "CoreGroup_CountViews");
+    g_ew.at = (void *(*)(void *, int))dlsym(RTLD_DEFAULT, "CoreGroup_GetViewAtIndex");
+    g_ew.get_opacity = (int (*)(void *))dlsym(RTLD_DEFAULT, "CoreGroup_OnGetOpacity");
+    g_ew.set_opacity = (void (*)(void *, int))dlsym(RTLD_DEFAULT, "CoreGroup_OnSetOpacity");
+    g_ew.invalidate = (void (*)(void *, ig_rect_t))dlsym(RTLD_DEFAULT, "CoreGroup__InvalidateArea");
+    g_ew.mapped = (int (*)(int))dlsym(RTLD_DEFAULT, "EwGetMappedKey");
+    g_ew.vmt_wallpaper = dlsym(RTLD_DEFAULT, "__vmt_DuBackgroundBackgroundLayer");
+    g_ew_sym = g_home_sym != 0 && g_ew.count && g_ew.at && g_ew.get_opacity && g_ew.set_opacity && g_ew.invalidate &&
+               g_ew.mapped && g_ew.vmt_wallpaper;
+    if (!g_ew_sym) ig_log("menus: UI symbols missing; DJI's menus stay closed while analog or HDZero is open");
+    return g_ew_sym;
+}
+
+/* Before and after DJI's UI takes its keys: a menu that they open is drawn in the same round. */
+static void ig_ui_tick(void)
+{
+    static bg_supp wallpaper;
+    static void *layer;
+    void *root = __atomic_load_n(&g_root, __ATOMIC_RELAXED);
+    ig_sample_home();
+    if (!root || (!g_over && !g_ui.over) || !ig_ew_ready()) return;
+    const int was = g_ui.shown;
+    ig_over_tick(&g_ui, g_over, g_home_since_ms != 0, ig_now_ms());
+    void *v = NULL;
+    for (int i = 0, n = g_ew.count(root); i < n && i < 64 && !v; i++) {
+        v = g_ew.at(root, i);
+        if (v && *(void **)v != g_ew.vmt_wallpaper) v = NULL;
+    }
+    if (v != layer) wallpaper = (bg_supp){ 0, 0 };
+    layer = v;
+    bgsupp_tick(&wallpaper, g_ui.over, layer, g_ew.get_opacity, g_ew.set_opacity);
+    if (g_ui.shown && !was) g_ew.invalidate(root, (ig_rect_t){ 0, 0, 1920, 1080 });   /* our HUD is in its buffers */
+}
+
+/* For sdr-view, each round: is the picture on the video layer, and does our own recorder run? */
+__attribute__((visibility("default")))
+void odji_ui_over_video(int on, int own_dvr)
+{
+    g_own_dvr = own_dvr;
+    __atomic_store_n(&g_over, on, __ATOMIC_RELEASE);
+}
+
+/* A menu of DJI's is open over the picture: the UI layer is its own. */
+__attribute__((visibility("default")))
+int odji_ui_shown(void) { return __atomic_load_n(&g_ui.shown, __ATOMIC_ACQUIRE); }
+
+/* The keys are DJI's, or were a moment ago */
+__attribute__((visibility("default")))
+int odji_ui_theirs(void)
+{
+    const ig_over_t s = { .shown = odji_ui_shown(), .closed_ms = __atomic_load_n(&g_ui.closed_ms, __ATOMIC_RELAXED),
+                          .asked_ms = __atomic_load_n(&g_ui.asked_ms, __ATOMIC_RELAXED) };
+    return ig_over_theirs(&s, ig_now_ms());
+}
+
+/* Each key on its way to DJI's UI */
+__attribute__((visibility("default")))
+int EwBspGetKeyCommand(uint32_t *key, uint8_t *down)
+{
+    ew_get_key_fn real = g_get_key;
+    if (!real) g_get_key = real = (ew_get_key_fn)dlsym(RTLD_NEXT, "EwBspGetKeyCommand");
+    if (!real) return -1;
+    for (;;) {
+        const int r = real(key, down);
+        if (r || g_ew_sym <= 0) return r;
+        int k = (int)(sizeof IG_OURS / sizeof IG_OURS[0]);
+        while (--k >= 0 && g_ew.mapped(IG_OURS[k]) != (int)*key) {}
+        if (ig_over_key(&g_ui, k, *down, ig_now_ms())) return 0;
+    }
+}
+
+/* ---- DJI's Record over our picture: its recorder takes what the display shows (mods/analog/record.c) ---- */
+
+int stock_ui_analog(void) { return g_ui.over; }
+
+#define IG_REAL(ret, name, ...) \
+    static ret (*real)(__VA_ARGS__); \
+    if (!real) real = (ret (*)(__VA_ARGS__))dlsym(RTLD_NEXT, name)
+
+/* Grey and dead without an aircraft. 0: white */
+__attribute__((visibility("default")))
+int DuQuickBarRecordCaptureItem_configFrameNumber(void *self)
+{
+    IG_REAL(int, "DuQuickBarRecordCaptureItem_configFrameNumber", void *);
+    return g_ui.over || !real ? 0 : real(self);
+}
+
+__attribute__((visibility("default")))
+int DuQuickBarRecordCaptureItemWithCamcap_configFrameNumber(void *self)
+{
+    IG_REAL(int, "DuQuickBarRecordCaptureItemWithCamcap_configFrameNumber", void *);
+    return g_ui.over || !real ? 0 : real(self);
+}
+
+__attribute__((visibility("default")))
+void DuQuickBarRecordCaptureItem_OnSetActive(void *self, unsigned char active)
+{
+    IG_REAL(void, "DuQuickBarRecordCaptureItem_OnSetActive", void *, unsigned char);
+    if (real) real(self, g_ui.over ? (unsigned char)record_runs() : active);
+}
+
+__attribute__((visibility("default")))
+void DuQuickBarRecordCaptureItem_onTap(void *self, void *sender)
+{
+    IG_REAL(void, "DuQuickBarRecordCaptureItem_onTap", void *, void *);
+    if (!g_ui.over) { if (real) real(self, sender); return; }
+    if (g_own_dvr && !record_runs()) ig_log("recording: not started, our own recorder runs");
+    else record_press(RECORD_BY_QUICK_BAR, 0);
+    DuQuickBarRecordCaptureItem_OnSetActive(self, 0);
+}
+
+static volatile long g_rec_since_ms;    /* DJI's recorder runs, started over our picture; 0: it does not */
+
+/* For our HUD's REC sign and our own recorder: seconds, or -1 */
+__attribute__((visibility("default")))
+int odji_ui_recording_s(void)
+{
+    const long since = __atomic_load_n(&g_rec_since_ms, __ATOMIC_RELAXED);
+    return since ? (int)((ig_now_ms() - since) / 1000) : -1;
+}
+
+static void ig_host_log(char level, const char *mod, const char *fmt, ...)
+{
+    char line[512];
+    va_list ap;
+    (void)level; (void)mod;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    ig_log("%s", line);
+}
+
+/* A round of the worker. The panel has 60 pictures a second with NTSC, PAL and HDZero alike, and the recorder takes them all. */
+static void ig_record_step(void)
+{
+    const int on = g_ui.over || (g_rec_since_ms && ig_picture());
+    record_step(on, on ? "\nstandard=NTSC\n" : NULL);
+    if (!on || !record_runs()) g_rec_since_ms = 0;
+    else if (!g_rec_since_ms) g_rec_since_ms = ig_now_ms();
 }
 
 /* For sdr-view's LEFT key: how long DJI's UI has been on its home screen, in ms; -1: it is not.
@@ -322,7 +531,7 @@ __attribute__((visibility("default")))
 void EwBspKeyEventProcess(void *a, void *b, void *c, void *d)
 {
     __atomic_add_fetch(&g_key_calls, 1, __ATOMIC_RELAXED);
-    ig_sample_home();
+    ig_ui_tick();
     ig_hold_awake();
     if (ig_check_suppress()) {
         __atomic_add_fetch(&g_suppressed, 1, __ATOMIC_RELAXED);
@@ -346,13 +555,14 @@ void EwBspKeyEventProcess(void *a, void *b, void *c, void *d)
     if (!f) return;
     __atomic_add_fetch(&g_forwarded, 1, __ATOMIC_RELAXED);
     f(a, b, c, d);
+    if (g_ui.over) ig_ui_tick();
 }
 
 __attribute__((visibility("default")))
 void EwBspTouchEventProcess(void *a, void *b, void *c, void *d, void *e)
 {
     __atomic_add_fetch(&g_touch_calls, 1, __ATOMIC_RELAXED);
-    if (ig_check_suppress()) {
+    if (ig_check_suppress() || (g_ui.over && !g_ui.shown)) {
         __atomic_add_fetch(&g_suppressed, 1, __ATOMIC_RELAXED);
         ew_get_touch_fn gt = g_get_touch;
         if (!gt) {
@@ -389,20 +599,24 @@ static void ig_write_state(void)
     FILE *f = fopen(IG_STATE, "w");
     if (!f) return;
     fprintf(f, "key_calls=%lu touch_calls=%lu suppressed=%lu drained=%lu forwarded=%lu "
-               "key_real=%d touch_real=%d flag=%d home=%d home_sym=%d home_calls=%lu awake=%d idle_sym=%d\n",
+               "key_real=%d touch_real=%d flag=%d home=%d home_sym=%d home_calls=%lu awake=%d idle_sym=%d "
+               "over=%d shown=%d rec_s=%d\n",
             g_key_calls, g_touch_calls, g_suppressed, g_drained, g_forwarded,
             g_key_missing ? 0 : 1, g_touch_missing ? 0 : 1, ig_flag_on(), g_home_since_ms != 0, g_home_sym, g_home_calls,
-            g_awake, g_idle_sym);
+            g_awake, g_idle_sym, g_ui.over, g_ui.shown, odji_ui_recording_s());
     fclose(f);
 }
 
 static void *ig_worker(void *arg)
 {
+    static const tg_host host = { .mod_id = "input-guard", .log = ig_host_log };
     (void)arg;
-    for (;;) {
-        ig_write_state();
+    record_start(&host);
+    for (unsigned n = 0;; n++) {
+        if (n % 4 == 0 || !g_run) ig_write_state();
         if (!g_run) break;
-        usleep(1000 * 1000);
+        ig_record_step();
+        usleep(250 * 1000);
     }
     return NULL;
 }
@@ -441,7 +655,7 @@ static int mod_register_menu(const char *label, odji_menu_cb cb, void *ud)
 
 static const odji_mod_t MOD = {
     .name = "input-guard",
-    .version = "0.3.0",
+    .version = "0.4.0",
     .api_version = ODJI_MOD_API_VERSION,
     .init = mod_init,
     .exit = mod_exit,

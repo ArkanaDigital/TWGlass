@@ -641,6 +641,9 @@ static void (*g_set_sdr_pre_push)(void (*)(void)) = NULL;
 static void (*g_notify_analog_present)(uint64_t, int, int, int) = NULL;
 static uint32_t *(*g_get_active_surf)(void) = NULL;
 static uint32_t *g_last_blit_surf = NULL;
+/* DJI's menus over the picture and its recorder (input-guard) */
+static void (*g_ui_over_video)(int on, int own_dvr) = NULL;
+static int (*g_ui_shown)(void) = NULL, (*g_ui_theirs)(void) = NULL, (*g_ui_recording_s)(void) = NULL;
 static void (*g_menu_open)(int key) = NULL;
 static unsigned long (*g_menu_ver)(void) = NULL;
 static int (*g_menu_composite)(uint32_t *fb, int stride) = NULL;
@@ -1324,11 +1327,18 @@ static void sv_clear_layer_cb(uint32_t *dst_surf, int is_backbuf, void *arg)
 }
 
 /* Draws the UI layer above the picture again: at once for the menu (`now`), for what the HUD and
- * the top bar say of the signal five times a second at most. */
+ * the top bar say of the signal five times a second at most. While a menu of DJI's is open that
+ * layer is its own, and ours comes back at once when it closes. */
 static unsigned g_hud_drawn;
+static int g_ui_was_shown;
+static int sv_ui_shown(void) { return g_ui_shown && g_ui_shown(); }
 static void sv_update_clear_layer(int now)
 {
     static long at_us;
+    const int shown = sv_ui_shown();
+    now |= g_ui_was_shown;
+    g_ui_was_shown = shown;
+    if (shown) return;
     const long t = sv_now_us();
     if (!now && t - at_us < 200000L) return;
     static uint32_t bar[SHM3_OVL_W * SHM3_OVL_H];
@@ -1373,7 +1383,7 @@ static void sv_sync_popup_cb(void *arg)
 static void sv_pre_push(void)
 {
     sv_battery_poll_ew_thread();
-    if (g_nsurf <= 0) return;
+    if (g_nsurf <= 0 || (__atomic_load_n(&g_on_layer, __ATOMIC_ACQUIRE) && sv_ui_shown())) return;
     __atomic_add_fetch(&g_stock_push_gen, 1UL, __ATOMIC_RELAXED);
     __atomic_store_n(&g_last_stock_us, sv_now_us(), __ATOMIC_RELAXED);
 
@@ -1873,6 +1883,7 @@ static void sv_restore_video_cb(void *unused)
 static void sv_restore_video_bg(void)
 {
     __atomic_store_n(&g_on_layer, 0, __ATOMIC_RELEASE);
+    if (g_ui_over_video) g_ui_over_video(0, 0);
     sv_with_stock_ui(sv_restore_video_cb);
     /* DJI's screen covers the video layer again, and its live view needs it. */
     vp_close();
@@ -1967,11 +1978,12 @@ static void sv_poll_buttons(int *fds, int nfds,
                             long *back_down_ms, int *back_trig, int *back_in_menu,
                             long *up_down_ms, int *up_trig,
                             int video_active, int popup_active, int scanning,
-                            int menu_open, long menu_closed_ms)
+                            int menu_open, long menu_closed_ms, int theirs)
 {
     long now = sv_now_ms();
     int scan_card = scanning && !popup_active;
     popup_active |= scanning;
+    menu_open |= theirs;        /* a menu of DJI's over the picture has the keys */
     for (int i = 0; i < nfds; i++) {
         if (fds[i] < 0) continue;
         struct sv_input_event ev;
@@ -2052,7 +2064,7 @@ static void sv_poll_buttons(int *fds, int nfds,
         if (sv_file_exists(SV_ANALOG_ON)) {
             unlink(SV_ANALOG_ON);
             sv_log("long-press BACK -> closed analog-on");
-        } else if (!*back_in_menu && video_active && !popup_active) {
+        } else if (!*back_in_menu && !menu_open && video_active && !popup_active) {
             sv_open_menu(TG_KEY_LEFT_CODE);
         }
     }
@@ -2074,6 +2086,10 @@ static void *sv_worker_main(void *arg)
     g_set_sdr_pre_push = (void (*)(void (*)(void)))dlsym(RTLD_DEFAULT, "odji_display_hook_set_sdr_pre_push");
     g_notify_analog_present = (void (*)(uint64_t, int, int, int))dlsym(RTLD_DEFAULT, "odji_display_hook_notify_analog_present");
     g_get_active_surf = (uint32_t *(*)(void))dlsym(RTLD_DEFAULT, "odji_display_hook_get_active_surface");
+    g_ui_shown = (int (*)(void))dlsym(RTLD_DEFAULT, "odji_ui_shown");
+    g_ui_theirs = (int (*)(void))dlsym(RTLD_DEFAULT, "odji_ui_theirs");
+    g_ui_recording_s = (int (*)(void))dlsym(RTLD_DEFAULT, "odji_ui_recording_s");
+    g_ui_over_video = (void (*)(int, int))dlsym(RTLD_DEFAULT, "odji_ui_over_video");
     if (g_set_sdr_pre_push) {
         g_set_sdr_pre_push(sv_pre_push);
         sv_log("registered lock-free sdr pre-push hook (push_flip=%p push_sync=%p genlock=%p act=%p)",
@@ -2128,6 +2144,7 @@ static void *sv_worker_main(void *arg)
     unsigned long perf_ppus0 = __atomic_load_n(&g_prepush_us_sum, __ATOMIC_RELAXED);
     int32_t hud_sig_shown = -1000000;
     long last_frame_ms = 0L;
+    int own_dvr = 0;
 
     while (g_run) {
         /* If a committed frame is waiting, present it FIRST and defer housekeeping syscalls
@@ -2160,7 +2177,8 @@ static void *sv_worker_main(void *arg)
 
         sv_poll_buttons(evfds, 3, &back_down, &back_trig, &back_in_menu,
                         &up_down, &up_trig,
-                        video_active, popup_active, scanning, menu_open, menu_closed_ms);
+                        video_active, popup_active, scanning, menu_open, menu_closed_ms,
+                        g_on_layer && g_ui_theirs && g_ui_theirs());
 
         if (g_nsurf == 0 && (++scan_tick % 20) == 0) {
             sv_find_surfaces();
@@ -2245,6 +2263,14 @@ static void *sv_worker_main(void *arg)
                                                      &dirty_y0, &dirty_y1, &shm_flags,
                                                      &hud_params, &seq_changed)
                                      : NULL;
+        if (src_px) {
+            own_dvr = hud_params.recording;
+            const int rec_s = !own_dvr && g_ui_recording_s ? g_ui_recording_s() : -1;
+            if (rec_s >= 0) {
+                hud_params.recording = 1;
+                hud_params.dvr_sec = (uint32_t)rec_s;
+            }
+        }
         /* Frozen daemon: poll still returns the last slot, so require a new commit_seq.
          * Longer window + menu exemption so a brief commit pause never tears live video
          * down (O03: that unmapped shm, hid the menu and double-blanked the panel). */
@@ -2631,8 +2657,9 @@ static void *sv_worker_main(void *arg)
                 g3h_update_cache(&g_hud_cache, &hud_params);
                 pthread_mutex_unlock(&g_hud_mtx);
             }
-            if (g_hud_drawn != g_hud_cache.changes) sv_update_clear_layer(0);
+            if (g_hud_drawn != g_hud_cache.changes || g_ui_was_shown != sv_ui_shown()) sv_update_clear_layer(0);
         }
+        if (g_ui_over_video) g_ui_over_video(video_active && g_on_layer, own_dvr);
 
         if (video_active && sv_shm_mapped()) {
             /* A single wake can cover the commit and the next strip. Scale that strip
