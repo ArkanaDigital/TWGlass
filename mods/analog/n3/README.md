@@ -106,6 +106,9 @@ interfaces. HDZero has its own receiver path and starts from DJI mode.
   Check the active receiver in the HUD. To retry, select another antenna mode
   and then select All four again. Search and spectrum interrupt reception and
   use the legacy scanner.
+- **Stop**, `./tg stop` and a reinstall first wait until DJI has its radio back,
+  35 seconds at most. If that takes longer they end with an error and leave the
+  receiver running, so that it can finish.
 - Before use beyond the bench, run the [matched comparison](../../../docs/n3-bench.md)
   and check DVR playback, Screen Cast, return to DJI and a subsequent HDZero
   session. N3 can lack temperature telemetry and reports a constant armed flag.

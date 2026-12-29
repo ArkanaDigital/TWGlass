@@ -11,7 +11,7 @@ import type { RootReply } from "#core/blackbox.ts";
 import { targets } from "#core/targets.ts";
 import {
   activeAntenna, allFour, currentAnalogSettings, n3RuntimeBlock, n3VideoStatus, tunedChannel, appendAnalogCommands, inspectAnalog, installAnalog, installMode, n3AnalogConfig as cfg, readAnalogSettings, readAnalogStatus, removeAnalog,
-  returnToDji, setAnalogSettings, setKillSwitch, tuneAnalog, validateAnalogManifest, type AnalogEntry, type AnalogManifest,
+  returnToDji, setAnalogSettings, setKillSwitch, stopAnalog, tuneAnalog, validateAnalogManifest, type AnalogEntry, type AnalogManifest,
 } from "../web/n3analog.ts";
 import { md5Hex, patchGpsDefaultSoWith } from "../web/n3gps.ts";
 import { cameraChanges, cameraPicture, cameraProfilesKey, parseCameraProfiles, saveCameraProfiles } from "../web/n3profiles.ts";
@@ -522,7 +522,7 @@ function makeFake(identity = ["e3t_zv300", "zv300", "29024", "arm64-v8a", "01.00
         }).join("\n");
         return { code: out ? 0 : 1, out };
       }
-      const withMtime = cmd.replaceAll(/\$\(stat -c %Y '([^']+)'\)/g, (_, path: string) => {
+      const withMtime = cmd.replaceAll(/\$\(stat -c %Y '([^']+)'(?: 2>\/dev\/null \|\| echo 0)?\)/g, (_, path: string) => {
         const p = local(path);
         return existsSync(p) ? String(Math.floor(statSync(p).mtimeMs / 1000)) : "0";
       });
@@ -735,6 +735,68 @@ test("N3 blocks manual start during a radio switch or with the launcher disabled
   } finally {
     rmSync(fake.dir, { recursive: true, force: true });
   }
+});
+
+/** All four on the goggles: the receiver holds the lock until it has restarted DJI's radio, `handBackMs` after the command. */
+function allFourRunning(t: { after(f: () => void): void }, link: 0 | 1, handBackMs: number) {
+  const fake = makeFake(), events: string[] = [];
+  const file = join(fake.dir, cfg.status.slice(1)), lock = join(fake.dir, cfg.radioLock.slice(1));
+  mkdirSync(join(file, ".."), { recursive: true });
+  mkdirSync(lock, { recursive: true });
+  writeFileSync(join(lock, "live"), "");
+  writeFileSync(join(fake.dir, cfg.commands.slice(1)), "");
+  const status = (die: string, on: number) => writeFileSync(file, `die=${die}\nlink=${on}\nversion=9.2.0\n`);
+  status("Sparrow2-Analog-RX", link);
+  let timer: NodeJS.Timeout | undefined;
+  t.after(() => { clearTimeout(timer); rmSync(fake.dir, { recursive: true, force: true }); });
+  const dev = { ...fake, async sh(cmd: string) {
+    const r = await fake.sh(cmd);
+    if (!cmd.includes("set-mode digital")) return r;
+    events.push("asked");
+    rmSync(join(lock, "live"));
+    timer = setTimeout(() => { events.push("handed back"); rmSync(lock, { recursive: true }); status("Stock-O4-Digital", 0); }, handBackMs);
+    return r;
+  } };
+  const root = async (cmd: string) => { if (cmd.includes("pkill -x s2_sdr_daemon")) events.push("ended"); return "ran" as const; };
+  return { dev, root, events, file, lock };
+}
+
+test("N3 Stop ends the receiver only after it has given the radio back, also without a picture", async t => {
+  for (const link of [1, 0] as const) {
+    const n3 = allFourRunning(t, link, 900);
+    await stopAnalog(n3.dev, n3.root, 10_000);
+    assert.deepEqual(n3.events, ["asked", "handed back", "ended"], `link=${link}`);
+    assert.equal(n3RuntimeBlock({ ...await readAnalogStatus(n3.dev), killSwitch: false }), "");
+  }
+});
+
+test("N3 Stop never cuts a slow return to DJI short", async t => {
+  const n3 = allFourRunning(t, 1, 60_000);
+  await assert.rejects(stopAnalog(n3.dev, n3.root, 1200), /still returning the radio/);
+  assert.deepEqual(n3.events, ["asked"]);
+});
+
+test("N3 Stop does not wait for a receiver that is idle or has already ended", async t => {
+  const n3 = allFourRunning(t, 1, 60_000);
+  const old = Date.now() / 1000 - 60;
+  utimesSync(n3.file, old, old);
+  await stopAnalog(n3.dev, n3.root, 10_000);
+  assert.deepEqual(n3.events, ["ended"]);
+  rmSync(n3.lock, { recursive: true });
+  writeFileSync(n3.file, "die=Stock-O4-Digital\nlink=0\nversion=9.2.0\n");
+  await stopAnalog(n3.dev, n3.root, 10_000);
+  assert.deepEqual(n3.events, ["ended", "ended"]);
+});
+
+test("N3 a lock left by a crash or a power cut does not block the page for good", async t => {
+  const n3 = allFourRunning(t, 0, 60_000);
+  rmSync(join(n3.lock, "live"));
+  const at = (path: string, ago: number) => utimesSync(path, Date.now() / 1000 - ago, Date.now() / 1000 - ago);
+  at(n3.file, 3600);
+  const block = async () => n3RuntimeBlock({ ...await readAnalogStatus(n3.dev), killSwitch: false });
+  for (const ago of [0, 60]) { at(n3.lock, ago); assert.match(await block(), /Switching/, `${ago} s`); }
+  // The goggles' clock can also start again after the battery was off: then the lock is from the future.
+  for (const ago of [300, 86_400, -3600]) { at(n3.lock, ago); assert.equal(await block(), "", `${ago} s`); }
 });
 
 test("N3 settings use the live mode and tuned channel, ignoring stale, empty and malformed status", async () => {

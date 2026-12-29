@@ -148,7 +148,12 @@ async function rceRun(root: (command: string) => Promise<RootReply>, command: st
   throw new Error(`The N3 log-export handler did not run: ${replyNote(reply)}`);
 }
 
-async function stopRuntime(dev: AnalogDevice, root: (command: string) => Promise<RootReply>, settleMs = 5500) {
+/** Restarting DJI's radio takes about 3 s, and up to 30 s when it is slow to come back. */
+const handBackMs = 35_000;
+/** No radio switch takes this long: an older lock was left by a crash or a power cut. */
+const switchMaxS = 120;
+
+async function stopRuntime(dev: AnalogDevice, root: (command: string) => Promise<RootReply>, waitMs = handBackMs) {
   const st = await dev.sh(`cat ${shq(cfg.status)} 2>/dev/null`).catch(() => ({ out: "" }));
   if (/^die=Sparrow2-HDZero-RX$/m.test(st.out)) {
     const current = await readAnalogStatus(dev);
@@ -156,12 +161,23 @@ async function stopRuntime(dev: AnalogDevice, root: (command: string) => Promise
       throw new Error("Exit HDZero and wait for DJI mode before changing the receiver.");
   }
   if (!st.out.includes("version=")) return;
-  if (/(^|\n)link=1(\n|$)/.test(st.out)) {
+  // Ended while it holds the radio, the receiver leaves the goggles without DJI's link.
+  const returned = async () => {
+    const now = await readAnalogStatus(dev), { mode } = n3VideoStatus(now);
+    return !now.switching && mode !== "Analog" && mode !== "HDZero";
+  };
+  if (!await returned()) {
     await dev.sh(`printf 'set-mode digital\\n' >> ${shq(cfg.commands)}`).catch(() => {});
-    if (settleMs > 0) await sleep(settleMs);
+    // Twice in a row: the lock changes a moment before the status does.
+    for (let seen = 0, end = Date.now() + waitMs; waitMs > 0 && seen < 2;) {
+      if (Date.now() > end)
+        throw new Error("The goggles are still returning the radio to DJI. Wait a moment and try again, or restart them.");
+      await sleep(500);
+      seen = await returned().catch(() => false) ? seen + 1 : 0;
+    }
   }
   await rceRun(root, "pkill -x s2_sdr_daemon >/dev/null 2>&1; pkill -x dji_glasses >/dev/null 2>&1; true").catch(() => {});
-  if (settleMs > 0) await sleep(600);
+  if (waitMs > 0) await sleep(600);
 }
 
 /** Long-lived N3 services live outside the UI process; overwriting their /vendor files while
@@ -265,8 +281,8 @@ export async function installAnalog(dev: AnalogDevice, manifest: AnalogManifest,
     throw new Error(`Analog receiver needs firmware ${manifest.firmware}; this N3 reports ${firmware}.`);
   const log = opts.log ?? (() => {});
   await openFolders(dev, opts.root);
-  await stopRuntime(dev, opts.root, opts.stopWaitMs ?? 5500);
-  await stopInstallTargets(opts.root, (opts.stopWaitMs ?? 5500) > 0 ? 800 : 0);
+  await stopRuntime(dev, opts.root, opts.stopWaitMs);
+  await stopInstallTargets(opts.root, opts.stopWaitMs === 0 ? 0 : 800);
   await ensureDirs(dev);
   const wanted = manifest.entries.filter((e) => opts.mode === "permanent" || e.role !== "boot");
   const unique = [...new Set(wanted.map((e) => e.path))];
@@ -537,7 +553,8 @@ export async function readAnalogStatus(dev: AnalogDevice) {
   const text = (await dev.sh(`cat ${shq(cfg.status)} 2>/dev/null`)).out.trim();
   // pidof cannot see the daemon across SELinux domains. Ignore its last status once it stops.
   // During setup or revert the daemon waits on the RF script longer than its usual heartbeat.
-  const age = await shOk(dev, `if test -d ${shq(cfg.radioLock)} && ! test -f ${shq(cfg.radioLock + "/live")}; then echo switching; ` +
+  const age = await shOk(dev, `if test -d ${shq(cfg.radioLock)} && ! test -f ${shq(cfg.radioLock + "/live")} && ` +
+    `s=$(( $(date +%s) - $(stat -c %Y ${shq(cfg.radioLock)} 2>/dev/null || echo 0) )) && test $s -ge 0 && test $s -le ${switchMaxS}; then echo switching; ` +
     `elif test -f ${shq(cfg.status)}; then echo $(( $(date +%s) - $(stat -c %Y ${shq(cfg.status)}) )); fi`);
   const running = !!text && /^\d+$/.test(age.trim()) && Number(age) <= 10;
   return { text, status: parseStatus(text), running, switching: age.trim() === "switching" };
@@ -696,10 +713,10 @@ export async function startAnalog(dev: AnalogDevice, root: (command: string) => 
   await rceRun(root, `sh ${shq(cfg.stateDir + "/" + cfg.launch)}`, { silentOk: true });
 }
 
-export async function stopAnalog(dev: AnalogDevice, root: (command: string) => Promise<RootReply>, settleMs?: number) {
+export async function stopAnalog(dev: AnalogDevice, root: (command: string) => Promise<RootReply>, waitMs?: number) {
   await checkModel(dev);
   await openFolders(dev, root);
-  await stopRuntime(dev, root, settleMs);
+  await stopRuntime(dev, root, waitMs);
 }
 
 export async function removeAnalog(dev: AnalogDevice, manifest: AnalogManifest,
@@ -718,8 +735,7 @@ export async function removeAnalog(dev: AnalogDevice, manifest: AnalogManifest,
   await openFolders(dev, opts.root);
   await ensureDirs(dev);
   try {
-    const settle = opts.settleMs ?? 5500;
-    await stopRuntime(dev, opts.root, settle);
+    await stopRuntime(dev, opts.root, opts.settleMs);
     if (hash === gate.patched) {
       const stock = patchGpsDefaultSoWith(current, "remove", gate.stock, gate.patched).out;
       gpsStage = `${cfg.stageDir}/gps.default.so.stock`;
