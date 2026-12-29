@@ -772,6 +772,12 @@ static const char *am_find_key(const char *text, const char *key)
     return NULL;
 }
 
+static int am_status_flag(const char *text, const char *key, char value)
+{
+    const char *p = am_find_key(text, key);
+    return p && p[0] == value && (!p[1] || p[1] == '\n' || p[1] == '\r');
+}
+
 static int am_get_int(const char *text, const char *key, int *out)
 {
     const char *p = am_find_key(text, key);
@@ -824,8 +830,7 @@ void am_settings_parse(const char *text, am_settings_t *s)
         else s->deinterlace = atoi(v);
     }
     am_get_int(text, "scan_bands", &s->scan_bands);
-    const char *start = am_find_key(text, "search_start");
-    s->search_start = start && *start == '1' && (!start[1] || start[1] == '\n' || start[1] == '\r');
+    s->search_start = am_status_flag(text, "search_start", '1');
     am_get_int(text, "aspect", &s->aspect);
     am_get_int(text, "rx_bw", &s->rx_bw);
     am_get_int(text, "picture_preset", &s->picture_preset);
@@ -966,12 +971,6 @@ void am_status_defaults(am_status_t *st)
     snprintf(st->air_sw, sizeof st->air_sw, "-");
     snprintf(st->air_hw, sizeof st->air_hw, "-");
     snprintf(st->scan_mask, sizeof st->scan_mask, "0");
-}
-
-static int am_status_flag(const char *text, const char *key, char value)
-{
-    const char *p = am_find_key(text, key);
-    return p && p[0] == value && (!p[1] || p[1] == '\n' || p[1] == '\r');
 }
 
 void am_status_parse(const char *text, am_status_t *st)
@@ -2849,7 +2848,7 @@ static int am_confirm(am_ui_t *ui, int id, long ms)
 
 static int am_can_scan(const am_status_t *st, int live)
 {
-    if (!st->scan_ready || st->armed || st->recording) return 0;
+    if (!st->scan_ready || st->armed || st->recording || st->temp_c >= TG_TEMP_CHIP_HOT) return 0;
     return live ? !strcmp(st->die, "Sparrow2-Analog-RX") :
                   !st->link && !strcmp(st->die, "Stock-O4-Digital");
 }
@@ -3186,7 +3185,8 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
                 if (!s->mode && s->search_start) {
                     if (!am_can_scan(st, 0)) {
                         ui->confirm_until = 0;
-                        am_toast(ui, "Check the receiver and disconnect the aircraft");
+                        am_toast(ui, st->temp_c >= TG_TEMP_CHIP_HOT ? "Chip hot. Wait before searching" :
+                                     "Check the receiver and disconnect the aircraft");
                         return AM_RES_NONE;
                     }
                     if (!am_confirm(ui, R_AUTO_SEARCH, now_ms)) return AM_RES_NONE;
@@ -3216,7 +3216,9 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
             case R_SPECTRUM:
                 if (ui->scan_running || !s->mode || !am_can_scan(st, 1)) {
                     ui->confirm_until = 0;
-                    am_toast(ui, !s->mode ? "Start Analog first" : "Check the receiver and stop recording");
+                    am_toast(ui, !s->mode ? "Start Analog first" :
+                                 st->temp_c >= TG_TEMP_CHIP_HOT ? "Chip hot. Wait before sweeping" :
+                                 "Check the receiver and stop recording");
                     return AM_RES_NONE;
                 }
                 if (!am_confirm(ui, id, now_ms)) return AM_RES_NONE;

@@ -2273,7 +2273,9 @@ static void spectrum_readout(u32 *dst, u32 x, u32 y, const spectrum_bin *bin, u3
 
 static void spectrum_draw(const spectrum_bin *bins, u32 n, u32 at, u32 remaining)
 {
-    const spectrum_bin *high = spectrum_extreme(bins, n, 1), *low = spectrum_extreme(bins, n, 0);
+    const spectrum_bin *high = spectrum_extreme(bins, n, 1);
+    /* A suggestion before the first full sweep would ignore unvisited channels. */
+    const spectrum_bin *low = bins[n-1].db ? spectrum_extreme(bins, n, 0) : NULL;
     u32 slot, *dst = shm_acquire_draw_buf(&slot);
     if (slot >= SHM3_NSLOTS) return; /* avoid the full-canvas file fallback for repeated sweeps */
     px_fill_buf(dst, 0, 0, CANVAS_W, CANVAS_H, AM_GROUND);
@@ -2346,9 +2348,10 @@ static void run_spectrum(int fd, int all, s64 offset)
 static int scan_allowed(const char *line, int live)
 {
     if (starts_with(line, "search ")) return 1; /* existing manual search */
-    if (__atomic_load_n(&g_dvr_want, __ATOMIC_ACQUIRE) || __atomic_load_n(&g_dvr_recording, __ATOMIC_ACQUIRE)) return 0;
-    if (live) return streq(line, "spectrum all") || streq(line, "spectrum common");
-    return streq(line, "find-start all") || streq(line, "find-start common");
+    int requested = live ? streq(line, "spectrum all") || streq(line, "spectrum common") :
+                           streq(line, "find-start all") || streq(line, "find-start common");
+    return requested && !__atomic_load_n(&g_dvr_want, __ATOMIC_ACQUIRE) &&
+           !__atomic_load_n(&g_dvr_recording, __ATOMIC_ACQUIRE);
 }
 
 /* ---- Live hardware 5.8 GHz channel scan (common=A,B,E,F,R,H | all=all 11 bands) ----

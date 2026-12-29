@@ -118,6 +118,9 @@ static void spectrum_and_start(void) {
     am_status_parse("die=Sparrow2-Analog-RX\narmed=0\nlink=1\n", &status);
     assert(KEY(OK) == AM_RES_NONE && !ui.confirm_until);
     am_status_parse(analog, &status);
+    status.temp_c = TG_TEMP_CHIP_HOT;
+    assert(KEY(OK) == AM_RES_NONE && !ui.confirm_until && strstr(ui.toast, "hot"));
+    status.temp_c = TG_TEMP_CHIP_WARM;
     assert(KEY(OK) == AM_RES_NONE && ui.confirm_until && !ui.action[0]);
     status.recording = 1;
     assert(KEY(OK) == AM_RES_NONE && !ui.confirm_until && !ui.spectrum);

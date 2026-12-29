@@ -1206,6 +1206,19 @@ and a simulated presenter. The updated decoder still needs an N3 test.
 
 ### N3 Analog receiver
 
+**Pending device validation — reception and display changes.** The
+[bench controls](../mods/analog/n3/README.md#bench-controls-and-picture-settings),
+adaptive Auto/Rescue gain and display scheduling have host tests. A four-lane
+synthetic recording exercises the standalone I/Q path only. The internal receiver
+continues to expose single or dual reception. No new radio firmware, clock, cooling
+or boot changes are involved. Search and spectrum interrupt video. Use only on
+the bench with the aircraft off, as arming and temperature reports can be missing.
+
+The earlier hardware results below cover earlier builds. Before field use, repeat
+the [A/B tests](n3-bench.md) on the same unit and check manual tuning, scan cancel,
+DVR, HUD, return to O4, HDZero and Screen Cast. Host timing and display submit
+counters cannot establish camera-to-eye latency or operating temperature.
+
 **20 MHz reception with both antennas, 2026-12-24.** The radio's
 first scan slot passes 10 MHz whatever `Bandwidth` asks for, and the set-up
 keeps the search there. The setting changed the code of the second slot only.

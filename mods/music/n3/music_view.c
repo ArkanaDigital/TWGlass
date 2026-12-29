@@ -84,7 +84,7 @@ static void show_picture(uint32_t n) {
     if (b) memcpy(b->px, g_m->pixels, MUSIC_FRAME_BYTES);
     music_set(&g_m->taken, n);
     music_wake(&g_m->answers);
-    if (b) vp_push(b, now_us());
+    if (b) vp_push(b, now_us(), 0);
     else if (g_vp.disp) vp_miss();
 }
 
