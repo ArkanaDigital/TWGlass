@@ -32,6 +32,8 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
   them in **Mods → Display → Home wallpaper / Screensaver**. Mount Bromo is the default home
   wallpaper on N3 (existing stock default migrates once); custom JPEGs in
   `/data/local/tmp/odji/bg/` appear in both pickers.
+- The screensaver covers the whole screen while DJI's UI slides it, with the presets and with
+  pictures of any size. DJI's own screen used to appear along the right edge.
 
 ### Screen Cast on Goggles N3
 
