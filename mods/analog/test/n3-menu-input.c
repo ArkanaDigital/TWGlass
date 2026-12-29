@@ -549,8 +549,21 @@ static void picture(void) {
     assert(c.no_tnr && c.no_nzhide);
 }
 
+/* One recorder at a time: DJI's, started from its own bar, first has to be stopped there. */
+static void recorders(void) {
+    focus(AM_CAT_ANALOG, R_DVR_REC);
+    status.dji_recording = 1;
+    assert(KEY(OK) == AM_RES_NONE && !ui.action[0] && strstr(ui.toast, "DJI"));
+    status.dji_recording = 0;
+    assert(KEY(OK) == AM_RES_APPLY_CLOSE && !strcmp(ui.action, "record-toggle"));
+    focus(AM_CAT_ANALOG, R_DVR_REC);
+    status.dji_recording = status.recording = 1;       /* ours can always be stopped */
+    assert(KEY(OK) == AM_RES_APPLY_CLOSE && !strcmp(ui.action, "record-toggle"));
+}
+
 int main(void) {
     ms = am_now_ms();
+    recorders();
     navigation(0); navigation(1); channels(); four_antennas(); spectrum_and_start(); shortcuts(); hdzero(); hdzero_start(); music_entries();
     screencast_entry(); backgrounds(); confirmations(); snapshots(); picture();
     focus(AM_CAT_HUD, R_HUD_SIZE);

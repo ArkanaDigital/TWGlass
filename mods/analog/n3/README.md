@@ -27,6 +27,14 @@ The screenshots below are cropped host renders at native resolution with simulat
 - Over HDZero the same bar has **Exit HDZero**, **Search** and HDZero's own bands and
   channels. **Up** opens it on Band and **Back** on Exit HDZero. The console and the grid
   belong to Analog.
+- Over Analog and HDZero, with a signal or without, **Down** opens DJI's top bar and **Right** its left
+  menu, as on DJI's home screen. While one is open every key is DJI's, and DJI's own OSD shows in place of
+  the TWGlass HUD. **Back** closes it.
+- **Record** on the top bar (**Down**, then **OK**) starts and stops DJI's recorder for Analog and HDZero.
+  The HUD shows a red dot and the time. The recorder takes what the goggles show, so a menu is in the file
+  while it is open. Files are `DCIM/100MEDIA/DJI_*.MOV` on the microSD, without sound. A recording ends
+  when you leave Analog or HDZero. It does not run together with TWGlass's own **Analog DVR**.
+  A computer on the USB cable gets the microSD from DJI's software: unplug it to record.
 - DJI's **Switch Aircraft** menu has an **ANALOG** row, and an **HDZERO** row when HDZero is
   installed. OK on one starts that receiver, and OK on an aircraft ends it. Both refuse while DJI
   reports an aircraft in the air.
@@ -176,8 +184,8 @@ It can run independently of the internal radio.
 | Low latency (beta) | G3's worker and queue controls depend on its sampling pipeline. No equivalent N3 latency switch or measured camera-to-eye parity. |
 | Search on open | Optional search on confirmed Start Analog with DJI idle. Manual search is always available from the quick bar. |
 | Temperature | Home and the rail show chip temperature, amber at 70 °C and red at 80 °C. Missing or expired data shows a dash. No separate panel temperatures, continuous video overlay alert or sound. |
-| Other mods | N3 has its own DVR, sounds, display, G3 background presets (Bromo default), custom wallpaper/screensaver files in `/data/local/tmp/odji/bg/`, warnings, logs and telemetry. G3 recorder timing correction, PC Display, network and phone casting, album integration and web wallpaper upload are outside the N3 runtime. |
-| Shortcuts | Left opens the console and Up opens the quick bar as on G3. To use DJI's own menu, leave analog with Back and confirm Exit Analog with OK twice. |
+| Other mods | N3 has its own DVR, sounds, display, G3 background presets (Bromo default), custom wallpaper/screensaver files in `/data/local/tmp/odji/bg/`, warnings, logs and telemetry. PC Display, network and phone casting, album integration and web wallpaper upload are outside the N3 runtime. |
+| Shortcuts | Left opens the console and Up opens the quick bar as on G3. Down and Right open DJI's own menus over the picture. |
 
 ## Host checks · 2026-12-17
 

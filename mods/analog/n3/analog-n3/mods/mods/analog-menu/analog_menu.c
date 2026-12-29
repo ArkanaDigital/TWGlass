@@ -197,6 +197,7 @@ typedef struct {
     int  link, armed, signal_db, temp_c, frames, uptime_s;
     int  recording, scan_ready, four_capable, four_fallback;
     int  hdz_standalone;
+    int  dji_recording;        /* DJI's recorder runs over our picture (input-guard) */
     int  hdz_mhz, hdz_search;  /* the HDZero session's channel, and whether it is looking for a camera */
     char die[32];
     char air_model[48], air_sw[32], air_hw[32];
@@ -3258,6 +3259,10 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
                     am_toast(ui, "START ANALOG FPV TO RECORD");
                     return AM_RES_NONE;
                 }
+                if (st->dji_recording && !st->recording) {
+                    am_toast(ui, "DJI'S RECORDER RUNS. STOP IT FIRST");
+                    return AM_RES_NONE;
+                }
                 snprintf(ui->action, sizeof ui->action, "record-toggle");
                 am_toast(ui, st->recording ? "DVR STOPPED (SAVED MP4)" : "DVR RECORDING (H.264)...");
                 return AM_RES_APPLY_CLOSE;
@@ -3533,7 +3538,7 @@ static int am_read_file(const char *path, char *buf, size_t n)
 
 // A stale status file can outlive an analog session. Never display its old
 // temperature, link or frame rate as a fresh sample on the Home screen.
-static void am_read_status(am_status_t *out)
+static void am_read_status_file(am_status_t *out)
 {
     struct stat st;
     char buf[2048];
@@ -3544,6 +3549,14 @@ static void am_read_status(am_status_t *out)
         return;
     }
     am_status_parse("", out);
+}
+
+static void am_read_status(am_status_t *out)
+{
+    static int (*dji)(void);
+    if (!dji) dji = (int (*)(void))dlsym(RTLD_DEFAULT, "odji_ui_recording_s");
+    am_read_status_file(out);
+    out->dji_recording = dji && dji() >= 0;
 }
 
 static void am_write_atomic(const char *path, const char *content)

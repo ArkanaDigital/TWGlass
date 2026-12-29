@@ -13,6 +13,13 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
   the web app ([README](mods/analog/n3/README.md#bench-controls-and-picture-settings)).
 - Stop and a reinstall wait until DJI has its radio back.
 
+### DJI's menus and recorder over Analog and HDZero on Goggles N3
+
+- **Down** opens DJI's top bar and **Right** its left menu over the picture, with a signal or without.
+- **Record** on that bar records Analog and HDZero with DJI's recorder, with a red dot and the time in the
+  HUD. The file has the camera's frame rate, and the recording ends with the mode
+  ([README](mods/analog/n3/README.md#five-way-controls)).
+
 ### Install page on Goggles N3
 
 - The page updates any earlier TWGlass build of Analog or HDZero, whichever computer compiled it. It used to stop with

@@ -8,6 +8,6 @@ linuxC.test("N3 holds DJI's covered drawing back while video plays, and mirrors 
   const dir = tmpDir("tw-n3-hold-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const bin = join(dir, "hold");
-  ccSanitized(bin, "mods/analog/test/n3-display-hold.c", ["-std=gnu11", "-O2"], ["-ldl", "-lpthread"]);
+  ccSanitized(bin, "mods/analog/test/n3-display-hold.c", ["-std=gnu11", "-O2", "-rdynamic"], ["-ldl", "-lpthread"]);
   t.diagnostic(execFileSync(bin, { encoding: "utf8", timeout: 10_000 }).trim());
 });

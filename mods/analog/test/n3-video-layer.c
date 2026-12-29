@@ -20,6 +20,13 @@ static int (*returned)(void *, int8_t, void *, void *);
 static void (*pre_push)(void);
 static const uint8_t *volatile lent;  /* the picture that the PC mirror copies */
 
+/* DJI's menus over the picture, as input-guard has them */
+static volatile int over, own_dvr, dji, rec_s = -1;
+void odji_ui_over_video(int on, int dvr) { over = on; own_dvr = dvr; }
+int odji_ui_shown(void) { return dji; }
+int odji_ui_theirs(void) { return dji; }
+int odji_ui_recording_s(void) { return rec_s; }
+
 void *odji_display_hook_get_handle(void) { return ui; }
 uint32_t *odji_display_hook_get_active_surface(void) { return ui[front]; }
 int odji_display_hook_repush(void) { return 0; }
@@ -142,7 +149,7 @@ static void hdzero(unsigned pause_us)
 /* The analog receiver's side of the file, as in s2_sdr_daemon.c: shm3_begin, shm3_stage, shm3_commit */
 static sdr_shm3_t *tv;
 static unsigned tv_lines = 240, tv_fmt = SHM3_FMT_FIELD, tv_scaler, tv_flags = 1 | 1 << 15 | 1 << 16;    /* 4:3, HUD beside it */
-static int tv_dbm = -50;
+static int tv_dbm = -50, tv_rec;
 static uint32_t tv_bar;
 
 static void tv_open(void)
@@ -196,7 +203,7 @@ static void field(unsigned pause_us)
     tv->ovl_gen++;
     tv->mode = 1;
     tv->flags = tv_flags;
-    tv->hud_meta = G3H_META_VALID_BIT | 1 << 9;
+    tv->hud_meta = G3H_META_VALID_BIT | 1 << 9 | (unsigned)tv_rec << 10;
     tv->signal_db = tv_dbm;
     tv->scaler_mode = tv_scaler;
     tv->frame_ts_us = sl->ts_us = (uint64_t)sv_now_us();
@@ -257,6 +264,33 @@ static int above(int with_menu)
         }
     return hud();
 }
+/* The REC sign beside a 4:3 picture's upper right corner */
+static int rec_sign(void)
+{
+    unsigned n = 0;
+    for (int y = 48; y < 48 + G3H_REC_H; y++) for (int x = 1660 - G3H_REC_W; x < 1660; x++) n += ui[front][y * SV_FRAME_W + x] >> 24 > 0;
+    return n > 500;
+}
+
+/* A menu of DJI's is open: the layer above the picture is its own, and the video runs on. Then ours is back at once. */
+static void dji_menu(void)
+{
+    UNTIL(over);
+    dji = 1;
+    for (int i = 0; i < 2; i++) for (int k = 0; k < SV_FRAME_W * SV_FRAME_H; k++) ui[i][k] = DJI;
+    pre_push();
+    menu ^= 1;
+    const unsigned pictures = pushed, draws = drawn;
+    for (int i = 0; i < 60; i++) picture(16000);
+    assert(pushed - pictures >= 45 && drawn == draws && ui[front][0] == DJI && ui[front][MID] == DJI);
+    menu ^= 1;
+    for (int i = 0; i < 10; i++) picture(16000);
+    assert(drawn == draws);
+    dji = 0;
+    picture(16000);
+    UNTIL(drawn > draws && !ui[front][MID]);
+}
+
 static int size(int w, int h) { const vp_frame_t *f = shown; return f && f->width == (unsigned)w && f->height == (unsigned)h; }
 
 static void analog(void)
@@ -287,6 +321,19 @@ static void analog(void)
     assert(above(1));
     menu = 0;
     UNTIL(above(0));
+    dji_menu();
+    UNTIL(above(0));
+
+    /* DJI's recorder runs: our HUD says so. Our own recorder has the sign already, and DJI's must know of it. */
+    assert(!rec_sign() && !own_dvr);
+    rec_s = 65;
+    UNTIL(rec_sign() && !own_dvr);
+    rec_s = -1;
+    UNTIL(!rec_sign());
+    tv_rec = 1;
+    UNTIL(rec_sign() && own_dvr);
+    tv_rec = 0;
+    UNTIL(!rec_sign() && !own_dvr);
 
     tv_lines = 288;                             /* PAL */
     before = pushed;
@@ -300,7 +347,7 @@ static void analog(void)
     tv_scaler = SHM3_SCALER_SMOOTH;
     UNTIL(size(1440, 1080) && above(0));
 
-    tv_fmt = 0;                                 /* noise without a picture: a whole frame */
+    tv_fmt = 0;                                 /* a whole frame, not a field */
     tv_lines = 480;
     UNTIL(painted() && hud());
     before = pushed;
@@ -312,7 +359,7 @@ static void analog(void)
 
     keeps = 1;
     UNTIL(!held && painted());
-    assert(!mapped);
+    assert(!mapped && !over);
     keeps = 0;
     tv_close();
 }
@@ -366,7 +413,7 @@ int main(int argc, char **argv)
     assert(!pthread_create(&thread, NULL, sv_worker_main, NULL));
     UNTIL(painted());
     for (int i = 0; i < 40; i++) picture(16000);
-    assert(!held && !mapped && !pushed && asked >= 1 && asked <= 4);
+    assert(!held && !mapped && !pushed && asked >= 1 && asked <= 4 && !over);
     taken = 0;
     UNTIL(pushed && clear(0));
     unsigned before = pushed;
@@ -383,6 +430,8 @@ int main(int argc, char **argv)
     assert(clear(1));
     menu = 0;
     UNTIL(clear(0));
+    dji_menu();
+    UNTIL(clear(0));
     buttons();
 
     /* A display that keeps every buffer: back to painting, and no more of it in this session. */
@@ -397,7 +446,7 @@ int main(int argc, char **argv)
     for (int session = 0; session < 2; session++) {
         assert(!hdz_n3_close(&writer));
         for (int i = 0; i < 300 && (ui[front][MID] != DJI || mapped); i++) usleep(10000);
-        assert(ui[front][MID] == DJI && !held && !mapped);
+        assert(ui[front][MID] == DJI && !held && !mapped && !over);
         if (session) break;
         UNTIL(held && clear(0));
         /* A status screen comes once, and the menu opens and closes over it all the same. */
@@ -407,6 +456,15 @@ int main(int argc, char **argv)
             for (int i = 0; i < 300 && !clear(open); i++) usleep(10000);
             assert(clear(open));
         }
+        /* So does one of DJI's. */
+        dji = 1;
+        usleep(100000);
+        for (int k = 0; k < SV_FRAME_W * SV_FRAME_H; k++) ui[front][k] = DJI;
+        usleep(400000);
+        assert(ui[front][MID] == DJI);
+        dji = 0;
+        for (int i = 0; i < 300 && !clear(0); i++) usleep(10000);
+        assert(clear(0));
         /* What changes beside it meanwhile, such as the goggles' battery, shows too. */
         writer.m->flags |= 32 | 64 | 1 << 15 | 1 << 16;
         writer.m->hud_meta = G3H_META_VALID_BIT;

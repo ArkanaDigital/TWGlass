@@ -7,7 +7,7 @@
 
 static int keys[2], opened, calls;
 static long now = 10000, back, up, closed;
-static int back_trig, in_menu, up_trig, live = 1, popup, menu, scan;
+static int back_trig, in_menu, up_trig, live = 1, popup, menu, scan, dji;
 
 int test_clock_gettime(clockid_t clock, struct timespec *ts)
 {
@@ -29,7 +29,7 @@ static void event(int code, int value)
         struct sv_input_event ev = { .type = 1, .code = code, .value = value };
         assert(write(keys[1], &ev, sizeof ev) == sizeof ev);
     }
-    sv_poll_buttons(keys, 1, &back, &back_trig, &in_menu, &up, &up_trig, live, popup, scan, menu, closed);
+    sv_poll_buttons(keys, 1, &back, &back_trig, &in_menu, &up, &up_trig, live, popup, scan, menu, closed, dji);
 }
 
 static void transitions(void)
@@ -164,6 +164,36 @@ int main(void)
     now += 70;
     event(TG_KEY_BACK_CODE, 0);
     assert(calls == 7);
+    popup = scan = 0;
+    live = 1;
+    now += 1000;
+
+    /* A menu of DJI's is open over the picture, or has just closed: these keys and their releases are its own. */
+    for (int held = 0; held < 2; held++) {
+        dji = 1;
+        event(TG_KEY_LEFT_CODE, 1);
+        event(TG_KEY_OK_CODE, 1);
+        event(TG_KEY_UP_CODE, 1);
+        event(TG_KEY_BACK_CODE, 1);
+        now += held ? 1300 : 70;
+        event(0, 0);
+        dji = 0;
+        event(TG_KEY_UP_CODE, 0);
+        event(TG_KEY_BACK_CODE, 0);
+        assert(calls == 7);
+    }
+    /* Held from before it opened: nothing of ours comes up over it. */
+    event(TG_KEY_UP_CODE, 1);
+    event(TG_KEY_BACK_CODE, 1);
+    dji = 1;
+    now += 1300;
+    event(0, 0);
+    event(TG_KEY_UP_CODE, 0);
+    event(TG_KEY_BACK_CODE, 0);
+    assert(calls == 7);
+    dji = 0;
+    event(TG_KEY_LEFT_CODE, 1);
+    assert(calls == 8 && opened == TG_KEY_LEFT_CODE);
     close(keys[0]);
     close(keys[1]);
     return 0;
