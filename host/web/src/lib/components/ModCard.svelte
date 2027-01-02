@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack, type Component } from "svelte";
   import { app } from "#web/app.svelte.ts";
-  import { needsReload, parseConfig, settingShown, type Manifest } from "#core/mod/manifest.ts";
+  import { isAlpha, needsReload, parseConfig, settingShown, type Manifest } from "#core/mod/manifest.ts";
   import ModHeader from "./ModHeader.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
@@ -94,7 +94,7 @@
 </script>
 
 <article class="card mod">
-  <ModHeader name={manifest?.name ?? id} {version} summary={manifest?.summary} icon={iconName}>
+  <ModHeader name={manifest?.name ?? id} {version} summary={manifest?.summary} icon={iconName} alpha={!!manifest && isAlpha(manifest)}>
     {#if saveMode === "dirty"}
       <span class="pill warn">Unsaved changes</span>
     {:else if justSaved}

@@ -898,25 +898,34 @@ void tg_ui_key_sounds(tg_ui *ui) { ui->key_sounds = 1; }
 
 /* ---- open / close -------------------------------------------------------- */
 
-static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h, const tg_ui_screen *pane) {
+tg_ui *tg_ui_open_canvas(const char *app) {
     tg_ui *ui = calloc(1, sizeof *ui);
     if (!ui) return NULL;
-    ui->pop_x = x; ui->pop_y = y; ui->pop_w = w; ui->pop_h = h;
     snprintf(ui->app, sizeof ui->app, "%s", app ? app : "ui");
     ui->lease_fd = ui->key_fd[0] = ui->key_fd[1] = ui->popup_fd = ui->popup_lock = ui->sound_fd = -1;
     pthread_mutex_init(&ui->mu, NULL);
-    ui->console = pane != NULL;
     ui->opened_ms = tgc_mono_ms();
-    signal(SIGTERM, on_stop);
-    signal(SIGINT, on_stop);
-    signal(SIGHUP, SIG_IGN);
 
     char fonts[TGC_PATH_MAX];
-    const char *fe = getenv("TG_UI_FONTS");      /* host previews: the repo's font dir */
+    const char *fe = getenv("TG_UI_FONTS");
     if (fe && *fe) snprintf(fonts, sizeof fonts, "%s", fe);
     else tgc_join(fonts, sizeof fonts, TG_PATH_CURRENT, TG_FILE_UI_FONTS);
     ui->px = calloc((size_t)TG_UI_W * TG_UI_H, 4);
-    if (!ui->px || ui_fonts_load(ui, fonts) < 0) goto fail;
+    if (!ui->px || ui_fonts_load(ui, fonts) < 0) {
+        tg_ui_close(ui);
+        return NULL;
+    }
+    return ui;
+}
+
+static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h, const tg_ui_screen *pane) {
+    tg_ui *ui = tg_ui_open_canvas(app);
+    if (!ui) return NULL;
+    ui->pop_x = x; ui->pop_y = y; ui->pop_w = w; ui->pop_h = h;
+    ui->console = pane != NULL;
+    signal(SIGTERM, on_stop);
+    signal(SIGINT, on_stop);
+    signal(SIGHUP, SIG_IGN);
     if (popup) {
         /* the UI shows the card over itself; wait for core.display to say so */
         int rc = popup_open(ui);

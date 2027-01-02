@@ -5,6 +5,12 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 ## Unreleased
 
+### Open Avatar on Goggles 3
+
+- [Open Avatar](mods/avatar) adds Walksnail Avatar video and VTX controls to
+  the regular mod picker as an opt-in alpha for firmware `01.00.1600`.
+  Bench only. Sessions interrupt O4 and transmit on 5.8 GHz.
+
 ### Analog on Goggles N3
 
 - **All four (bench)** in the antenna menu receives on all four antennas (build 29024 only). A new

@@ -3,7 +3,7 @@
   // one primary action, Install. "Try" (until the goggles restart) is the secondary one; on
   // previews it is also offered over an installed version.
   import { app } from "#web/app.svelte.ts";
-  import { isAlpha, isCore, modMaturity, requiredIds, supportsFirmware, type Manifest } from "#core/mod/manifest.ts";
+  import { isCore, isDeveloperOnly, modMaturity, requiredIds, supportsFirmware, type Manifest } from "#core/mod/manifest.ts";
   import { device } from "#core/contract.ts";
   import { IS_DEV, PREVIEW_PR, SOURCE } from "#web/site.ts";
   import Icon, { type IconName } from "./Icon.svelte";
@@ -12,7 +12,7 @@
 
   const mods = $derived(
     (app.bundle?.meta.mods ?? []).filter((m) =>
-      !isCore(m.manifest.id) && (app.devMode || PREVIEW_PR !== undefined || !isAlpha(m.manifest))),
+      !isCore(m.manifest.id) && (app.devMode || PREVIEW_PR !== undefined || !isDeveloperOnly(m.manifest))),
   );
   let chosen = $state<string[]>(app.selection());
   /** What the chosen mods require (the install adds it whatever its box says): id → the name of a mod that needs it */

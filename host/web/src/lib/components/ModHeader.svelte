@@ -2,11 +2,12 @@
   import type { Snippet } from "svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
-  let { name, version, summary, icon = "puzzle", children }: {
+  let { name, version, summary, icon = "puzzle", alpha = false, children }: {
     name: string;
     version: string;
     summary?: string;
     icon?: IconName;
+    alpha?: boolean;
     children: Snippet;
   } = $props();
 </script>
@@ -18,6 +19,7 @@
       <div class="row title-line">
         <h3>{name}</h3>
         <span class="muted small">{version}</span>
+        {#if alpha}<span class="pill warn">ALPHA</span>{/if}
       </div>
       {#if summary}<p class="muted">{summary}</p>{/if}
     </div>

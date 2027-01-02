@@ -1,0 +1,26 @@
+open-avatar (unofficial open source video receiver for DJI Goggles 3) does not bundle proprietary binaries or firmware.
+
+Open-source references and derived components:
+- bkleiner/tinkerglass-mod-fpvos, the base of this mod (AGPL-3.0-or-later) — https://github.com/bkleiner/tinkerglass-mod-fpvos
+- tinkerglass SDK & mod template (AGPL-3.0-or-later) — https://github.com/tinkerglass-org/tinkerglass
+- apoorv1in/fpvDROID AR8030 PHY, LDPC, video stream & OSD (GPL-2.0-or-later) — https://github.com/apoorv1in/fpvDROID
+- gehee/Open8030 wireless protocol documentation (MIT) — https://github.com/gehee/Open8030
+- gehee/fpvOS ground/air architecture (GPL-3.0) — https://github.com/gehee/fpvOS
+- E420Z/Dji-N3-G3-ceva-x-dsp-sdk-asm-dsm CEVA-X ISA/VPU/DMA reference & tooling (AGPL-3.0) — https://github.com/E420Z/Dji-N3-G3-ceva-x-dsp-sdk-asm-dsm
+- tinkerglass-org/tinkerglass-mod-analog session, Select Aircraft row & recording (AGPL-3.0-or-later) — https://github.com/tinkerglass-org/tinkerglass-mod-analog
+- earlynerd/tinkerglass-mod-open-ofdm Select Aircraft row, recording & clip polling (AGPL-3.0-or-later) — https://github.com/earlynerd/tinkerglass-mod-open-ofdm
+
+Documentation used for facts about the Avatar link; no code was taken from these projects:
+- mh1412/Artosyn-Reverse-Engineering (the Moonlight waveform) — https://github.com/mh1412/Artosyn-Reverse-Engineering
+- Fire18Parrot/AVATAR-OPENRF (GPL-2.0-only) — https://github.com/Fire18Parrot/AVATAR-OPENRF
+- Fire18Parrot/AVATAR-SBC-VRX (GPL-2.0-only) — https://github.com/Fire18Parrot/AVATAR-SBC-VRX
+- Fire18Parrot/Walksnail-Open — https://github.com/Fire18Parrot/Walksnail-Open
+
+Fonts in assets/ (as bitmaps, made by brand/gen_brand.py):
+- body.tgf, strong.tgf, small.tgf, title.tgf: Quicksand Bold, Copyright 2011 The Quicksand Project Authors, SIL Open Font License 1.1 (assets/Quicksand-OFL.txt)
+- mono.tgf: Atkinson Hyperlegible Mono, Copyright Braille Institute of America, SIL Open Font License 1.1 (assets/Atkinson-OFL.txt), as in tinkerglass
+The OSD's glyphs are not part of this mod: DJI's own, or those chosen in tinkerglass's OSD Fonts.
+
+Example pictures docs/images/flight.jpg and docs/images/menus.jpg (made by test/examples.py):
+- photos, changed and drawn over, under the Pixabay Content License (https://pixabay.com/service/license-summary/): tsvetomit_lazarov_isky (https://pixabay.com/photos/mountain-old-mountain-forest-8012898/), kevintong116 (https://pixabay.com/photos/mountains-peak-valley-summit-209956/), DeniseHenze (https://pixabay.com/photos/clouds-mountains-landscape-nature-7813335/)
+- the OSD's glyphs in flight.jpg: betaflight/betaflight-configurator (GPL-3.0), as in tinkerglass's mod osd_fonts

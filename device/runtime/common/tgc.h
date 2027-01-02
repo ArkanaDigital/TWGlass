@@ -35,6 +35,9 @@ int tgc_rm_rf(const char *path);
 int tgc_fsync_dir(const char *dir);
 int tgc_copy_file(const char *src, const char *dst, mode_t mode);
 
+/* 1 when the goggles' battery report is available. */
+int tgc_battery(int *soc, int *charging, int *temp_c10);
+
 /* 1 if a session (tgd start/boot) currently holds the session lock. */
 int tgc_session_running(void);
 

@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { isAlpha, modMaturity, validateManifest } from "#core/mod/manifest.ts";
+  import { isDeveloperOnly, modMaturity, validateManifest } from "#core/mod/manifest.ts";
 
   let { found, showAlpha = false }: { found: Record<string, unknown>; showAlpha?: boolean } = $props();
   const catalog = $derived.by(() => {
     try {
       return {
         mods: Object.entries(found).map(([path, value]) => validateManifest(value, path))
-          .filter((m) => showAlpha || !isAlpha(m)).sort((a, b) => a.name.localeCompare(b.name)),
+          .filter((m) => showAlpha || !isDeveloperOnly(m)).sort((a, b) => a.name.localeCompare(b.name)),
         error: null,
       };
     } catch (error) {

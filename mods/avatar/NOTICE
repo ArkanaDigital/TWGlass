@@ -1,0 +1,78 @@
+TWGlass adapts open-avatar 0.9.4 for Goggles 3. The changes cover the
+display and menu integration, O4 preflight, shared radio lock and recovery.
+Original project and credits follow.
+
+open-avatar
+Unofficial open source video receiver for DJI Goggles 3
+Copyright (c) 2026 the open-avatar contributors
+
+Licensed under the GNU Affero General Public License v3.0 or later
+(AGPL-3.0-or-later); see LICENSE.
+
+open-avatar is a modified version of tinkerglass-mod-fpvos (commit c4e5d42),
+changed since December 2026: it receives Walksnail Avatar's Moonlight waveform
+instead of the AR8030's. Files whose names begin with ml_ or avatar, and
+dsp/moonlight/, were added; the others were changed where needed. The notice of
+tinkerglass-mod-fpvos is kept below, followed by tinkerglass's.
+
+Not affiliated with, authorized, or endorsed by DJI, Walksnail, Caddx, Artosyn
+or Betaflight. Their names are trademarks of their owners.
+
+-------------------------------------------------------------------------------
+tinkerglass-mod-fpvos
+https://github.com/bkleiner/tinkerglass-mod-fpvos
+
+Copyright (c) 2026 Benedikt Kleiner
+
+This project is licensed under the GNU Affero General Public License v3.0 or
+later (AGPL-3.0-or-later); see LICENSE.
+
+Based on tinkerglass-mod-template from tinkerglass-org/tinkerglass
+(AGPL-3.0-or-later).
+
+AR8030 PHY geometry, WiMAX IEEE 802.16e QC-LDPC decoder, H.265 0x80 record
+framing, and FE A5 OSD/command codecs are derived from apoorv1in/fpvDROID
+(GPL-2.0-or-later) and gehee/Open8030 (MIT) / gehee/fpvOS (GPL-3.0).
+
+The reading of the radio's temperatures (include/fpvos_thermal.h, heat_* in
+dsp/m7/ap_fpvos.c) follows its commit 69ee8f1.
+
+The Select Aircraft row, recording, clip polling, the handling of DJI's UI and
+the session follow tinkerglass-org/tinkerglass-mod-analog (MacieGx, yi5, LAP87
+and contributors) and earlynerd/tinkerglass-mod-open-ofdm (both
+AGPL-3.0-or-later).
+
+Not affiliated with, authorized, or endorsed by DJI, Artosyn, Caddx, BETAFPV,
+or Skyzone.
+
+-------------------------------------------------------------------------------
+tinkerglass, which this mod runs on and is built with
+https://github.com/tinkerglass-org/tinkerglass
+
+tinkerglass — mod platform for DJI Goggles 3
+Copyright (c) 2026 Zuim
+
+tinkerglass is based on two AGPL-3.0 projects by grom-labs and keeps their notices:
+
+-------------------------------------------------------------------------------
+toolya — https://toolya.dev
+Copyright (c) 2026 grom-labs
+
+Additional terms under section 7(b) of the GNU Affero General Public License v3
+(they apply to toolya and to every work based on it):
+
+  You must preserve the attribution "toolya — https://toolya.dev" and this NOTICE file
+  in all copies and modified versions you distribute or make available over a network,
+  and in the Appropriate Legal Notices of the program (the `--version` output of the CLI
+  and the "about"/footer area of the web interface), if it displays them.
+-------------------------------------------------------------------------------
+natartos
+Copyright (c) 2026 grom-labs
+
+Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
+-------------------------------------------------------------------------------
+
+Licensed under the GNU Affero General Public License v3.0 or later. See LICENSE.
+
+Not affiliated with, authorized, or endorsed by DJI. DJI, Goggles 3, and related
+product names are trademarks of SZ DJI Technology Co., Ltd.

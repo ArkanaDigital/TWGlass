@@ -1,0 +1,313 @@
+{
+  "schema": 3,
+  "platforms": {
+    "zv902": "1.0.1600"
+  },
+  "sdk": "^1.0.0",
+  "id": "avatar",
+  "name": "Open Avatar",
+  "version": "0.9.4",
+  "summary": "Walksnail Avatar (Moonlight) on Goggles 3, firmware 01.00.1600. Bench only. Stops O4 and transmits on 5.8 GHz during a session.",
+  "description": "Keep the aircraft disarmed. Choose OPEN AVATAR in Select Aircraft to use the built-in radio. Push up for the quick bar or press the joystick to bind, scan, change VTX settings and record. Hold Back to return to DJI. Experimental, untested on TWGlass hardware.",
+  "authors": [
+    {
+      "name": "Rockthecasbahh",
+      "github": "https://github.com/Rockthecasbahh"
+    },
+    {
+      "name": "open-avatar contributors"
+    },
+    {
+      "name": "Benedikt Kleiner (fpvOS, the base)",
+      "github": "https://github.com/bkleiner"
+    }
+  ],
+  "license": "AGPL-3.0-or-later",
+  "links": {
+    "source": "https://github.com/Rockthecasbahh/open-avatar",
+    "homepage": "https://github.com/Rockthecasbahh/open-avatar#readme",
+    "issues": "https://github.com/Rockthecasbahh/open-avatar/issues"
+  },
+  "maturity": "alpha",
+  "default": false,
+  "requires": {
+    "core.menu": "^1.0.0",
+    "core.display": "^1.2.0"
+  },
+  "capabilities": [
+    "uses the internal radio for Walksnail Avatar video and a 5.8 GHz beacon",
+    "requires recent idle or disarmed O4 status and exclusive use of the radio",
+    "temporarily changes display timing and thread priorities, including the fan control process. Restart the goggles after a crash",
+    "shows signal, temperature warnings and Betaflight OSD over video",
+    "saves VTX bindings, changes settings on the transmitter and can record to the VTX and goggles",
+    "attempts to restore O4 on exit or after a crash"
+  ],
+  "assets": [
+    "assets/ml_tables.bin",
+    "assets/fpvos_dsp_boot.bin",
+    "assets/fpvos_dsp.bin",
+    "assets/ml_burst_boot.bin",
+    "assets/ml_burst4.bin",
+    "assets/ml_burst4w.bin",
+    "assets/ml_cells.bin",
+    "assets/ml_desc.bin",
+    "assets/ml_cells_qpsk.bin",
+    "assets/ml_cells_qam16.bin",
+    "assets/logo_tile.rgba",
+    "assets/logo_type.rgba",
+    "assets/logo_type_small.rgba",
+    "assets/body.tgf",
+    "assets/strong.tgf",
+    "assets/small.tgf",
+    "assets/title.tgf",
+    "assets/mono.tgf",
+    "assets/Quicksand-OFL.txt",
+    "assets/Atkinson-OFL.txt",
+    "THIRD-PARTY-NOTICES",
+    "NOTICE",
+    "LICENSE"
+  ],
+  "build": {
+    "preload": {
+      "src": [
+        "preload/avatar_preload.c",
+        "preload/aircraft.c",
+        "preload/clip_poll.c",
+        "preload/guard.c",
+        "preload/osd_feed.c",
+        "preload/record.c",
+        "preload/stock_osd.c"
+      ],
+      "include": [
+        "include"
+      ]
+    },
+    "bins": {
+      "fpvos_view": {
+        "cflags": [
+          "-O3",
+          "-mcpu=cortex-a55"
+        ],
+        "src": [
+          "service/fpvos_view.c",
+          "service/ar8030_ldpc.c",
+          "service/ar8030_tx.c",
+          "service/s2_loader.c",
+          "service/video_out.c",
+          "service/fpvos_enlarge.c",
+          "service/panel_out.c",
+          "service/fpvos_cmd_mllink.c",
+          "service/ml_read.c",
+          "service/ml_bank_host.c",
+          "service/ml_wide_host.c",
+          "service/fpvos_session.c",
+          "service/fpvos_osd_link.c",
+          "service/ml_pics.c"
+        ],
+        "include": [
+          "include"
+        ],
+        "libs": [
+          "dl",
+          "m"
+        ]
+      },
+      "avatar": {
+        "src": [
+          "avatar.c"
+        ],
+        "use": [
+          "ui"
+        ]
+      },
+      "avatar_session": {
+        "src": [
+          "avatar_session.c",
+          "avatar_menu.c"
+        ],
+        "use": [
+          "ui"
+        ],
+        "include": [
+          "include"
+        ],
+        "libs": [
+          "m"
+        ]
+      }
+    },
+    "images": {
+      "fpvos_ap.bin": {
+        "src": "dsp/m7/ap_fpvos.c",
+        "ld": "dsp/m7/ap_fpvos.ld",
+        "max": 163840
+      },
+      "fpvos_l1c_standalone.bin": {
+        "src": "dsp/m7/l1c_fpvos.c",
+        "ld": "dsp/m7/l1c_fpvos.ld",
+        "max": 65536
+      }
+    }
+  },
+  "config": {
+    "fcc": {
+      "type": "bool",
+      "label": "FCC mode",
+      "default": false,
+      "live": true,
+      "help": "Off limits the VTX to 25 mW and four channels. Enabling this option allows additional channels and higher power on compatible VTXs. Use only frequencies and power levels permitted where you are."
+    },
+    "auto_channel": {
+      "type": "bool",
+      "label": "Automatic channel",
+      "default": true,
+      "live": true,
+      "help": "Scan for a quiet channel at startup and switch channels with the VTX if the signal weakens. Disable when other pilots use fixed channels nearby."
+    },
+    "channel": {
+      "type": "enum",
+      "label": "Channel (MHz)",
+      "default": "5839",
+      "options": [
+        "5660",
+        "5695",
+        "5735",
+        "5770",
+        "5805",
+        "5839",
+        "5878",
+        "5914"
+      ],
+      "live": true,
+      "help": "5660, 5695, 5878 and 5914 are used in FCC mode only. The VTX follows by itself within about 15 seconds. With Automatic channel on this is where it begins."
+    },
+    "quality": {
+      "type": "enum",
+      "label": "Video rate",
+      "default": "40 MHz",
+      "options": [
+        "QPSK",
+        "16-QAM",
+        "64-QAM",
+        "40 MHz"
+      ],
+      "live": true,
+      "help": "What the goggles ask the VTX for. QPSK: up to 8 Mbit/s, the most robust. 16-QAM: up to 16 Mbit/s, needs a stronger signal. 64-QAM: up to 24 Mbit/s, needs a strong one. 40 MHz: up to 50 Mbit/s in a channel twice as wide, on 5770, 5805 and 5839 MHz and in FCC mode also on 5695, 5735 and 5878; 24 on the others. The goggles ask for less by themselves while the signal is weak. In the menu: Settings, Bitrate."
+    },
+    "feed": {
+      "type": "bool",
+      "label": "Feed info",
+      "default": true,
+      "live": true,
+      "help": "Battery, bitrate, latency, distance, the VTX's state, channel and signal under the picture."
+    },
+    "osd": {
+      "type": "bool",
+      "label": "Betaflight OSD",
+      "default": true,
+      "live": true,
+      "help": "Shows the flight controller's OSD over the picture: MSP DisplayPort in Betaflight's HD layout (53 x 20). Its typeface: the OSD Fonts mod. The feed row goes to a line the OSD leaves free."
+    },
+    "rec_device": {
+      "type": "enum",
+      "label": "Recording device",
+      "default": "Both",
+      "options": [
+        "Both",
+        "VTX",
+        "Goggles"
+      ],
+      "live": true,
+      "help": "VTX: its own camera's picture on its card, in the size and rate chosen in the menu (Settings, Record Set). Goggles: what the panel shows, with DJI's own recorder, on the goggles' card; not while a PC is connected by USB, which has the card then. Both: one press for the two."
+    },
+    "takeoff_rec": {
+      "type": "bool",
+      "label": "Takeoff recording",
+      "default": true,
+      "live": true,
+      "help": "Arming starts the recording, disarming stops it. The record button stops and starts it in between."
+    },
+    "debug": {
+      "type": "bool",
+      "label": "Debug line",
+      "default": false,
+      "live": true,
+      "help": "Pictures a second, signal levels and the VTX's temperature over the feed row."
+    },
+    "ranging": {
+      "type": "bool",
+      "label": "Distance",
+      "default": true,
+      "live": true,
+      "help": "An estimate from the signal's travel time, counted from where the VTX linked."
+    },
+    "weak_signal": {
+      "type": "bool",
+      "label": "Weak signal warning",
+      "default": true,
+      "live": true,
+      "help": "In the feed row, at one bar or none."
+    },
+    "low_battery": {
+      "type": "enum",
+      "label": "VTX battery warning",
+      "default": "3.5 V",
+      "options": [
+        "Off",
+        "3.3 V",
+        "3.4 V",
+        "3.5 V",
+        "3.6 V",
+        "3.7 V"
+      ],
+      "live": true,
+      "help": "Volts a cell, of the VTX's supply."
+    },
+    "overlay_logs": {
+      "type": "bool",
+      "label": "Overlay logs",
+      "default": false,
+      "live": true,
+      "help": "A card over the picture with the session's state, the decode per second and its last events, for troubleshooting."
+    },
+    "antennas": {
+      "type": "enum",
+      "label": "Antennas",
+      "default": "All four",
+      "options": [
+        "All four",
+        "Two",
+        "Antenna 0",
+        "Antenna 1"
+      ],
+      "live": true,
+      "help": "All four antennas combined, or fewer, to compare. The receiver starts again with it."
+    }
+  },
+  "menu": [
+    {
+      "label": "Open Avatar",
+      "subtitle": "Bench only. Stops O4 and transmits on 5.8 GHz",
+      "run": "avatar",
+      "page_label": "Open Avatar",
+      "priority": 205
+    }
+  ],
+  "home": {
+    "order": 27,
+    "glyph": "picture",
+    "idle": "Off",
+    "hint": "In Select Aircraft, pick OPEN AVATAR",
+    "card": true,
+    "footer": "Open Avatar",
+    "pills": [
+      "picture"
+    ],
+    "logs": [
+      {
+        "label": "Avatar",
+        "file": "avatar.log"
+      }
+    ]
+  }
+}

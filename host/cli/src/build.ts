@@ -7,13 +7,14 @@ import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync
 import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { BUNDLE_SCHEMA, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
-import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
+import { dirName, isCore, isDeveloperOnly, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import targets from "../../../contract/targets.json" with { type: "json" };
 import { G2_BUNDLE_PATHS, g2AnalogFlags, g2ScreenFlags } from "../../core/src/g2analog.ts";
 import type { G2BundleEntry, G2BundleManifest, G2BundleRole } from "../../../mods/analog/web/g2bundle.ts";
 import { RTOS_HOOK_MAX_BYTES } from "../../../mods/analog/web/pigeon-image.ts";
 import { prepareN3Four } from "./n3four.ts";
+import { prepareAvatar } from "./receiver-source.ts";
 import { n3HDZeroSources, prepareHDZero } from "./hdzero.ts";
 import { gen, genMod, MOD_CONTRACT } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
@@ -634,16 +635,15 @@ export function discoverMods(root: string): { dir: string; manifest: Manifest }[
   });
 }
 
-/** The mods a bundle carries: alpha ones only when asked for (--experimental, or
- * --only naming the mod), and --only leaves out every optional mod it does not name. What a
- * carried mod requires comes with it, or the bundle could not be installed. */
+/** Developer-only mods need --experimental or an explicit --only selection.
+ * Required dependencies always come along so the bundle can be installed. */
 export function modsForBuild<T extends { manifest: Manifest }>(
   mods: T[],
   opts: { only?: string[]; experimental?: boolean } = {},
 ): T[] {
   const byId = new Map(mods.map((m) => [m.manifest.id, m.manifest]));
   const carried = new Set( mods.filter(({ manifest }) =>
-    (!isAlpha(manifest) || !!opts.experimental || !!opts.only?.includes(manifest.id)) &&
+    (!isDeveloperOnly(manifest) || !!opts.experimental || !!opts.only?.includes(manifest.id)) &&
     (!opts.only || isCore(manifest.id) || opts.only.includes(manifest.id))).map((m) => m.manifest.id));
   const add = (id: string) => {
     const m = byId.get(id);
@@ -690,6 +690,8 @@ export async function build(
   mkdirSync(stage, { recursive: true });
   mkdirSync(objs, { recursive: true });
 
+  const avatar = mods.find(m => m.manifest.id === "avatar");
+  if (avatar) avatar.dir = prepareAvatar(avatar.dir, objs);
   const hdz = mods.find(m => m.manifest.id === "hdzero");
   if (hdz) hdz.dir = await prepareHDZero(hdz.dir, objs);
   const sdk = join(root, "device/sdk");
@@ -776,11 +778,9 @@ export async function build(
     const before = new Set(files.keys());
     const rootRel = modRoot(m.id);
     if (m.build?.preload) {
-      compile("lib", preloadPath(m.id), expand(dir, m.build.preload.src), {
-        ...m.build.preload,
-        cflags: [...(m.build.preload.cflags ?? []), ...contractInclude(dir)],
-        libs: ["dl", ...(m.build.preload.libs ?? [])],
-      });
+      const preload = m.build.preload;
+      compile("lib", preloadPath(m.id), ...withLibs({ ...preload, libs: ["dl", ...(preload.libs ?? [])] },
+        expand(dir, preload.src), dir));
     }
     for (const [name, unit] of Object.entries(m.build?.bins ?? {}))
       compile("exe", `${rootRel}/bin/${name}`, ...withLibs(unit, expand(dir, unit.src), dir));

@@ -27,6 +27,30 @@ Host tests cover simulated sensor records, stale and partial lines, alert transi
 navigation and HUD placement. Live sensor values, update cadence, alert thresholds and
 the new layout have not been tested on physical goggles.
 
+## Open Avatar on Goggles 3
+
+[Open Avatar](../mods/avatar) is an opt-in alpha for bench use on firmware
+`01.00.1600`, build `38460`. Keep the aircraft disarmed. Installation adds a
+menu entry. Starting a session stops O4 video and control, loads the receiver
+into radio RAM and transmits a 5.8 GHz beacon. Commands can change persistent
+VTX settings. FCC mode defaults to off. Check permitted channels and power
+before use. Heat warnings do not stop transmission. The session temporarily
+raises scheduling priorities for the UI, screen copy and fan control threads.
+A forced exit can leave priorities raised. Power-cycle after a crash.
+
+The preload checks the build before starting its hooks. A live UI lock
+indicates recent idle or disarmed O4 status. An armed sample inhibits
+takeover for ten seconds after link loss unless a disarmed link returns.
+The supervisor holds the same lock as Analog and HDZero through receiver
+restarts and O4 recovery. A boot marker lets the preload request recovery
+after a crash. Hold **Back** for 1.5 seconds to exit and verify O4 video
+and control before use.
+
+Host tests cover targeting, menu dispatch, stale and armed status, lock
+inheritance and a simulated restore. **Not yet validated on TWGlass
+hardware** are the G3 menu, VTX binding, video, transmission, recording,
+temperature warnings, coexistence and O4 recovery.
+
 ## HDZero FPV on Goggles 3
 
 [HDZero FPV](../mods/hdzero) is an opt-in bench experiment for firmware

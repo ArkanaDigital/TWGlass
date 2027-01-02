@@ -175,7 +175,8 @@ token-enabled proxy on a trusted network; do not expose it publicly if private r
   use separate web tools and never receive the G3 bundle.
   Schema 2 retains its optional `firmware` array and warning-only behavior.
 - `maturity` is `stable` (default), `alpha`, `beta` or `eol`. Beta mods are included and shown
-  by default, with a warning label; the experimental opt-in controls alpha mods only. End-of-life
+  by default with a warning label. Open Avatar is the one alpha in the regular picker.
+  It is never selected by default. Other alpha mods require Developer mode. End-of-life
   mods are not selected by default and trigger a warning.
   Schema 3 rejects `experimental`; replace `true` with `maturity: "alpha"` and `false` with
   `maturity: "stable"`. Schema 2 retains `experimental`.
@@ -248,7 +249,7 @@ only it touches) go in `contract.json` next to `mod.json`, as blocks of named va
 `#define TG_<BLOCK>_<KEY>` per value (an array also gets `_COUNT`), and adds `gen/` to the include
 path of the mod's preload and programs; `#include "tg_<id>_contract.h"`. A name the platform header
 already defines is an error, so a mod cannot shadow a platform value. Commit the generated header
-(CI checks it is current); a build includes beta mods by default and omits alpha mods unless
+(CI checks it is current). Builds include beta mods and Open Avatar, and omit other alpha mods unless
 given `--experimental` or `--only=<id>`. The build's dependency closure can still include an alpha
 mod required by an included mod ([`modsForBuild`](../host/cli/src/build.ts)). TypeScript imports
 the JSON. Keys starting with `$` are comments, and a string is printable ASCII. Another mod's

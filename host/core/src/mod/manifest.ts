@@ -257,6 +257,8 @@ export const supportsFirmware = (manifest: Manifest, platform: string, version: 
     ? Object.hasOwn(manifest.platforms, platform) && satisfies(firmwareSemver(version), manifest.platforms[platform])
     : !manifest.firmware || manifest.firmware.includes(version);
 export const isAlpha = (manifest: Manifest) => modMaturity(manifest) === "alpha";
+/** Open Avatar ships as an opt-in alpha in the regular bundle and picker. */
+export const isDeveloperOnly = (manifest: Manifest) => isAlpha(manifest) && manifest.id !== "avatar";
 export const isExperimental = (manifest: Manifest) => ["alpha", "beta"].includes(modMaturity(manifest));
 /** The ids a mod requires, either schema. */
 export const requiredIds = (manifest: Manifest): string[] =>

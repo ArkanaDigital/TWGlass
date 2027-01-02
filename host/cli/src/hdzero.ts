@@ -1,13 +1,11 @@
 // Build from the original, unmodified source archive even when the upstream URL is offline.
-import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { targets } from "../../core/src/targets.ts";
-import { unzipSync } from "fflate";
+import { extractReceiver } from "./receiver-source.ts";
 
 const rev = "2fe579a2b441f63706706b657ecc95fc0a518a08";
 const checksum = "627f26f10ee48af4ed9422ed03b511b948685b4601137f39e7216145f0c4bf35";
-const archive = new URL(`../../../third_party/tinkerglass-mod-hdzero-${rev}.zip`, import.meta.url);
 
 // Keep local fixes scoped to the verified source archive. Require an unambiguous
 // match so a future pin cannot silently reinstate the old startup sequence.
@@ -19,20 +17,8 @@ function patch(file: string, before: string, after: string) {
 }
 
 export async function prepareHDZero(local: string, tmp: string): Promise<string> {
-  const bytes = readFileSync(archive);
-  if (createHash("sha256").update(bytes).digest("hex") !== checksum)
-    throw new Error("HDZero source checksum mismatch in third_party");
-
   const dir = join(tmp, "hdzero");
-  const prefix = `tinkerglass-mod-hdzero-${rev}/`;
-  for (const [name, data] of Object.entries(unzipSync(bytes))) {
-    const rel = name.slice(prefix.length);
-    if (!name.startsWith(prefix) || !/^(view|hook|assets)\/[\w./-]+$/.test(rel) ||
-        rel.includes("..") || rel.endsWith("/")) continue;
-    const file = join(dir, rel);
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, data);
-  }
+  extractReceiver(dir, `tinkerglass-mod-hdzero-${rev}`, checksum, /^(view|hook|assets)\/[\w./-]+$/);
   // start_s2 already started CP. Resetting it again clears the transmit
   // acknowledgement that stock L1C wrote into the channel 20 descriptor.
   const ap = join(dir, "hook/ap_hdz.c");

@@ -51,6 +51,9 @@ typedef struct tg_ui tg_ui;
 /* Take the screen and the buttons. `app` names the log component. NULL (and a
  * log line) if the display, the lease or the fonts are unavailable. */
 tg_ui *tg_ui_open(const char *app);
+/* Off-screen drawing only. Read the canvas with tg_ui_pixels(); the caller
+ * keeps its own display, keys and signal handlers. */
+tg_ui *tg_ui_open_canvas(const char *app);
 /* A popup instead: an opaque card with rounded corners over most of the screen, shown by the UI
  * itself (core.display), which stays visible and live around it;
  * the buttons are the app's as with tg_ui_open. Draw with the same calls (the

@@ -12,7 +12,7 @@
 #define TG_RADIO_LOCK TG_PATH_RUN "/" TG_FILE_RADIO_LOCK
 #endif
 
-/* Analog and HDZero share one radio. Hold through restoration, then close.
+/* Analog, HDZero and Open Avatar share one radio. Hold through restoration, then close.
  * Never unlink the file: another receiver may already have opened it. */
 static inline int tg_radio_claim(void)
 {

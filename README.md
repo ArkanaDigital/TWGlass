@@ -199,6 +199,7 @@ includes the interactive preview. See the [mod library](docs/images/screenshots/
 | [Music](mods/music) | Plays the MP3 files and the films on the SD card or a USB drive, and films from a phone's browser, to Bluetooth earbuds and headphones of any make, or to USB-C headphones. Hold the stick left for the player at the edge of the live picture; films (MP4, MKV, with subtitles) have the whole screen, for when you are not flying *(beta)*. |
 | [Aircraft List](mods/aircraft_list) | Hide aircraft you don't fly from the goggles' Select Aircraft list; pairing and switching stay as they are. |
 | [Analog FPV](mods/analog) | Analog 5.8 GHz video, received by the goggles' own radio: no receiver module, no PC *(beta)*. |
+| [Open Avatar](mods/avatar) | Walksnail Avatar (Moonlight) on Goggles 3 build 38460 only. Opt-in alpha for bench tests. Interrupts O4 and transmits on 5.8 GHz during a session. |
 | [HDZero FPV](mods/hdzero) | Beta, bench only. Goggles 3 build 38460 tested on L4 at 540p60 Narrow on CPU and 540p90 Wide on CPU and Sparrow2 DSP. CPU had fewer picture errors. N3 build 29024 has a standalone bench receiver for 540p60 Narrow on CPU, tested with a camera on L4. |
 | [Screen Cast](mods/screencast) | Share the goggles' video with a PC over USB or a network, or on Goggles N3 over ADB (beta). |
 | [Network](mods/network) | Set up a Wi-Fi connection for supported mods (beta). |
