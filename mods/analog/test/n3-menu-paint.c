@@ -42,12 +42,43 @@ static void rows(void)
     assert(drawn > 100000);
 }
 
+static void avatar_dispatch(void)
+{
+    const char *idle = "avatar_available=1\ndie=Stock-O4-Digital\nlink=0\narmed=0\nrecording=0\n";
+    const struct timespec old[2] = {{1, 0}, {1, 0}};
+    am_write_atomic(AM_STATUS, idle);
+    assert(!utimensat(AT_FDCWD, AM_STATUS, old, 0));
+    am_handle_result(AM_RES_START_AVATAR);
+    assert(access(AM_CMD_FILE, F_OK));
+    am_write_atomic(AM_STATUS, idle);
+    const char *busy[] = { AM_MUSIC_ON, LIVE, AM_RF_POPUP };
+    for (size_t i = 0; i < sizeof busy / sizeof *busy; i++) {
+        am_write_atomic(busy[i], "");
+        am_handle_result(AM_RES_START_AVATAR);
+        assert(access(AM_CMD_FILE, F_OK));
+        if (!i) {
+            odji_analog_menu_open(TG_KEY_OK_CODE);
+            assert(access(AM_FLAG_ON, F_OK));
+        }
+        assert(!unlink(busy[i]));
+    }
+    odji_analog_menu_open(TG_KEY_LEFT_CODE);
+    assert(!access(AM_FLAG_ON, F_OK));
+    am_handle_result(AM_RES_START_AVATAR);
+    char text[64];
+    assert(am_read_file(AM_CMD_FILE, text, sizeof text) > 0 && !strcmp(text, "avatar-start\n"));
+    assert(access(AM_FLAG_ON, F_OK));
+    unlink(AM_CMD_FILE);
+    unlink(AM_STATUS);
+}
+
 int main(void)
 {
     g_canvas = calloc((size_t)AM_FRAME_W * AM_FRAME_H, sizeof *g_canvas);
     am_theme_defaults(&g_theme);
     am_settings_defaults(&g_set);
     am_status_defaults(&g_st);
+    avatar_dispatch();
     assert(!am_register_pre_push());
     g_ui = (am_ui_t){ .cat = AM_CAT_MODS, .depth = AM_DEPTH_SUB };
     g_on = 1;

@@ -9,7 +9,16 @@ log() { echo "[boot $(date +%T)] $1" >> $LOG 2>/dev/null; }
 mkdir -p $S 2>/dev/null
 log "start ctx=$(cat /proc/self/attr/current 2>/dev/null)"
 [ "$(cat /sys/devices/platform/soc/soc:bootmode/bootmode 2>/dev/null)" = "1" ] && { log "charger mode, skip"; exit 0; }
+# A second manual start must not clear a live session's journal or its radio recovery marker.
+if pidof s2_sdr_daemon >/dev/null || pidof tw-avatar >/dev/null; then
+    log "receiver already running, skip"
+    exit 0
+fi
 [ -f $S/DISABLED ] && { log "DISABLED, stay stock"; exit 0; }
+
+# Manual starts need the same boot identity as n3_boot.c, including installs without a boot hook.
+rm -f "$S/analog.status"
+cat /proc/sys/kernel/random/boot_id > "$S/.boot_id" || rm -f "$S/.boot_id"
 
 # Always start in DJI digital: no replayed analog command, mode 0, no stale overlay or popup state.
 # /data survives reboot, so a leftover analog popup/canvas/lock from the last session would otherwise make

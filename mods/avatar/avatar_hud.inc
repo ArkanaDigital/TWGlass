@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* Walksnail's eight actions and camera previews need variable widths. Match
  * tg_quickbar.h's geometry and colours without changing the other receivers. */
+#ifdef TG_AVATAR_N3
+#define AV_MODEL "N3"
+#else
+#define AV_MODEL "G3"
+#endif
 #define AV_BAR_BG   0xe6090e16u
 #define AV_BAR_EDGE 0x40ffffffu
 
@@ -46,9 +51,9 @@ void av_feed_at(tg_ui *ui, const av_live *l, const av_config *c, int where)
         tg_ui_outline(ui, 64, cy - h / 2, TG_UI_W - 128, h, 20, 1, AV_BAR_EDGE);
     }
     if (feed_space(ui, cols, 72, 160, cy)) {
-        if (l->battery >= 0) snprintf(s, sizeof s, "G3 %d%%", l->battery);
+        if (l->battery >= 0) snprintf(s, sizeof s, AV_MODEL " %d%%", l->battery);
         const uint32_t color = l->charging ? GREEN : l->battery <= 15 ? RED : WHITE;
-        hud_text(ui, TG_FONT_STRONG, 72, 160, cy, l->battery >= 0 ? s : "G3 --", l->battery >= 0 ? color : OFF);
+        hud_text(ui, TG_FONT_STRONG, 72, 160, cy, l->battery >= 0 ? s : AV_MODEL " --", l->battery >= 0 ? color : OFF);
     }
     if (feed_space(ui, cols, 240, 174, cy)) {
         snprintf(s, sizeof s, "VTX %.1fV", l->mv / 1000.0);

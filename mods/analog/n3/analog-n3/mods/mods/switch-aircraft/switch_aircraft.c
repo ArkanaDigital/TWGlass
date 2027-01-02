@@ -1,13 +1,12 @@
 /*
- * mod_switch_aircraft: the ANALOG and HDZERO rows in the stock "Status > Switch Aircraft" menu
- * (Goggles N3, fw 01.00.0900). The same two rows as on Goggles 3 (mods/analog/aircraft_switch.c and
- * mods/hdzero/aircraft.c in this repository), in RAM only.
+ * mod_switch_aircraft: TWGlass receiver rows in the stock "Status > Switch Aircraft" menu
+ * (Goggles N3, fw 01.00.0900), in RAM only.
  *
  * The menu is one radio group fed by DuStatusMenuUavSwitchItemMenuDataSource. It asks that class for its tiles
  * (vtable slots Size and At), and reads and sets the chosen row through two GOT slots of
  * DuStatusMenuUavSwitchDataSource. Those four pointers are replaced, after each one was compared with the exported
  * function that belongs there:
- *   Size  the stock rows, ANALOG, and HDZERO when the receiver's build has it
+ *   Size  the stock rows, ANALOG, then HDZERO and OPEN AVATAR when installed
  *   At    the extra indices return a copy of a stock tile with its own title and picture
  *   get   the row of the receiver that runs
  *   set   an extra row starts its receiver and closes the menus; a stock aircraft ends the receiver that runs
@@ -34,14 +33,17 @@
 #endif
 
 #include "../../api.h"
+#include "tg_contract.h"
 
 #ifndef SA_DIR          /* the host test has its own */
 #define SA_DIR          "/data/local/tmp/odji"
 #define SA_CANVAS_FILE  "/tmp/odji-sdr-canvas.bin"
+#define SA_SHM_FILE     "/tmp/odji-sdr-shm.bin"
 #define SA_POPUP_FILE   "/tmp/odji-rf-popup.txt"        /* there while s2_rf_switch.sh runs */
 #endif
 #define SA_CMD_FILE     SA_DIR "/analog.cmd"
 #define SA_STATUS_FILE  SA_DIR "/analog.status"
+#define SA_MUSIC_FILE   SA_DIR "/music-on"
 #define SA_LOG_FILE     SA_DIR "/switch-aircraft.log"
 
 /* Of libew_gls.so in fw 01.00.0900. sa_worker() reads the slots, the GOT places and the field offsets from the loaded
@@ -76,14 +78,16 @@ static int g_off_syncing   = SA_DS_OFF_SYNCING;
             "\n" #name ":\n.incbin \"" TG_ROOT "/" file "\"\n.popsection\n")
 SA_EMBED(sa_analog_picture, "mods/analog/assets/tile.rgba");
 SA_EMBED(sa_hdzero_picture, "mods/hdzero/assets/tile.rgba");
-extern const unsigned char sa_analog_picture[], sa_hdzero_picture[];
+SA_EMBED(sa_avatar_picture, "mods/avatar/assets/tile.rgba");
+extern const unsigned char sa_analog_picture[], sa_hdzero_picture[], sa_avatar_picture[];
 
 typedef int   (*sa_size_fn)(void *ds);
 typedef void *(*sa_at_fn)(void *ds, int idx);
 typedef int   (*sa_get_uav_fn)(void *self);
 typedef void  (*sa_set_uav_fn)(void *self, int idx);
 typedef struct { void *obj; void *fn; } sa_slot_t;      /* Embedded Wizard's slot, passed by value */
-typedef enum { SA_DJI, SA_ANALOG, SA_HDZERO } sa_mode_t;
+typedef enum { SA_DJI, SA_ANALOG, SA_HDZERO, SA_AVATAR } sa_mode_t;
+typedef struct { sa_mode_t mode; int hdzero, avatar, idle; } sa_status_t;
 
 static volatile int g_run = 0;
 static pthread_t g_thread;
@@ -110,6 +114,7 @@ static struct {
     const void *osd, *osd_class;
     int   (*connected)(void *);
     int   (*motors)(void *);
+    int   (*recording_s)(void);
 } g_ew;
 
 static uint64_t g_last_switch_ms = 0u;
@@ -128,16 +133,32 @@ static void sa_log(const char *fmt, ...)
 }
 
 /* The receiver's status file, about one second old. */
-static sa_mode_t sa_mode(int *has_hdzero)
+static sa_status_t sa_status(void)
 {
-    char text[1024] = "\n";
+    char text[2048] = "\n";
+    struct stat st;
     int fd = open(SA_STATUS_FILE, O_RDONLY | O_CLOEXEC);
     ssize_t n = fd >= 0 ? read(fd, text + 1, sizeof text - 2) : -1;
+    const time_t now = time(NULL);
+    int fresh = n > 0 && !fstat(fd, &st) && st.st_size == n && now >= st.st_mtime &&
+                now - st.st_mtime < TG_TEMP_EXPIRE_MS / 1000;
     if (fd >= 0) close(fd);
     text[n > 0 ? n + 1 : 0] = 0;
-    if (has_hdzero) *has_hdzero = strstr(text, "\nhdz_standalone=1\n") != NULL;
-    if (strstr(text, "\ndie=Sparrow2-HDZero-RX\n")) return SA_HDZERO;
-    if (strstr(text, "\ndie=Sparrow2-Analog-RX\n") || access(SA_CANVAS_FILE, F_OK) == 0) return SA_ANALOG;
+    sa_status_t s = { .hdzero = strstr(text, "\nhdz_standalone=1\n") != NULL,
+                      .avatar = strstr(text, "\navatar_available=1\n") != NULL };
+    if (strstr(text, "\ndie=Sparrow2-Avatar\n")) s.mode = SA_AVATAR;
+    else if (strstr(text, "\ndie=Sparrow2-HDZero-RX\n")) s.mode = SA_HDZERO;
+    else if (strstr(text, "\ndie=Sparrow2-Analog-RX\n") || access(SA_CANVAS_FILE, F_OK) == 0) s.mode = SA_ANALOG;
+    else s.idle = fresh && strstr(text, "\ndie=Stock-O4-Digital\n") && strstr(text, "\nlink=0\n") &&
+                  strstr(text, "\narmed=0\n") && strstr(text, "\nrecording=0\n");
+    return s;
+}
+
+static sa_mode_t sa_row(sa_status_t s, int offset)
+{
+    if (offset == 0) return SA_ANALOG;
+    if (offset == 1 && s.hdzero) return SA_HDZERO;
+    if (offset == 1 + s.hdzero && s.avatar) return SA_AVATAR;
     return SA_DJI;
 }
 
@@ -147,10 +168,15 @@ static int sa_is_rf_switching(void)
     return stat(SA_POPUP_FILE, &st) == 0;
 }
 
-/* UI thread. The receiver takes the radio, so not from an aircraft that flies. */
-static int sa_flying(void)
+/* The daemon's armed field alone does not describe DJI's aircraft. Avatar
+ * transmits, so require both live DJI readings before opening its prompt. */
+static int sa_blocked(sa_mode_t want)
 {
-    void *s = g_ew.motors ? g_ew.auto_object(g_ew.osd, g_ew.osd_class) : NULL;
+    void *s = g_ew.motors && g_ew.connected && g_ew.auto_object ? g_ew.auto_object(g_ew.osd, g_ew.osd_class) : NULL;
+    if (want == SA_AVATAR)
+        return !s || (g_ew.connected(s) & 0xff) || (g_ew.motors(s) & 0xff) ||
+               (g_ew.recording_s && g_ew.recording_s() >= 0) ||
+               !access(SA_SHM_FILE, F_OK) || !access(SA_MUSIC_FILE, F_OK);
     return s && (g_ew.connected(s) & 0xff) && (g_ew.motors(s) & 0xff);
 }
 
@@ -447,17 +473,19 @@ static void *sa_tile(void *ds, int n, const char *name, const unsigned char *fil
 
 static int hook_uav_size(void *ds)
 {
-    int n = g_orig_size(ds), hdzero;
-    sa_mode(&hdzero);
-    return n > 0 ? n + 1 + hdzero : n;
+    int n = g_orig_size(ds);
+    const sa_status_t s = sa_status();
+    return n > 0 ? n + 1 + s.hdzero + s.avatar : n;
 }
 
 static void *hook_uav_at(void *ds, int idx)
 {
     int n = g_orig_size(ds);
     if (n <= 0 || idx < n) return g_orig_at(ds, idx);
-    void *tile = idx == n ? sa_tile(ds, n, "ANALOG", sa_analog_picture)
-               : idx == n + 1 ? sa_tile(ds, n, "HDZERO", sa_hdzero_picture) : NULL;
+    const sa_mode_t row = sa_row(sa_status(), idx - n);
+    void *tile = row == SA_ANALOG ? sa_tile(ds, n, "ANALOG", sa_analog_picture)
+               : row == SA_HDZERO ? sa_tile(ds, n, "HDZERO", sa_hdzero_picture)
+               : row == SA_AVATAR ? sa_tile(ds, n, "OPEN AVATAR", sa_avatar_picture) : NULL;
     if (!tile) sa_log("row %d: tile not built", idx);
     return tile;                        /* the radio group skips NULL */
 }
@@ -465,14 +493,18 @@ static void *hook_uav_at(void *ds, int idx)
 static int hook_get_uav(void *self)
 {
     int n = *(int *)((char *)self + g_off_lut_count);
-    sa_mode_t mode = sa_mode(NULL);
-    return n > 0 && mode != SA_DJI ? n + (mode == SA_HDZERO) : g_orig_get_uav(self);
+    const sa_status_t s = sa_status();
+    if (n > 0 && s.mode != SA_DJI)
+        for (int i = 0; i <= s.hdzero + s.avatar; i++)
+            if (sa_row(s, i) == s.mode) return n + i;
+    return g_orig_get_uav(self);
 }
 
 static void hook_set_uav(void *self, int idx)
 {
     const int n = *(int *)((char *)self + g_off_lut_count);
-    const sa_mode_t mode = sa_mode(NULL);
+    const sa_status_t s = sa_status();
+    const sa_mode_t mode = s.mode;
     const int extra = n > 0 && idx >= n;
     /* The UI's own update of the row, or DJI's aircraft on DJI's radio */
     if (*((uint8_t *)self + g_off_syncing) || (!extra && mode == SA_DJI)) {
@@ -483,12 +515,14 @@ static void hook_set_uav(void *self, int idx)
     const int ready = !sa_is_rf_switching() && now - g_last_switch_ms >= 600u;
     void *close = g_ew.dismiss;
     if (extra) {
-        const sa_mode_t want = idx == n ? SA_ANALOG : SA_HDZERO;
-        if (mode == SA_DJI && ready && !sa_flying()) {
+        const sa_mode_t want = sa_row(s, idx - n);
+        if (want == SA_DJI) {
+            close = g_ew.refuse;
+        } else if (mode == SA_DJI && ready && (want != SA_AVATAR || s.idle) && !sa_blocked(want)) {
             g_last_switch_ms = now;
-            sa_send_cmd(want == SA_ANALOG ? "set-mode analog" : "hdzero-start");
+            sa_send_cmd(want == SA_ANALOG ? "set-mode analog" : want == SA_AVATAR ? "avatar-start" : "hdzero-start");
         } else if (mode != want) {
-            sa_log("row %d refused: %s", idx, mode != SA_DJI ? "the other receiver runs" : ready ? "the aircraft is armed" : "the radio is switching");
+            sa_log("row %d refused: %s", idx, mode != SA_DJI ? "the other receiver runs" : ready ? "radio not idle" : "the radio is switching");
             close = g_ew.refuse;
         }
     } else {
@@ -527,6 +561,7 @@ static void sa_resolve(void *ew)
     SYM(osd, "DuOSDgCommonStatus");
     SYM(osd_class, "__vmt_DuOSDCommonStatus");
     SYM(connected, "DuOSDCommonStatus_OnGetIsUavConnectedProp");
+    *(void **)(&g_ew.recording_s) = dlsym(RTLD_DEFAULT, "odji_ui_recording_s");
     if (g_ew.auto_object && g_ew.osd && g_ew.osd_class && g_ew.connected)
         SYM(motors, "DuOSDCommonStatus_OnGetIsMotorUpProp");
 #undef SYM

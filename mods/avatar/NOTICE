@@ -1,6 +1,7 @@
-TWGlass adapts open-avatar 0.9.4 for Goggles 3. The changes cover the
+TWGlass adapts open-avatar 0.9.4 for Goggles 3 and N3. The changes cover the
 TWGlass receiver UI, binding guide, HUD, Select Aircraft tile, web status,
-O4 preflight, shared radio lock and recovery.
+O4 preflight, shared radio lock and recovery. The N3 port adds an on-device
+prompt, N3 firmware selection and a separate display and decoder adapter.
 Original project and credits follow.
 
 open-avatar

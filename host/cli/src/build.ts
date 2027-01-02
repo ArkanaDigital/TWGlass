@@ -13,6 +13,7 @@ import targets from "../../../contract/targets.json" with { type: "json" };
 import { G2_BUNDLE_PATHS, g2AnalogFlags, g2ScreenFlags } from "../../core/src/g2analog.ts";
 import type { G2BundleEntry, G2BundleManifest, G2BundleRole } from "../../../mods/analog/web/g2bundle.ts";
 import { RTOS_HOOK_MAX_BYTES } from "../../../mods/analog/web/pigeon-image.ts";
+import { buildAvatar } from "./n3avatar.ts";
 import { prepareN3Four } from "./n3four.ts";
 import { prepareAvatar } from "./receiver-source.ts";
 import { n3HDZeroSources, prepareHDZero } from "./hdzero.ts";
@@ -442,7 +443,13 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, decoder
     if (max && data.length > max) throw new Error(`N3 analog: ${name} is ${data.length} bytes (limit ${max})`);
     return data;
   };
+  const avatar = buildAvatar(root, tmp, tc, run, N3_ANALOG_PATH_MAP.filter(([name]) => name.endsWith(".bin")).map(([, path]) => path));
+  const avatarName = basename(avatar);
+  checkElf(tc.readelf, avatar, avatarName);
+  outputs.set(avatarName, { data: readFileSync(avatar), mode: 0o755, role: "vendor", remote: `${cfg.vendorDir}/${avatarName}` });
+
   const daemon = freestanding("s2_sdr_daemon", [
+    "-DN3_AVATAR", "-I", join(root, "mods/avatar/gen"), `-DN3_AVATAR_EXE=${JSON.stringify(cfg.vendorDir + "/" + avatarName)}`,
     ...iqp, `-DN3_SPECTRUM_MS=${targets.zv300.analog.menu.spectrumMs}`,
     // All four cores. Without its dot product the HDZero decoder falls behind the radio.
     "-mcpu=cortex-a55", "-mno-outline-atomics", "-O3", "-Wall", "-Wextra",
@@ -481,7 +488,7 @@ export function buildN3Analog(root: string, ndk: string, dstDir: string, decoder
     ["mod_display_hook.so", ["mods/mods/display-hook/display_hook.c"], []],
     ["mod_input_guard.so", ["mods/mods/input-guard/input_guard.c", "../../record.c", "../../movtime.c"],
       ["-I", join(root, "device/sdk"), "-I", join(root, "mods/analog"), "-I", join(root, "mods/analog/gen")]],
-    ["mod_switch_aircraft.so", ["mods/mods/switch-aircraft/switch_aircraft.c"], [`-DTG_ROOT=${JSON.stringify(root)}`]],
+    ["mod_switch_aircraft.so", ["mods/mods/switch-aircraft/switch_aircraft.c"], ["-I", join(root, "device/sdk"), `-DTG_ROOT=${JSON.stringify(root)}`]],
     ["mod_sounds.so", ["mods/mods/sounds/sounds.c"], []],
     ["mod_background.so", ["mods/mods/background/background.c"], []],
     ["mod_cal_hide.so", ["mods/mods/cal-hide/cal_hide.c"], []],

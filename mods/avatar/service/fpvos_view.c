@@ -14,6 +14,7 @@
 
 volatile sig_atomic_t g_stop = 0;
 
+#ifndef TG_AVATAR_N3
 static void on_signal(int sig) {
     (void)sig;
     g_stop = 1;
@@ -61,6 +62,8 @@ uint8_t *load_asset_file(const char *rel_name, size_t max_len, size_t *out_len) 
     return NULL;
 }
 
+#endif
+
 uint8_t *fpvos_load_ap_image(size_t *out_len) {
     return load_asset_file("fpvos_ap.bin", (size_t)TG_S2DSP_AP_STANDALONE_MAX, out_len);
 }
@@ -79,6 +82,7 @@ int fpvos_dsp_image_load(void) {
     return rc;
 }
 
+#ifndef TG_AVATAR_N3
 const char *fpvos_run_root(void) {
     const char *r = getenv("TG_RUN_ROOT");
     return r && *r ? r : TG_PATH_RUN;
@@ -101,3 +105,4 @@ int main(int argc, char **argv) {
     }
     return cmd_ml_link(argc, argv);
 }
+#endif

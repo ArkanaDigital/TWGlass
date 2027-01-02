@@ -187,6 +187,10 @@ static void flag_on(void) {
 }
 static void flag_off(void) { unlink(TG_N3_FLAG); }
 
+#ifdef TG_AVATAR_N3
+uint32_t avatar_frame(void) { return g_shm ? music_get(&g_shm->picture) : 0; }
+#endif
+
 uint32_t *tg_ui_pixels(tg_ui *ui) { return ui->px; }
 
 /* ---- buttons ------------------------------------------------------------------------------------ */

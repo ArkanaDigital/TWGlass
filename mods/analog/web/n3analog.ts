@@ -8,6 +8,7 @@ import { replyNote, type RootReply } from "#core/blackbox.ts";
 import { device } from "#core/contract.ts";
 import { shOk, shq, sleep, type Device } from "#core/device.ts";
 import { rootTarget, targets } from "#core/targets.ts";
+import avatarConfig from "#mods/avatar/contract.json" with { type: "json" };
 import { antennas, channels, checkModel, modes } from "./n3.ts";
 import { md5Hex, patchGpsDefaultSoWith } from "./n3gps.ts";
 
@@ -57,6 +58,7 @@ export interface AnalogStatus {
   dec_us?: number;
   conc_pct?: number;
   ant_active?: string;
+  avatar_available?: number;
   dual_fallback?: number;
   four_capable?: number;
   four_fallback?: number;
@@ -156,26 +158,26 @@ const handBackMs = 35_000;
 const switchMaxS = 120;
 
 async function stopRuntime(dev: AnalogDevice, root: (command: string) => Promise<RootReply>, waitMs = handBackMs) {
-  const st = await dev.sh(`cat ${shq(cfg.status)} 2>/dev/null`).catch(() => ({ out: "" }));
-  if (/^die=Sparrow2-HDZero-RX$/m.test(st.out)) {
-    const current = await readAnalogStatus(dev);
-    if (current.switching || (current.running && current.status.die === "Sparrow2-HDZero-RX"))
-      throw new Error("Exit HDZero and wait for DJI mode before changing the receiver.");
-  }
-  if (!st.out.includes("version=")) return;
+  const current = await readAnalogStatus(dev);
   // Ended while it holds the radio, the receiver leaves the goggles without DJI's link.
-  const returned = async () => {
-    const now = await readAnalogStatus(dev), { mode } = n3VideoStatus(now);
-    return !now.switching && mode !== "Analog" && mode !== "HDZero";
+  const returned = (now: typeof current) => {
+    const block = n3AvatarBlock(now);
+    if (block) throw new Error(block);
+    if ((now.switching || now.running) && now.status.die === "Sparrow2-HDZero-RX")
+      throw new Error("Exit HDZero and wait for DJI mode before changing the receiver.");
+    return !now.switching && n3VideoStatus(now).mode !== "Analog";
   };
-  if (!await returned()) {
+  const idle = returned(current);
+  if (!current.text.includes("version=")) return;
+  if (!idle) {
     await dev.sh(`printf 'set-mode digital\\n' >> ${shq(cfg.commands)}`).catch(() => {});
     // Twice in a row: the lock changes a moment before the status does.
     for (let seen = 0, end = Date.now() + waitMs; waitMs > 0 && seen < 2;) {
       if (Date.now() > end)
         throw new Error("The goggles are still returning the radio to DJI. Wait a moment and try again, or restart them.");
       await sleep(500);
-      seen = await returned().catch(() => false) ? seen + 1 : 0;
+      const now = await readAnalogStatus(dev).catch(() => null);
+      seen = now && returned(now) ? seen + 1 : 0;
     }
   }
   await rceRun(root, "pkill -x s2_sdr_daemon >/dev/null 2>&1; pkill -x dji_glasses >/dev/null 2>&1; true").catch(() => {});
@@ -324,7 +326,9 @@ export async function installAnalog(dev: AnalogDevice, manifest: AnalogManifest,
     await pushVerified(dev, `${cfg.stateDir}/ui_preload`, new TextEncoder().encode(cfg.uiPreload), 0o644);
     // Start from a script file: a trailing '&' in the log-export client string runs twice on
     // the N3's sh; inside a script the detached launcher runs once.
-    const launchScript = `#!/system/bin/sh\nsetprop dji.glasses_service 1\nsetsid sh ${shq(cfg.stateDir + "/odji_boot.sh")} >/dev/null 2>&1 </dev/null &\n`;
+    const launchScript = `#!/system/bin/sh\n` +
+      `if pidof s2_sdr_daemon >/dev/null || pidof ${shq(avatarConfig.avatar_n3.binary)} >/dev/null; then exit 0; fi\n` +
+      `setprop dji.glasses_service 1\nsetsid sh ${shq(cfg.stateDir + "/odji_boot.sh")} >/dev/null 2>&1 </dev/null &\n`;
     await pushVerified(dev, `${cfg.stateDir}/${cfg.launch}`, new TextEncoder().encode(launchScript), 0o755);
     await shOk(dev, `[ -f ${shq(cfg.config)} ] || printf '%s' ${shq(cfg.defaultConfig)} > ${shq(cfg.config)}`);
     await shOk(dev, `[ -f ${shq(cfg.commands)} ] || : > ${shq(cfg.commands)}`);
@@ -402,8 +406,35 @@ export function tunedChannel(status: AnalogStatus): string | undefined {
   return channels.find(c => c.band === band && c.ch === tuned_ch)?.name;
 }
 
+/** Missing heartbeats cannot establish that the separate Avatar process released the radio. */
+export function n3AvatarBlock({ running, status }: Pick<AnalogState, "running" | "status">) {
+  if (status.die === "Avatar-Recovery-Failed")
+    return "DJI O4 did not recover after Open Avatar. Restart the goggles before using them.";
+  if (status.die === "Sparrow2-Avatar")
+    return running ? "Exit Open Avatar and wait for DJI O4 before changing the receiver."
+      : "Open Avatar stopped responding. Restart the goggles before using them.";
+  return "";
+}
+
+/** Match the menu's idle checks. Only the goggles can confirm a start. */
+export function n3AvatarStatus(state: Pick<AnalogState, "switching" | "running" | "status" | "installState">) {
+  const { running, status, installState } = state;
+  if (state.switching) return "Switching";
+  if (running && status.die === "Sparrow2-Avatar") return "Running";
+  if (n3AvatarBlock(state) || installState === "unknown") return "Unavailable";
+  if (installState !== "installed") return "Included";
+  if (!running) return "Stopped";
+  if (status.avatar_available !== 1) return "Unavailable";
+  return status.die === "Stock-O4-Digital" && status.link === 0 && status.armed === 0 && status.recording === 0
+    ? "Ready" : "Paused";
+}
+
 export function n3VideoStatus({ running, status, switching }: Pick<AnalogState, "running" | "status"> & { switching?: boolean }) {
   if (switching) return { label: "Switching video source…", mode: null, live: false, channel: undefined };
+  if (running && status.die === "Sparrow2-Avatar")
+    return { label: "Open Avatar", mode: "Avatar" as const, live: false, channel: undefined };
+  const block = n3AvatarBlock({ running, status });
+  if (block) return { label: block, mode: null, live: false, channel: undefined };
   // The daemon retains its last channel and decoder counters after returning to DJI.
   if (!running) return { label: "Receiver stopped", mode: null, live: false, channel: undefined };
   if (status.die === "Stock-O4-Digital")
@@ -419,6 +450,8 @@ export function n3VideoStatus({ running, status, switching }: Pick<AnalogState, 
 /** The N3 manual launcher also honors DISABLED. Stop only restores O4 on its own with a live link. */
 export function n3RuntimeBlock(state: Pick<AnalogState, "switching" | "running" | "killSwitch" | "status">) {
   if (state.switching) return "Switching video source. Wait for the goggles to finish.";
+  const block = n3AvatarBlock(state);
+  if (block) return block;
   if (!state.running) return state.killSwitch ? "Enable Start at power-on below to allow manual starts." : "";
   const video = n3VideoStatus(state);
   if (video.mode === "HDZero") return "Stop HDZero before stopping the receiver.";
@@ -453,7 +486,7 @@ function parseStatus(text: string): AnalogStatus {
     const i = line.indexOf("=");
     if (i <= 0) continue;
     const key = line.slice(0, i).trim(), raw = line.slice(i + 1).trim();
-    if (["link", "armed", "signal_db", "temp_c", "frames", "uptime_s", "recording", "fps",
+    if (["link", "armed", "signal_db", "temp_c", "frames", "uptime_s", "recording", "fps", "avatar_available",
       "dec_us", "conc_pct", "dual_fallback", "four_capable", "four_fallback", "four_mask", "four_gaps",
       "rx_mhz", "tuned_band", "tuned_ch"].includes(key)) {
       const n = Number(raw);
@@ -554,13 +587,21 @@ export async function setKillSwitch(dev: AnalogDevice, on: boolean) {
 
 export async function readAnalogStatus(dev: AnalogDevice) {
   const text = (await dev.sh(`cat ${shq(cfg.status)} 2>/dev/null`)).out.trim();
+  const status = parseStatus(text);
   // pidof cannot see the daemon across SELinux domains. Ignore its last status once it stops.
-  // During setup or revert the daemon waits on the RF script longer than its usual heartbeat.
-  const age = await shOk(dev, `if test -d ${shq(cfg.radioLock)} && ! test -f ${shq(cfg.radioLock + "/live")} && ` +
-    `s=$(( $(date +%s) - $(stat -c %Y ${shq(cfg.radioLock)} 2>/dev/null || echo 0) )) && test $s -ge 0 && test $s -le ${switchMaxS}; then echo switching; ` +
+  // Avatar keeps the radio lock and a heartbeat throughout its session, including a failed restore.
+  // A power cut leaves the last status and lock on disk. Ignore them only after a verified change of boot.
+  const avatar = status.die === "Sparrow2-Avatar" || status.die === "Avatar-Recovery-Failed";
+  const check = avatar ?
+    `old=$(cat ${shq(cfg.bootId)} 2>/dev/null) && now=$(cat ${shq(avatarConfig.avatar.boot_id)} 2>/dev/null) && ` +
+    'test "${#old}" = 36 && test "${#now}" = 36 && test "$old" != "$now"' :
+    `test -d ${shq(cfg.radioLock)} && ! test -f ${shq(cfg.radioLock + "/live")} && ` +
+    `s=$(( $(date +%s) - $(stat -c %Y ${shq(cfg.radioLock)} 2>/dev/null || echo 0) )) && test $s -ge 0 && test $s -le ${switchMaxS}`;
+  const age = await shOk(dev, `if ${check}; then echo ${avatar ? "rebooted" : "switching"}; ` +
     `elif test -f ${shq(cfg.status)}; then echo $(( $(date +%s) - $(stat -c %Y ${shq(cfg.status)}) )); fi`);
+  if (age.trim() === "rebooted") return { text: "", status: {} as AnalogStatus, running: false, switching: false };
   const running = !!text && /^\d+$/.test(age.trim()) && Number(age) <= 10;
-  return { text, status: parseStatus(text), running, switching: age.trim() === "switching" };
+  return { text, status, running, switching: age.trim() === "switching" };
 }
 
 export async function appendAnalogCommands(dev: AnalogDevice, lines: string[]) {
@@ -670,16 +711,20 @@ export async function setAnalogSettings(dev: AnalogDevice, changes: Record<strin
     if (firmware !== profile.firmware || abi !== profile.analog.decoder.abi)
       throw new Error("Cannot verify the N3 firmware and CPU for " + (four ? "all four antennas." : "HUD settings."));
   }
-  if (four) {
-    const { status, running, switching } = await readAnalogStatus(dev);
-    if (!running || switching || !canRequestFour(status))
-      throw new Error("All four needs a compatible receiver on the bench. Check the link, recording and temperature.");
+  const state = await readAnalogStatus(dev);
+  const block = n3AvatarBlock(state);
+  if (block) {
+    if (picked.length === 1 && changes.mode === "DJI" && n3VideoStatus(state).mode === "Avatar")
+      return returnToDji(dev);
+    throw new Error(block);
   }
+  const { status, running, switching } = state;
+  if (four && (!running || switching || !canRequestFour(status)))
+    throw new Error("All four needs a compatible receiver on the bench. Check the link, recording and temperature.");
   const file = shq(cfg.config);
   const r = await dev.sh(`cat ${file}`);
   if (r.code !== 0) throw new Error("No receiver settings on the goggles. Install and start the N3 analog receiver first.");
   if (changes.antennas && !four && configValues(r.out).get("antenna") === "9") {
-    const { status, running, switching } = await readAnalogStatus(dev);
     if (switching || (running && status.recording === 1))
       throw new Error("Wait for switching to finish and stop DVR before changing antennas.");
   }
@@ -713,6 +758,10 @@ export async function readAnalogLogs(dev: AnalogDevice, lines = 60) {
 
 export async function startAnalog(dev: AnalogDevice, root: (command: string) => Promise<RootReply>) {
   await checkModel(dev);
+  const state = await readAnalogStatus(dev);
+  const block = n3AvatarBlock(state);
+  if (block) throw new Error(block);
+  if (state.switching || state.running) throw new Error("The N3 receiver is already running or switching video sources.");
   await rceRun(root, `sh ${shq(cfg.stateDir + "/" + cfg.launch)}`, { silentOk: true });
 }
 

@@ -5,11 +5,29 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { compile } from "svelte/compiler";
 import { render } from "svelte/server";
-import { n3VideoStatus } from "#mods/analog/web/n3analog.ts";
+import { n3AvatarStatus, n3VideoStatus } from "#mods/analog/web/n3analog.ts";
 import { reportMs, videoReader } from "#mods/avatar/web/monitor.ts";
 
 const avatar = (time: number) =>
   `pid=12\nstart=427\ndetail=unrelated event\nshort=Video\nvideo=${time} 5839 1080 60 59 46700 32 4 0\n`;
+
+test("N3 shows Open Avatar ready only for a verified idle receiver", () => {
+  const status = { die: "Stock-O4-Digital", avatar_available: 1, armed: 0, link: 0, recording: 0 };
+  const state = { installState: "installed" as const, running: true, switching: false, status };
+  assert.equal(n3AvatarStatus(state), "Ready");
+  assert.equal(n3AvatarStatus({ ...state, installState: "missing" }), "Included");
+  assert.equal(n3AvatarStatus({ ...state, installState: "unknown" }), "Unavailable");
+  assert.equal(n3AvatarStatus({ ...state, running: false }), "Stopped");
+  assert.equal(n3AvatarStatus({ ...state, switching: true }), "Switching");
+  assert.equal(n3AvatarStatus({ ...state, status: { ...status, avatar_available: undefined } }), "Unavailable");
+  for (const change of [{ die: "Sparrow2-HDZero-RX" }, { die: "Sparrow2-Analog-RX" }, { armed: 1 }, { link: 1 },
+    { recording: 1 }, { link: undefined }])
+    assert.equal(n3AvatarStatus({ ...state, status: { ...status, ...change } }), "Paused");
+  const active = { ...state, status: { ...status, die: "Sparrow2-Avatar" } };
+  assert.equal(n3AvatarStatus(active), "Running");
+  assert.equal(n3AvatarStatus({ ...active, running: false }), "Unavailable");
+  assert.equal(n3AvatarStatus({ ...state, status: { ...status, die: "Avatar-Recovery-Failed" } }), "Unavailable");
+});
 
 test("Open Avatar requires a fresh sample after a restart, mode change or signal loss", () => {
   const next = avatar(300);

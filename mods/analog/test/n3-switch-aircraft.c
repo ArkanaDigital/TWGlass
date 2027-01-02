@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The N3's ANALOG and HDZERO rows with a pretended menu library: a stock list of three aircraft. Run in an empty
+// The N3 receiver rows with a pretended menu library: a stock list of three aircraft. Run in an empty
 // directory: the receiver's files are relative here.
 #define SA_DIR         "."
 #define SA_CANVAS_FILE "./canvas"
+#define SA_SHM_FILE    "./shm"
 #define SA_POPUP_FILE  "./popup"
 #include "../n3/analog-n3/mods/mods/switch-aircraft/switch_aircraft.c"
 #include <assert.h>
 
 #define STOCK 3
 static char ds[0x280], stock_tile[STOCK][256];
-static int set_called, set_index, flying;
+static int set_called, set_index, flying, connected = 1, recording = -1;
 static void *posted;
 static char DISMISS, REFUSE;
 
@@ -23,7 +24,8 @@ static void *f_obj(const void *c, long a) { (void)c; (void)a; return calloc(1, 9
 static void *f_copy(void *t) { return memcpy(malloc(256), t, 256); }
 static void f_post(sa_slot_t slot, void *sender) { assert(slot.obj == ds && sender == ds); posted = slot.fn; }
 static void *f_auto(const void *o, const void *c) { (void)o; (void)c; return ds; }
-static int f_yes(void *s) { (void)s; return 1; }
+static int f_connected(void *s) { (void)s; return connected; }
+static int f_recording(void) { return recording; }
 static int f_flying(void *s) { (void)s; return flying; }
 
 static unsigned char raw[32], px[SA_TILE_H][SA_TILE_W][4];
@@ -39,11 +41,14 @@ static void *b_lock(void *b, int frame, uint64_t at, uint64_t size, int rd, int 
 static void b_unlock(void *l) { assert(l); }
 static void b_set(void *value, void *bitmap) { *(void **)((char *)value + 32) = bitmap; }
 
-static void status(const char *die, int hdzero) {
+static void snapshot(const char *die, int hdzero, int avatar, const char *fields) {
     FILE *f = fopen(SA_STATUS_FILE, "w");
     assert(f);
-    fprintf(f, "link=0\narmed=0\n%sdie=%s\nversion=x\n", hdzero ? "hdz_standalone=1\n" : "", die);
+    fprintf(f, "%s%sdie=%s\nversion=x\navatar_available=%d\n", fields, hdzero ? "hdz_standalone=1\n" : "", die, avatar);
     fclose(f);
+}
+static void status(const char *die, int hdzero) {
+    snapshot(die, hdzero, 0, "link=0\narmed=0\nrecording=0\n");
 }
 /* The commands written since the last call */
 static const char *sent(void) {
@@ -66,9 +71,12 @@ static void rows(void) {
     status("Stock-O4-Digital", 1);
     assert(hook_uav_size(NULL) == STOCK + 2);
     assert(hook_uav_at(NULL, 1) == stock_tile[1]);
-    const char *names[] = { "ANALOG", "HDZERO" };
-    const unsigned char *files[] = { sa_analog_picture, sa_hdzero_picture };
-    for (int k = 0; k < 2; k++) {
+    assert(!hook_uav_at(NULL, STOCK + 2));
+    snapshot("Stock-O4-Digital", 1, 1, "link=0\narmed=0\nrecording=0\n");
+    assert(hook_uav_size(NULL) == STOCK + 3);
+    const char *names[] = { "ANALOG", "HDZERO", "OPEN AVATAR" };
+    const unsigned char *files[] = { sa_analog_picture, sa_hdzero_picture, sa_avatar_picture };
+    for (int k = 0; k < 3; k++) {
         assert(!memcmp(files[k], "NC01\310\0\0\0\170\0\0", 12));  /* 200 x 120: what sa_picture() takes for granted */
         memset(px, 0, sizeof px);
         char *t = hook_uav_at(NULL, STOCK + k);
@@ -84,7 +92,61 @@ static void rows(void) {
         }
         assert(seen > 1000);
     }
-    assert(!hook_uav_at(NULL, STOCK + 2));                      /* the stock At() stops the UI from index 13 on */
+    assert(!hook_uav_at(NULL, STOCK + 3));
+}
+
+static void avatar(void) {
+    const char *idle = "link=0\narmed=0\nrecording=0\n";
+    const char *blocked[] = {
+        "link=1\narmed=0\nrecording=0\n", "link=0\narmed=1\nrecording=0\n", "link=0\narmed=0\nrecording=1\n",
+        "link=0\narmed=0\n", "armed=0\nrecording=0\n", "link=0\nrecording=0\n", ""
+    };
+    const int row = STOCK + 2;
+    snapshot("Stock-O4-Digital", 1, 1, idle);
+    press(row); assert(posted == &REFUSE && !*sent());          /* connected, motors off */
+    connected = 0;
+    flying = 1;
+    press(row); assert(posted == &REFUSE && !*sent());          /* motors on despite missing link */
+    flying = 0;
+    g_ew.motors = NULL;
+    press(row); assert(posted == &REFUSE && !*sent());
+    g_ew.motors = f_flying;
+    g_ew.connected = NULL;
+    press(row); assert(posted == &REFUSE && !*sent());
+    g_ew.connected = f_connected;
+    recording = 0;
+    press(row); assert(posted == &REFUSE && !*sent());
+    recording = -1;
+    const char *files[] = { SA_CANVAS_FILE, SA_SHM_FILE, SA_MUSIC_FILE, SA_POPUP_FILE };
+    for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
+        fclose(fopen(files[i], "w"));
+        press(row); assert(posted == &REFUSE && !*sent());
+        unlink(files[i]);
+    }
+    const struct timespec old[2] = {{1, 0}, {1, 0}};
+    assert(!utimensat(AT_FDCWD, SA_STATUS_FILE, old, 0));
+    press(row); assert(posted == &REFUSE && !*sent());
+    for (size_t i = 0; i < sizeof blocked / sizeof *blocked; i++) {
+        snapshot("Stock-O4-Digital", 1, 1, blocked[i]);
+        press(row); assert(posted == &REFUSE && !*sent());
+    }
+    snapshot("Stock-O4-Digital", 1, 10, idle);
+    press(row); assert(posted == &REFUSE && !*sent());
+    snapshot("Sparrow2-HDZero-RX", 1, 1, idle);
+    press(row); assert(posted == &REFUSE && !*sent());
+    for (int hdzero = 0; hdzero <= 1; hdzero++) {
+        const int at = STOCK + 1 + hdzero;
+        snapshot("Stock-O4-Digital", hdzero, 1, idle);
+        assert(hook_uav_size(NULL) == at + 1);
+        const char *t = hook_uav_at(NULL, at);
+        assert(t && !strcmp(*(char **)(t + SA_TILE_TITLE), "OPEN AVATAR"));
+        press(at); assert(!set_called && posted == &DISMISS && !strcmp(sent(), "avatar-start\n"));
+        snapshot("Sparrow2-Avatar", hdzero, 1, idle);
+        assert(hook_get_uav(ds) == at);
+        press(at); assert(posted == &DISMISS && !*sent());
+        press(STOCK); assert(posted == &REFUSE && !*sent());
+        press(1); assert(!set_called && posted == &DISMISS && !strcmp(sent(), "set-mode digital\n"));
+    }
 }
 
 static void selected(void) {
@@ -157,7 +219,8 @@ int main(void) {
     g_ew = (__typeof__(g_ew)){
         .dismiss = &DISMISS, .refuse = &REFUSE, .value_class = ds, .bitmap_class = ds, .new_str = f_str, .share_str = f_share,
         .new_obj = f_obj, .copy_tile = f_copy, .post = f_post, .set_bitmap = b_set, .create_bmp = b_new, .lock_bmp = b_lock,
-        .unlock_bmp = b_unlock, .auto_object = f_auto, .osd = ds, .osd_class = ds, .connected = f_yes, .motors = f_flying,
+        .unlock_bmp = b_unlock, .auto_object = f_auto, .osd = ds, .osd_class = ds, .connected = f_connected,
+        .motors = f_flying, .recording_s = f_recording,
     };
     *(int *)(ds + SA_DS_OFF_CUR_IDX) = 1;
     *(int *)(ds + SA_DS_OFF_LUT_COUNT) = STOCK;
@@ -165,6 +228,7 @@ int main(void) {
     rows();
     selected();
     presses();
+    avatar();
     places();
     return 0;
 }

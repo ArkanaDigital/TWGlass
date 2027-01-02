@@ -8,6 +8,7 @@
   import { targets } from "#core/targets.ts";
   import { sha256Hex } from "#core/bundle.ts";
   import { VERSION } from "#web/site.ts";
+  import avatarConfig from "#mods/avatar/contract.json" with { type: "json" };
   import { startN3HDZero, runN3HDZeroLive, validateHDZeroManifest, type HDZeroManifest } from "#mods/hdzero/web/n3.ts";
   import { device } from "#core/contract.ts";
   import { stockIdentity, enableAdb } from "#core/usb.ts";
@@ -15,7 +16,7 @@
   import { n3Decoder } from "#mods/analog/web/n3install.ts";
   import {
     activeAntenna, allFour, analogSettings, canRequestFour, fourNotice, inspectAnalog, installAnalog, installMode,
-    n3AnalogConfig, n3RuntimeBlock, n3VideoStatus, readAnalogLogs, readAnalogSettings, readAnalogStatus, removeAnalog,
+    n3AnalogConfig, n3AvatarBlock, n3AvatarStatus, n3RuntimeBlock, n3VideoStatus, readAnalogLogs, readAnalogSettings, readAnalogStatus, removeAnalog,
     returnToDji, setAnalogSettings, setKillSwitch, startAnalog, stopAnalog, validateAnalogManifest,
     type AnalogManifest, type AnalogState,
   } from "#mods/analog/web/n3analog.ts";
@@ -55,6 +56,9 @@
   const phase = $derived(lost ? "lost" : analogState?.installed && !analogState.switching ? analogState.running ? "running" : "stopped" : "ready");
   const video = $derived(analogState && n3VideoStatus(analogState));
   const onboard = $derived(analogState?.status.die === "Sparrow2-HDZero-RX" && /^hdz_onboard=1$/m.test(analogState.statusText));
+  const avatarBlock = $derived(analogState && n3AvatarBlock(analogState));
+  const avatarActive = $derived(video?.mode === "Avatar");
+  const receiverBusy = $derived(!!avatarBlock || video?.mode === "HDZero");
   const runtimeBlock = $derived(analogState && n3RuntimeBlock(analogState));
   let controller = $state.raw<Awaited<ReturnType<typeof connectReceiver>>>();
   let reading = $state.raw<Reception>();
@@ -91,7 +95,7 @@
     confirmRemove = captured = false;
     message = "";
     if (next === "logs") void analogAction("logs");
-    if (next === "more" && decoder) void run("probe");
+    if (next === "more" && decoder && !avatarBlock) void run("probe");
   }
 
   function resetAnalog() {
@@ -207,12 +211,13 @@
     const manifest = kind === "install" ? (wantHDZero ? hdManifest : standardManifest) : analogManifest;
     if (!dev || !manifest || !analogState || busy || lost || ended) return;
     if (kind !== "logs" && analogState.switching) return;
-    if (video?.mode === "HDZero" && kind !== "return" && kind !== "logs") return;
+    if (receiverBusy && kind !== "return" && kind !== "logs") return;
+    if (avatarBlock && !avatarActive && kind === "return") return;
     const isHDZero = kind === "hdzero" || kind === "hdzero-live";
     if (kind === "install") {
       if (analogState.installState === "unknown") return;
       if (analogState.installState !== "missing" && !confirm("Replace the N3 receiver with " +
-          (wantHDZero ? "Analog + HDZero" : "Analog only") + " and restart it? Keep the aircraft off.")) return;
+          (wantHDZero ? "Analog + HDZero" : "Analog FPV") + " and restart it? Keep the aircraft off.")) return;
     } else if (isHDZero) {
       const session = kind === "hdzero-live" ? "The goggles will continue receiving after USB disconnects. Exit with Back, then OK twice." : "Keep USB connected until DJI mode returns.";
       if (!hdInstalled || video?.mode !== "DJI" || !confirm("Confirm the aircraft is disarmed and on the bench. HDZero interrupts DJI video and control. " + session + " Start now?")) return;
@@ -270,10 +275,11 @@
         const r = await runN3HDZeroLive(dev, exe);
         message = `HDZero ${r.live ? r.mode : "stopped"} · ${r.published} frames submitted · ${r.gaps} gaps. DJI mode restored on ${r.restoredChannel}.`;
       } else if (kind === "return") {
+        const exitingAvatar = avatarActive;
         await returnToDji(dev);
         await new Promise((r) => setTimeout(r, 800));
         analogState = await inspectAnalog(dev, manifest);
-        message = "DJI O4 requested. The receiver stays running.";
+        message = exitingAvatar ? "" : "DJI O4 requested. The receiver stays running.";
       } else if (kind === "remove") {
         if (!dev.root) throw new Error("The N3 log-export interface is unavailable.");
         if (!confirmRemove) return;
@@ -522,6 +528,7 @@
       {#snippet summary()}
         {#if lost}The goggles stopped responding. Check the USB cable. TWGlass will retry automatically.
         {:else if analogState?.switching}{runtimeBlock}
+        {:else if avatarBlock}{avatarBlock}
         {:else if onboard && /^hdz_tuning=1$/m.test(analogState?.statusText ?? "")}Starting HDZero. Wait for the receiver to finish.
         {:else if onboard && !analogState?.running}Waiting for the HDZero receiver to respond.
         {:else if onboard}HDZero runs on the goggles. Check the picture before disconnecting USB.
@@ -536,7 +543,7 @@
       {#snippet actions()}
         {#if lost}
           <button class="primary" disabled={busy} onclick={() => { disconnect(); void run("manage"); }}><Icon name="plug" size={18} /> Reconnect</button>
-        {:else if phase === "running" && !onboard && video?.mode !== "HDZero"}
+        {:else if phase === "running" && !onboard && !receiverBusy}
           <button disabled={busy || !!runtimeBlock} onclick={() => analogAction("stop")}><Icon name="stop" size={18} /> Stop</button>
         {:else if phase === "stopped"}
           <button class="primary" disabled={busy || !!runtimeBlock} onclick={() => analogAction("start")}><Icon name="play" size={18} /> Start mods</button>
@@ -550,7 +557,7 @@
         <span class="chip"><Icon name="chip" size={15} /> TWGlass {VERSION}</span>
       {/snippet}
       {#if analogState?.installed && !lost}
-        <BootControl checked={bootOn} disabled={busy || analogState.switching || video?.mode === "HDZero"} toggle={() => analogAction("boot")}>
+        <BootControl checked={bootOn} disabled={busy || analogState.switching || receiverBusy} toggle={() => analogAction("boot")}>
           {#snippet summary()}
             {bootOn ? "On. The receiver starts with the goggles." : analogState?.killSwitch ? "Off. The N3 launcher also blocks manual starts." : "Off. The goggles start in DJI mode until you start the mods here."}
           {/snippet}
@@ -570,7 +577,7 @@
             <pre class="log">{logs || (busy ? "Reading logs…" : "No logs yet.")}</pre>
           </div>
         {:else if tab === "more"}
-          {#if sha}
+          {#if sha && !avatarBlock}
             <div class="card">
               {#if decoder}
                 {@render usbDecoder()}
@@ -586,7 +593,7 @@
             <p class="small muted">Build {targets.zv300.incremental} · Boot patch {analogState.gps}</p>
             {@render details()}
           </div>
-          {#if analogState.installed && !analogState.switching && video?.mode !== "HDZero"}
+          {#if analogState.installed && !analogState.switching && !receiverBusy}
             <div class="card danger-zone">
               <h3>Uninstall</h3>
               <p class="muted">Stop the N3 receiver, remove its mods and restore the stock boot hook.</p>
@@ -601,14 +608,54 @@
             </div>
           {/if}
         {:else}
+          {@const unverified = analogState.installState === "unknown"}
+          {#if firmware === targets.zv300.firmware && (avatarBlock || analogManifest.entries.some(e => e.role === "vendor" && e.path === avatarConfig.avatar_n3.binary))}
+            {@const status = n3AvatarStatus(analogState)}
+            {@const ok = avatarActive || status === "Ready"}
+            <div class="card mod">
+              <ModHeader name="Open Avatar" version="N3" alpha summary="Walksnail Avatar · 5.8 GHz · Bench only">
+                <span class="pill" class:ok class:idle={!ok} role="status">{status}</span>
+              </ModHeader>
+              {#if analogState.switching}
+                <p class="small muted">Wait for the goggles to finish switching video sources.</p>
+              {:else if avatarBlock && !avatarActive}
+                <p class="note warn" role="alert">{avatarBlock}</p>
+              {:else if unverified && !avatarActive}
+                <p class="small muted">Reconnect the goggles to verify the receiver files before using Open Avatar.</p>
+              {:else}
+                <p class="note warn">Keep the aircraft off. Open Avatar stops DJI O4 video and control and transmits on 5.8 GHz.</p>
+                {#if avatarActive}
+                  <p class="small muted">Confirm Start on the goggles. Press OK → Bind VTX to pair. Press Up for the quick bar. Hold Back to exit and wait for DJI O4.</p>
+                  {#if analogState.installed}
+                    <div class="row">
+                      <button class="primary" disabled={busy} onclick={() => analogAction("return")}>
+                        <Icon name="stop" size={18} /> Exit Open Avatar
+                      </button>
+                    </div>
+                  {/if}
+                {:else if !analogState.installed}
+                  <p class="small muted">{analogState.installState === "different" ? "Update" : "Install"} the receiver under <strong>Analog FPV</strong> below. Both packages include Open Avatar. It starts only when you confirm on the goggles.</p>
+                {:else if !analogState.running}
+                  <p class="small muted">Start the mods above to use Open Avatar on the goggles.</p>
+                {:else if status === "Unavailable"}
+                  <p class="small muted">The receiver does not report Open Avatar support. Restart the goggles and reconnect.</p>
+                {:else if status === "Paused"}
+                  <p class="small muted">Return to DJI O4, turn off the aircraft and stop recording before opening Open Avatar.</p>
+                {:else}
+                  <p class="small muted">On the goggles, open <strong>Left → Mods → Open Avatar</strong> or <strong>Switch Aircraft → OPEN AVATAR</strong>. The prompt defaults to Cancel. Confirm to start.</p>
+                {/if}
+              {/if}
+            </div>
+          {/if}
           {#if hdManifest}
-            {@const unverified = analogState.installState === "unknown"}
             <div class="card mod">
               <ModHeader name="HDZero FPV" version="Beta" summary="N3 · 17 channels · CPU · 540p60 Narrow">
                 <span class="pill" class:ok={hdInstalled} class:idle={!hdInstalled}>{unverified ? "Unavailable" : hdInstalled ? "Installed" : analogState.previousHDZero ? "Update available" : "Optional"}</span>
               </ModHeader>
               {#if unverified}
                 <p class="small muted">TWGlass couldn't verify the receiver shared with Analog FPV. Reconnect the goggles to check again.</p>
+              {:else if avatarBlock}
+                <p class="small muted">HDZero controls are paused until DJI O4 returns.</p>
               {:else if analogState.switching}
                 <p class="small muted" role="status">HDZero controls are paused while the goggles switch video sources.</p>
               {:else}
@@ -628,7 +675,7 @@
                   <p class="small muted">To exit from the goggles, tap Back, then press OK twice.</p>
                 {:else if analogState.installed && wantHDZero !== hdInstalled}
                   <button class="primary" disabled={busy || analogState.switching || video?.mode === "Analog"} onclick={() => analogAction("install")}>
-                    {wantHDZero ? "Add HDZero" : "Keep Analog only"}
+                    {wantHDZero ? "Add HDZero" : "Remove HDZero"}
                   </button>
                 {:else if hdInstalled}
                   <div class="row">
@@ -650,13 +697,15 @@
             <ModHeader name="Analog FPV" version={analogManifest.version} summary="Tune the receiver and adjust the picture in the goggles.">
               {#if saved && analogState.running}
                 <span class="pill ok" role="status"><Icon name="check" size={14} /> Saved</span>
-              {:else if onboard || video?.mode === "HDZero"}
+              {:else if onboard || receiverBusy}
                 <span class="pill idle">{analogState.switching ? "Switching" : "Paused"}</span>
               {:else if analogState.installed}
                 <span class="pill" class:ok={analogState.running} class:idle={!analogState.running}>{analogState.switching ? "Switching" : analogState.running ? "Auto-saves" : "Stopped"}</span>
               {/if}
             </ModHeader>
-            {#if onboard || video?.mode === "HDZero"}
+            {#if avatarBlock}
+              <p class="small muted">Analog controls are paused until DJI O4 returns.</p>
+            {:else if onboard || video?.mode === "HDZero"}
               <p class="small muted">{analogState.switching ? "Analog controls are paused during the switch." : "Stop HDZero to use Analog FPV."}</p>
             {:else if analogState.installed && video}
               {@const status = analogState.status}
@@ -765,7 +814,7 @@
   <ol class="how">
     <li>Switch the goggles on and connect a USB data cable.</li>
     <li>Check build {targets.zv300.incremental} and authorize USB debugging.</li>
-    <li>Choose <strong>Connect</strong> for Analog FPV and optional standalone HDZero video.</li>
+    <li>Choose <strong>Connect</strong> for Analog FPV, Open Avatar (alpha) and optional HDZero video.</li>
   </ol>
   <button class="primary big" disabled={busy} onclick={() => run("manage")}><Icon name="plug" /> {busy ? "Connecting…" : "Connect"}</button>
   {@render feedback()}

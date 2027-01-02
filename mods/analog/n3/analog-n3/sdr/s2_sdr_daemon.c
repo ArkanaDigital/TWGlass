@@ -11,7 +11,7 @@
  *   - /data/local/tmp/odji/scan-results.txt (per-channel live RF RSSI/peak table)
  *   - /data/local/tmp/odji/sdr-canvas.bin (640x360 ARGB live RF spectrum + waterfall + scanner + FM scope)
  *
- * Strictly receive-only on own hardware. Instant <100 ms DIGITAL <-> ANALOG switching
+ * Analog and HDZero are receive-only. Open Avatar runs separately and transmits after confirmation. Instant <100 ms DIGITAL <-> ANALOG switching
  * without rebooting Sparrow2 (toggles L1C BW 20/10 MHz + scan slots).
  *
  * Build:
@@ -32,6 +32,10 @@ typedef long long          s64;
 typedef unsigned long      size_t;
 #define NULL ((void *)0)
 
+#ifdef N3_AVATAR
+#include "tg_avatar_contract.h"
+static int g_avatar; /* 1 while the session owns the radio, -1 if DJI recovery failed */
+#endif
 #ifdef N3_FOUR
 #include "n3_four.h"
 #endif
@@ -1755,7 +1759,7 @@ static void four_fall_back(const char *why)
 
 static void write_analog_status_now(int link, s32 signal_db, u32 frames, u32 uptime_s)
 {
-    char buf[1024], *p = buf;
+    char buf[1536], *p = buf;
     s32 tc = read_soc_temp_c();
     int rf_hk = __atomic_load_n(&g_rf_hooked, __ATOMIC_RELAXED);
     p = buf_str(p, "link=");      p = buf_u64(p, (u64)(link ? 1 : 0)); p = buf_str(p, "\n");
@@ -1783,6 +1787,11 @@ static void write_analog_status_now(int link, s32 signal_db, u32 frames, u32 upt
         if (__atomic_load_n(&g_hdz_searching, __ATOMIC_RELAXED)) p = buf_str(p, "hdz_search=1\n");
         p = buf_str(p, "hdz_mhz="); p = buf_u64(p, __atomic_load_n(&g_hdz_mhz, __ATOMIC_RELAXED)); p = buf_str(p, "\n");
     }
+#endif
+#ifdef N3_AVATAR
+    const int avatar = __atomic_load_n(&g_avatar, __ATOMIC_ACQUIRE);
+    if (avatar >= 0) p = buf_str(p, "avatar_available=1\n");
+    if (avatar) die = avatar > 0 ? "Sparrow2-Avatar\n" : "Avatar-Recovery-Failed\n";
 #endif
     p = buf_str(p, "die=");       p = buf_str(p, die);
     p = buf_str(p, "air_model=Sparrow2-Internal-SDR\n");
@@ -5189,6 +5198,10 @@ static void four_publish(u32 mhz, u32 band, u32 ch, int wide)
 }
 #endif
 
+#ifdef N3_AVATAR
+#include "s2_avatar.h"
+#endif
+
 int c_main(int argc, char **argv)
 {
     /* DJI's kernel asks the busiest real-time thread of an overloaded core for a stack dump with signal 37. Its own
@@ -5381,6 +5394,13 @@ int c_main(int argc, char **argv)
                              starts_with(line, "set-vmode ") || starts_with(line, "set-rxbw ") ||
                              starts_with(line, "set-cp ") || starts_with(line, "set-mode analog")))
                             goto next_command;
+#endif
+#ifdef N3_AVATAR
+                        if (g_avatar < 0) goto next_command;
+                        if (streq(line, "avatar-start")) {
+                            if (!cur_mode && fd < 0 && line == cbuf && saved && !nl[1])
+                                avatar_session(&cmd_cur, t_start, frames);
+                        } else
 #endif
 #ifdef N3_HDZERO_IQP
                         if (streq(line, "hdzero-live") || streq(line, "hdzero-continuous") || streq(line, "hdzero-start")) {

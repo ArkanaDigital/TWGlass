@@ -56,6 +56,8 @@
 
 #define AM_DIR          "/data/local/tmp/odji"
 #define AM_FLAG_ON      AM_DIR "/analog-on"
+#define AM_MUSIC_ON     AM_DIR "/music-on"  /* the full-screen viewer owns the buttons */
+#define AM_RF_POPUP     "/tmp/odji-rf-popup.txt"
 #define AM_FLAG_TOUCH   AM_DIR "/analog-touch"
 #define AM_CONF_FILE    AM_DIR "/analog.conf"
 #define AM_CMD_FILE     AM_DIR "/analog.cmd"
@@ -196,7 +198,7 @@ typedef struct {
 typedef struct {
     int  link, armed, signal_db, temp_c, frames, uptime_s;
     int  recording, scan_ready, four_capable, four_fallback;
-    int  hdz_standalone;
+    int  hdz_standalone, avatar_available;
     int  dji_recording;        /* DJI's recorder runs over our picture (input-guard) */
     int  hdz_mhz, hdz_search;  /* the HDZero session's channel, and whether it is looking for a camera */
     char die[32];
@@ -241,7 +243,8 @@ enum {
     AM_RES_START_HDZERO=9, /* ask the installed receiver to start on its last channel */
     AM_RES_HDZERO     = 10, /* pass ui->action to the running HDZero receiver */
     AM_RES_MUSIC      = 11, /* open one of the Music program's screens */
-    AM_RES_SCREENCAST = 12  /* start or stop the Screen Cast bridge */
+    AM_RES_SCREENCAST = 12, /* start or stop the Screen Cast bridge */
+    AM_RES_START_AVATAR = 13 /* open the receiver's bench confirmation */
 };
 
 typedef struct {
@@ -1004,9 +1007,9 @@ void am_status_parse(const char *text, am_status_t *st)
     /* An incomplete snapshot must not turn missing fields into idle zeros. */
     n.scan_ready = am_status_flag(text, "armed", '0') && am_status_flag(text, "recording", '0') &&
                    (am_status_flag(text, "link", '0') || am_status_flag(text, "link", '1'));
-    n.hdz_standalone = am_status_flag(text, "hdz_standalone", '1') &&
-                       am_status_flag(text, "link", '0') && am_status_flag(text, "armed", '0') &&
-                       am_status_flag(text, "recording", '0');
+    const int idle = n.scan_ready && am_status_flag(text, "link", '0');
+    n.hdz_standalone = idle && am_status_flag(text, "hdz_standalone", '1');
+    n.avatar_available = idle && am_status_flag(text, "avatar_available", '1');
     am_get_str(text, "die", n.die, sizeof n.die);
     if (!strcmp(n.ant_active, "FOUR")) {
         char mask[8];
@@ -1078,7 +1081,7 @@ enum {
     R_CLEAN_LOGS, R_STATS, R_DIAG, R_SD_SAFE_INFO, R_ABOUT, R_QUICK, R_SIGNAL, R_FPS, R_TEMP,
     R_BANDWIDTH, R_PRESET, R_CLICK, R_HOLD, R_TEMPORAL,
     R_OPEN_ANALOG, R_OPEN_HUD, R_OPEN_AUDIO, R_OPEN_DISPLAY, R_OPEN_WARNINGS, R_START_HDZERO,
-    R_MUSIC_PLAYER, R_MUSIC_SONGS, R_MUSIC_FILMS, R_SCREENCAST
+    R_MUSIC_PLAYER, R_MUSIC_SONGS, R_MUSIC_FILMS, R_SCREENCAST, R_START_AVATAR
 };
 
 /* Row kinds:
@@ -1111,6 +1114,8 @@ static const char *const AM_CAT_NAMES[AM_CAT_COUNT] = {
 static const char *const AM_PRESETS[] = { "Custom", "Auto", "Sharp", "Rescue" };
 static const char *const AM_CLICKS[] = { "Auto", "Single samples", "Median 3", "Median 5" };
 
+#define AM_MOD_ROWS R_OPEN_ANALOG, R_OPEN_HUD, R_OPEN_AUDIO, R_OPEN_DISPLAY, R_OPEN_WARNINGS, \
+                    R_MUSIC_PLAYER, R_MUSIC_SONGS, R_MUSIC_FILMS, R_SCREENCAST
 static const int AM_CAT_ROWS[AM_CAT_COUNT][25] = {
     { R_QUICK, R_BANDWIDTH, R_ANTENNA, R_ASPECT, R_PRESET, R_HUD_SIDE,
       R_HUD_SIZE, R_CLICK, R_HOLD, R_TEMPORAL, R_VIDEO_MODE, R_SAT, R_DEINTERLACE,
@@ -1120,8 +1125,7 @@ static const int AM_CAT_ROWS[AM_CAT_COUNT][25] = {
     { R_THEME, R_NIGHT_STOCK, R_MENU_SIDE, R_HOME_BG, R_IDLE_BG, R_BRIGHT, -1 },
     { R_DJI_WARNS, R_HIDE_CAL, -1 },
     { R_QUICK, R_SIGNAL, R_FPS, R_TEMP, R_DVR_REC, R_MODE, -1 },
-    { R_OPEN_ANALOG, R_OPEN_HUD, R_OPEN_AUDIO, R_OPEN_DISPLAY, R_OPEN_WARNINGS,
-      R_MUSIC_PLAYER, R_MUSIC_SONGS, R_MUSIC_FILMS, R_SCREENCAST, R_START_HDZERO, -1 },
+    { AM_MOD_ROWS, R_START_HDZERO, R_START_AVATAR, -1 },
     { R_STATS, R_DIAG, R_CLEAN_LOGS, -1 },
     { R_STARTUP, R_MENU_SIDE, R_THEME, R_SD_SAFE_INFO, R_ABOUT, -1 }
 };
@@ -1149,16 +1153,29 @@ static const int *am_cat_rows(int cat, int *count)
     return rows;
 }
 
+static int am_digital_idle(const am_settings_t *s, const am_status_t *st)
+{
+    return !s->mode && !st->armed && !st->recording && !st->link && !strcmp(st->die, "Stock-O4-Digital");
+}
+
 static int am_can_start_hdzero(const am_settings_t *s, const am_status_t *st)
 {
-    return !s->mode && st->hdz_standalone && !st->armed && !st->recording && !st->link &&
-           !strcmp(st->die, "Stock-O4-Digital");
+    return st->hdz_standalone && am_digital_idle(s, st);
+}
+
+static int am_can_start_avatar(const am_settings_t *s, const am_status_t *st)
+{
+    return st->avatar_available && !st->dji_recording && am_digital_idle(s, st);
 }
 
 static const int *am_visible_rows(int cat, const am_settings_t *s, const am_status_t *st, int *count)
 {
     const int *rows = am_cat_rows(cat, count);
-    if (cat == AM_CAT_MODS && !am_can_start_hdzero(s, st)) --*count;
+    if (cat == AM_CAT_MODS) {
+        static const int without_hdzero[] = { AM_MOD_ROWS, R_START_AVATAR, -1 };
+        if (!am_can_start_avatar(s, st)) --*count;
+        if (!am_can_start_hdzero(s, st)) { --*count; return without_hdzero; }
+    }
     return rows;
 }
 
@@ -1181,6 +1198,7 @@ static am_row_meta_t am_row_meta(int id, const am_settings_t *s, const am_status
     case R_OPEN_ANALOG: case R_OPEN_HUD: case R_OPEN_AUDIO: case R_OPEN_DISPLAY: case R_OPEN_WARNINGS:
         return (am_row_meta_t){ AM_CAT_NAMES[id - R_OPEN_ANALOG], AM_RK_ACTION, 0 };
     case R_START_HDZERO:  return (am_row_meta_t){ "HDZero FPV", AM_RK_ACTION, 0 };
+    case R_START_AVATAR:  return (am_row_meta_t){ "Open Avatar", AM_RK_ACTION, 0 };
     case R_MUSIC_PLAYER:  return (am_row_meta_t){ "Music", AM_RK_ACTION, 0 };
     case R_MUSIC_SONGS:   return (am_row_meta_t){ "Songs", AM_RK_ACTION, 0 };
     case R_MUSIC_FILMS:   return (am_row_meta_t){ "Movies", AM_RK_ACTION, 0 };
@@ -2321,14 +2339,15 @@ static int am_draw_rows(uint32_t *fb, int stride, const am_theme_t *t, const am_
             int cast = id == R_SCREENCAST;
             int textw = sub.w - (cast ? 190 : 115);
             am_label(fb,stride,left,cy-17,m.label,3,label,textw);
-            const char *hint = id == R_START_HDZERO && ui->confirm_until ?
+            const char *hint = id == R_START_AVATAR ? "Walksnail  ·  Bench only  ·  Stops O4" :
+                               id == R_START_HDZERO && ui->confirm_until ?
                                "DJI video and control will stop" : subtitle[i];
             am_label(fb,stride,left,cy+19,hint,2,solid ? data : t->quiet,textw);
             if (cast) {
                 int on = am_row_toggle_state(id, s);
                 am_round_blend_rect(fb, stride, right-72, cy-20, 72, 40, 20, on ? 0xff16c7ae : 0xff435065, 255);
                 am_round_blend_rect(fb, stride, right-(on ? 36 : 68), cy-16, 32, 32, 16, 0xffffffff, 255);
-            } else if (id != R_START_HDZERO) {
+            } else if (id != R_START_HDZERO && id != R_START_AVATAR) {
                 am_center(fb,stride,right-8,cy,s->menu_side ? "‹" : "›",3,label);
             }
             continue;
@@ -2770,6 +2789,11 @@ static int am_hdzero(const am_status_t *st)
     return !strcmp(st->die, "Sparrow2-HDZero-RX");
 }
 
+static int am_avatar(const am_status_t *st)
+{
+    return !strcmp(st->die, "Sparrow2-Avatar");
+}
+
 static void am_hdzero_select(am_ui_t *ui, int mhz)
 {
     for (int b = 0; b < 11; b++)
@@ -2958,7 +2982,7 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
         ui->confirm_until = 0;
         ui->toast[0] = 0;
     }
-    if (ui->hdzero != am_hdzero(st)) return AM_RES_CLOSE;
+    if (ui->hdzero != am_hdzero(st) || am_avatar(st)) return AM_RES_CLOSE;
     if (!ui->stats && !ui->channel_panel && !ui->quick &&
         (key == TG_KEY_LEFT_CODE || key == TG_KEY_RIGHT_CODE)) {
         int inward = key == (s->menu_side ? TG_KEY_LEFT_CODE : TG_KEY_RIGHT_CODE);
@@ -2980,7 +3004,7 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
                 key = key == TG_KEY_RIGHT_CODE ? TG_KEY_DOWN_CODE : TG_KEY_UP_CODE;
             } else if (kind != AM_RK_SLIDER && !(am_inline_choice(row) && kind == AM_RK_CHOICE)) {
                 if (!inward) key = TG_KEY_BACK_CODE;
-                else if (row == R_START_HDZERO) return AM_RES_NONE;
+                else if (row == R_START_HDZERO || row == R_START_AVATAR) return AM_RES_NONE;
                 else if (ui->cat == AM_CAT_MODS || kind == AM_RK_CHOICE || row == R_QUICK || row == R_CH_GRID || row == R_STATS)
                     key = TG_KEY_OK_CODE;
                 else return AM_RES_NONE;
@@ -3119,6 +3143,8 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
 
     int count = 0;
     const int *rows = am_visible_rows(ui->cat, s, st, &count);
+    /* A disappearing receiver row must not turn an OK press into a different action. */
+    if (ui->cat == AM_CAT_MODS && ui->sub_row[ui->cat] >= count && key == TG_KEY_OK_CODE) return AM_RES_CLOSE;
     int sel = am_clampi(ui->sub_row[ui->cat], 0, count - 1);
     int id = quick_id >= 0 ? quick_id : rows[sel];
 
@@ -3216,6 +3242,8 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
                 return AM_RES_NONE;
             case R_START_HDZERO:
                 return am_confirm(ui, id, now_ms) ? AM_RES_START_HDZERO : AM_RES_NONE;
+            case R_START_AVATAR:
+                return AM_RES_START_AVATAR;
             case R_MUSIC_PLAYER:
                 snprintf(ui->action, sizeof ui->action, "show");
                 return AM_RES_MUSIC;
@@ -3486,6 +3514,7 @@ static int am_live_analog_active(void);
  * menu flag under the same lock so the worker cannot open the wrong page. */
 ODJI_MOD_API_EXPORT void odji_analog_menu_open(int key)
 {
+    if (!access(AM_MUSIC_ON, F_OK)) return;
     /* HDZero can be waiting for signal with no video surface yet. Leave
      * ordinary Back presses on DJI's home screen alone. */
     if (key == TG_KEY_BACK_CODE && !am_live_analog_active()) {
@@ -3961,11 +3990,11 @@ static void am_handle_result(int r)
 {
     /* A web start/stop can race the one-second status refresh. Never send
      * a command or persist a channel from the previous receiver. */
-    if (r == AM_RES_START_HDZERO || r == AM_RES_EXIT_HDZERO || r == AM_RES_HDZERO ||
+    if (r == AM_RES_START_AVATAR || r == AM_RES_START_HDZERO || r == AM_RES_EXIT_HDZERO || r == AM_RES_HDZERO ||
         r == AM_RES_APPLY || r == AM_RES_APPLY_CLOSE) {
         am_status_t st = {0};
         am_read_status(&st);
-        if (g_ui.hdzero != am_hdzero(&st) ||
+        if (g_ui.hdzero != am_hdzero(&st) || am_avatar(&st) ||
             (!strcmp(g_ui.action, "set-antenna 9") && (!st.four_capable || !am_can_scan(&st, g_set.mode))) ||
             (!strncmp(g_ui.action, "find-start ", 11) && (!am_can_scan(&st, 0) || am_live_analog_active())) ||
             (!strncmp(g_ui.action, "spectrum ", 9) && (!am_can_scan(&st, 1) || !am_live_analog_active()))) {
@@ -3974,6 +4003,9 @@ static void am_handle_result(int r)
         }
         if (r == AM_RES_START_HDZERO && am_can_start_hdzero(&g_set, &st) && !am_live_analog_active())
             am_append_cmd("hdzero-start");
+        if (r == AM_RES_START_AVATAR && am_can_start_avatar(&g_set, &st) && !am_live_analog_active() &&
+            access(AM_MUSIC_ON, F_OK) && access(AM_RF_POPUP, F_OK))
+            am_append_cmd("avatar-start");
         if (r == AM_RES_EXIT_HDZERO && !st.armed) am_append_cmd("set-mode digital");
         if (r == AM_RES_HDZERO && !st.armed) am_append_cmd("%s", g_ui.action);
         g_last_status = am_now_ms();   /* leave the receiver the time to report it */
@@ -4005,7 +4037,7 @@ static void am_handle_result(int r)
         g_last_status = am_now_ms(); /* let the bridge acquire/leave its lock before the next probe */
         return;
     }
-    if (r == AM_RES_CLOSE || r == AM_RES_EXIT_HDZERO || r == AM_RES_START_HDZERO) {
+    if (r == AM_RES_CLOSE || r == AM_RES_EXIT_HDZERO || r == AM_RES_START_HDZERO || r == AM_RES_START_AVATAR) {
         unlink(AM_FLAG_ON);
         am_log("back -> close");
     } else if (r == AM_RES_THEME_PREV) {
@@ -4272,6 +4304,7 @@ static void *am_worker(void *arg)
                 g_sound_preview = (int (*)(int, int, int))dlsym(RTLD_DEFAULT, "odji_sounds_preview");
         }
         int on = access(AM_FLAG_ON, F_OK) == 0;
+        if (on && !access(AM_MUSIC_ON, F_OK)) { unlink(AM_FLAG_ON); on = 0; }
         if (!on) g_on = 0;
         if (on && !was_on) {
             pthread_mutex_lock(&g_state_mtx);
@@ -4282,7 +4315,7 @@ static void *am_worker(void *arg)
             int live_analog = am_live_analog_active();
             g_set.mode = live_analog ? 1 : 0;
             /* Adopt the channel the daemon streams (Search / auto-lock) so the next Apply keeps it */
-            if (!am_hdzero(&g_st) && am_adopt_channel(&g_set, &g_st)) am_write_conf();
+            if (!am_hdzero(&g_st) && !am_avatar(&g_st) && am_adopt_channel(&g_set, &g_st)) am_write_conf();
             am_scan_themes();
             am_scan_backgrounds();
             am_load_theme(g_set.theme_idx);
@@ -4310,6 +4343,7 @@ static void *am_worker(void *arg)
             int next_cast = am_screencast_running();
             pthread_mutex_lock(&g_state_mtx);
             if (am_can_start_hdzero(&g_set, &next_st) != am_can_start_hdzero(&g_set, &g_st) ||
+                am_can_start_avatar(&g_set, &next_st) != am_can_start_avatar(&g_set, &g_st) ||
                 next_st.link != g_st.link || next_st.armed != g_st.armed ||
                 next_st.four_capable != g_st.four_capable || next_st.four_fallback != g_st.four_fallback ||
                 next_st.dual_fallback != g_st.dual_fallback || strcmp(next_st.ant_active, g_st.ant_active) ||
@@ -4339,7 +4373,7 @@ static void *am_worker(void *arg)
                 g_menu_rev++;
             }
             /* The newly tuned channel can arrive after the first video frame. */
-            if (g_ui.hdzero != am_hdzero(&next_st) ||
+            if (g_ui.hdzero != am_hdzero(&next_st) || am_avatar(&next_st) ||
                 (g_ui.confirm_until && g_ui.confirm_id == R_START_HDZERO && !am_can_start_hdzero(&g_set, &next_st))) {
                 unlink(AM_FLAG_ON);
                 on = g_on = 0;
@@ -4412,7 +4446,7 @@ static void *am_worker(void *arg)
                     pthread_mutex_unlock(&g_state_mtx);
                     am_handle_result(r);
                     if (r == AM_RES_CLOSE || r == AM_RES_APPLY_CLOSE || r == AM_RES_MUSIC ||
-                        r == AM_RES_EXIT_HDZERO || r == AM_RES_START_HDZERO) {
+                        r == AM_RES_EXIT_HDZERO || r == AM_RES_START_HDZERO || r == AM_RES_START_AVATAR) {
                         on = g_on = 0;
                         break;
                     }

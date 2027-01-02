@@ -9,9 +9,10 @@ import { sha256Hex } from "#core/bundle.ts";
 import { device } from "#core/contract.ts";
 import type { RootReply } from "#core/blackbox.ts";
 import { targets } from "#core/targets.ts";
+import avatarConfig from "#mods/avatar/contract.json" with { type: "json" };
 import {
   activeAntenna, allFour, currentAnalogSettings, n3RuntimeBlock, n3VideoStatus, tunedChannel, appendAnalogCommands, inspectAnalog, installAnalog, installMode, n3AnalogConfig as cfg, readAnalogSettings, readAnalogStatus, removeAnalog,
-  returnToDji, setAnalogSettings, setKillSwitch, stopAnalog, tuneAnalog, validateAnalogManifest, type AnalogEntry, type AnalogManifest,
+  returnToDji, setAnalogSettings, setKillSwitch, startAnalog, stopAnalog, tuneAnalog, validateAnalogManifest, type AnalogEntry, type AnalogManifest,
 } from "../web/n3analog.ts";
 import { md5Hex, patchGpsDefaultSoWith } from "../web/n3gps.ts";
 import { cameraChanges, cameraPicture, cameraProfilesKey, parseCameraProfiles, saveCameraProfiles } from "../web/n3profiles.ts";
@@ -48,6 +49,103 @@ test("N3 hides stale video after Stop and return to DJI, but keeps the channel o
   assert.equal(stopped.live, false);
   assert.equal(stopped.channel, undefined);
   assert.equal(stopped.mode, null);
+});
+
+test("N3 Open Avatar blocks receiver changes until the goggles restore DJI O4", async t => {
+  const dev = makeFake();
+  t.after(() => rmSync(dev.dir, { recursive: true, force: true }));
+  const file = join(dev.dir, cfg.status.slice(1)), commands = join(dev.dir, cfg.commands.slice(1));
+  const lock = join(dev.dir, cfg.radioLock.slice(1));
+  mkdirSync(lock, { recursive: true });
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(commands, "");
+  const report = (die: string) => writeFileSync(file, `die=${die}\nversion=9.2.0\navatar_available=1\nlink=1\ntuned_band=0\ntuned_ch=1\n`);
+  const read = async () => ({ ...await readAnalogStatus(dev), killSwitch: false });
+  const root = async () => assert.fail("must leave receiver processes alone");
+  const gate = { stock: md5Hex(await dev.pull(cfg.gps)), patched: "unused" };
+  const blocked = async (why: RegExp) => {
+    assert.match(n3RuntimeBlock(await read()), why);
+    await assert.rejects(startAnalog(dev, root), why);
+    await assert.rejects(setAnalogSettings(dev, { channel: "A1" }), why);
+    await assert.rejects(setAnalogSettings(dev, { mode: "DJI", bandwidth: "10 MHz" }), why);
+    await assert.rejects(stopAnalog(dev, root, 0), why);
+    await assert.rejects(installAnalog(dev, testManifest(), {
+      mode: "ram", root, stopWaitMs: 0, fetchBytes: async () => assert.fail("must not start an upload"),
+    }), why);
+    await assert.rejects(removeAnalog(dev, testManifest(), { root, gate, settleMs: 0 }), why);
+    assert.deepEqual(dev.pushes, []);
+  };
+  report("Sparrow2-Avatar");
+  const receiver = await read();
+  assert.equal(receiver.status.avatar_available, 1);
+  assert.deepEqual(n3VideoStatus(receiver), { mode: "Avatar", label: "Open Avatar", live: false, channel: undefined });
+  await blocked(/Exit Open Avatar/);
+  assert.equal(readFileSync(commands, "utf8"), "");
+  await setAnalogSettings(dev, { mode: "DJI" });
+  const old = Date.now() / 1000 - 60;
+  utimesSync(file, old, old);
+  assert.equal(n3VideoStatus(await read()).mode, null);
+  await blocked(/Restart the goggles/);
+  report("Avatar-Recovery-Failed");
+  assert.match(n3VideoStatus(await read()).label, /Restart the goggles/);
+  await assert.rejects(setAnalogSettings(dev, { mode: "DJI" }), /Restart the goggles/);
+  await blocked(/Restart the goggles/);
+  assert.equal(readFileSync(commands, "utf8"), "set-mode digital\n");
+  rmSync(lock, { recursive: true });
+  report("Stock-O4-Digital");
+  assert.equal(n3RuntimeBlock(await read()), "");
+});
+
+test("N3 manual start requires a new boot to discard old Avatar recovery state", async t => {
+  const dev = makeFake();
+  t.after(() => rmSync(dev.dir, { recursive: true, force: true }));
+  const file = join(dev.dir, cfg.status.slice(1)), marker = join(dev.dir, cfg.bootId.slice(1));
+  const kernel = join(dev.dir, avatarConfig.avatar.boot_id.slice(1));
+  const first = "00000000-0000-0000-0000-000000000001\n", next = first.replace("1", "2");
+  mkdirSync(join(kernel, ".."), { recursive: true });
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(kernel, first);
+  writeFileSync(file, "die=Avatar-Recovery-Failed\nversion=9.2.0\n");
+  let launches = 0;
+  const start = () => startAnalog(dev, async () => { launches++; return "ran"; });
+  for (const saved of ["", "damaged", first]) {
+    writeFileSync(marker, saved);
+    await assert.rejects(start(), /Restart the goggles/);
+  }
+  assert.equal(launches, 0);
+  writeFileSync(kernel, next);
+  assert.equal(n3RuntimeBlock({ ...await readAnalogStatus(dev), killSwitch: false }), "");
+  await start();
+  assert.equal(launches, 1);
+});
+
+test("N3 launcher leaves the active session alone and cleans up after a power cycle", t => {
+  const dev = makeFake();
+  t.after(() => rmSync(dev.dir, { recursive: true, force: true }));
+  const boot = readFileSync(new URL("../n3/analog-n3/n3boot/odji_boot.sh", import.meta.url), "utf8");
+  const end = boot.indexOf("# Wait for the stock UI");
+  assert.ok(end > 0);
+  const init = boot.slice(0, end).replaceAll("/data/local/tmp", "./data").replaceAll("/proc/", "./proc/").replaceAll("/sys/devices", "./sys/devices");
+  const run = (live: string) => {
+    const script = 'pidof() { test "$1" = "$LIVE"; }\n' + init + '\nexit 0';
+    const result = spawnSync("sh", ["-c", script], { cwd: dev.dir, env: { PATH: "/bin:/usr/bin", LIVE: live } });
+    assert.equal(result.status, 0, result.stderr.toString());
+  };
+  const state = join(dev.dir, "data/odji"), lock = join(dev.dir, "data/o/rf-switch.lock");
+  const kernel = join(dev.dir, avatarConfig.avatar.boot_id.slice(1));
+  for (const dir of [state, lock, join(kernel, "..")]) mkdirSync(dir, { recursive: true });
+  writeFileSync(kernel, "new boot\n");
+  writeFileSync(join(state, "analog.cmd"), "pending");
+  writeFileSync(join(state, "analog.status"), "die=Avatar-Recovery-Failed\n");
+  for (const process of ["s2_sdr_daemon", avatarConfig.avatar_n3.binary]) {
+    run(process);
+    assert.equal(readFileSync(join(state, "analog.cmd"), "utf8"), "pending");
+    assert.ok(existsSync(lock) && existsSync(join(state, "analog.status")));
+  }
+  run("");
+  assert.equal(readFileSync(join(state, "analog.cmd"), "utf8"), "");
+  assert.equal(readFileSync(join(state, ".boot_id"), "utf8"), "new boot\n");
+  assert.ok(!existsSync(lock) && !existsSync(join(state, "analog.status")));
 });
 
 test("N3 analog bundle validation rejects another target, firmware or unsafe paths", () => {
@@ -164,7 +262,8 @@ test("N3 Analog opens /data/local/tmp where Android's label shuts the ADB shell 
     mode: "ram", launch: false, root: fake.root, stopWaitMs: 0, fetchBytes: async e => fake.bundle[e.path],
   });
   assert.equal(relabels(), 1);
-  assert.equal(existsSync(join(fake.dir, cfg.stateDir.slice(1), cfg.launch)), true);
+  const launcher = readFileSync(join(fake.dir, cfg.stateDir.slice(1), cfg.launch), "utf8");
+  assert.match(launcher, /pidof s2_sdr_daemon.*pidof 'tw-avatar'.*exit 0; fi\nsetprop dji.glasses_service 1\nsetsid sh /);
   assert.ok(fake.rootCommands.every(c => new TextEncoder().encode(`foo;${c}`).length <= 254));
 
   // relabelled again at a later boot: the installed receiver's status is read all the same
@@ -464,6 +563,7 @@ function makeFake(identity = ["e3t_zv300", "zv300", "29024", "arm64-v8a", "01.00
   const mount = (rw: boolean) => writeFileSync(join(root, "proc/mounts"), `tmpfs /vendor ext4 ${rw ? "rw" : "ro"},seclabel 0 0\n`);
   const local = (cmd: string) => cmd
     .replaceAll("/proc/mounts", join(root, "proc/mounts"))
+    .replaceAll(avatarConfig.avatar.boot_id, join(root, avatarConfig.avatar.boot_id.slice(1)))
     .replaceAll("/data/local/tmp", join(root, "data/local/tmp"))
     .replaceAll("/data/dji", join(root, "data/dji"))
     .replaceAll("/vendor", join(root, "vendor"));
@@ -532,7 +632,7 @@ function makeFake(identity = ["e3t_zv300", "zv300", "29024", "arm64-v8a", "01.00
     },
     async root(cmd: string): Promise<RootReply> {
       rootCommands.push(cmd);
-      if (cmd.startsWith("(sh ")) return "ran";
+      if (cmd.startsWith("(sh ") || cmd.startsWith("pkill ") || cmd.startsWith("setprop ")) return "ran";
       if (cmd === "sync") return "ran";
       if (cmd.includes("chcon ")) {   // the last command's result is the handler's answer
         if (cmd.endsWith("chcon u:object_r:system_data_file:s0 /data/local/tmp")) fake.sealed = false;
@@ -776,6 +876,17 @@ test("N3 Stop ends the receiver only after it has given the radio back, also wit
 test("N3 Stop never cuts a slow return to DJI short", async t => {
   const n3 = allFourRunning(t, 1, 60_000);
   await assert.rejects(stopAnalog(n3.dev, n3.root, 1200), /still returning the radio/);
+  assert.deepEqual(n3.events, ["asked"]);
+});
+
+test("N3 Stop leaves the receiver running if Avatar recovery fails during the wait", async t => {
+  const n3 = allFourRunning(t, 0, 60_000);
+  const dev = { ...n3.dev, async sh(cmd: string) {
+    const result = await n3.dev.sh(cmd);
+    if (cmd.includes("set-mode digital")) writeFileSync(n3.file, "die=Avatar-Recovery-Failed\nversion=9.2.0\n");
+    return result;
+  } };
+  await assert.rejects(stopAnalog(dev, n3.root, 5000), /Restart the goggles/);
   assert.deepEqual(n3.events, ["asked"]);
 });
 

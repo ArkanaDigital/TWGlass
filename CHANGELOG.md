@@ -5,6 +5,14 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 ## Unreleased
 
+### Open Avatar on Goggles N3
+
+- Both N3 receiver packages include [Open Avatar Alpha](mods/avatar) on
+  firmware `01.00.0900`. Open it in **Mods** or **Switch Aircraft** and
+  confirm on the goggles. The dialog defaults to **Cancel**. Untested on
+  hardware. Bench only, with the aircraft off. Sessions interrupt O4 and
+  transmit on 5.8 GHz.
+
 ### Open Avatar on Goggles 3
 
 - [Open Avatar](mods/avatar) adds Walksnail Avatar video and VTX controls to

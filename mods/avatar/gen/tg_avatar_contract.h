@@ -25,6 +25,17 @@
 #define TG_AVATAR_LINK_GRACE_MS 10000
 #define TG_AVATAR_SAMPLE_AGE_MS 750
 
+#define TG_AVATAR_N3_DEVICE "e3t_zv300"
+#define TG_AVATAR_N3_BINARY "tw-avatar"
+#define TG_AVATAR_N3_DIRECTORY "avatar"
+#define TG_AVATAR_N3_FIRMWARE_SET "za530_lite"
+#define TG_AVATAR_N3_ACTIVE "avatar-active"
+#define TG_AVATAR_N3_SESSION_S 3600
+#define TG_AVATAR_N3_START_MS 45000
+#define TG_AVATAR_N3_STOP_MS 45000
+#define TG_AVATAR_N3_MENU_MS 30000
+#define TG_AVATAR_N3_DECODER_FRAMES 20
+
 #define TG_FPVOS_LOG_FILE "avatar.log"
 #define TG_FPVOS_LOCK_FILE "view.lock"
 #define TG_FPVOS_RADIO_FILE "radio"

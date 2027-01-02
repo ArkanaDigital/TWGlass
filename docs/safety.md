@@ -27,6 +27,31 @@ Host tests cover simulated sensor records, stale and partial lines, alert transi
 navigation and HUD placement. Live sensor values, update cadence, alert thresholds and
 the new layout have not been tested on physical goggles.
 
+## Open Avatar on Goggles N3
+
+**Untested on hardware. Bench use only.** Both N3 receiver packages include
+[Open Avatar Alpha](../mods/avatar) for firmware `01.00.0900`, build `29024`.
+Keep the aircraft powered off. The N3 daemon reports `armed=0` even without
+aircraft telemetry. It cannot confirm disarm. Check before confirming on the
+goggles. Selecting the menu entry opens a local dialog with **Cancel** focused.
+Installing, starting the mods or opening the dialog leaves the Avatar radio off.
+
+Confirming stops O4 video and control, loads volatile receiver code and
+transmits on 5.8 GHz. The VTX can store settings and bindings. Use only
+frequencies and power permitted locally. The viewer requests a stop on
+reported armed VTX telemetry or critical radio heat. Neither sample is
+guaranteed to arrive. SoC temperature may be unavailable.
+
+Hold **Back** to exit. The daemon keeps the receiver lock during recovery.
+If stock USB enumeration cannot be verified, the daemon refuses further
+switches. Power-cycle the goggles after a crash or failed restore. Check
+O4 video and control before use. USB enumeration alone cannot confirm either.
+
+Host simulations cover confirmation, binding, session shutdown, radio
+exclusion, stale video and recovery errors. Radio operation, VTX binding,
+hardware decoding, display latency, temperature and O4 recovery remain
+unverified on N3.
+
 ## Open Avatar on Goggles 3
 
 [Open Avatar](../mods/avatar) is an opt-in alpha for bench use on firmware

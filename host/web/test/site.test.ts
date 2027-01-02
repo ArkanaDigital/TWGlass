@@ -11,6 +11,7 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { targets } from "#core/targets.ts";
 import { validateAnalogManifest } from "#mods/analog/web/n3analog.ts";
+import avatarConfig from "#mods/avatar/contract.json" with { type: "json" };
 import { validateHDZeroManifest } from "#mods/hdzero/web/n3.ts";
 import { checkManifest, readPng } from "./checks.ts";
 import { fakeWorker } from "./fakeworker.ts";
@@ -110,6 +111,12 @@ test("built site: N3 Analog and the HDZero bench receiver have separate verified
   assert.deepEqual(bench.decoder, digest(`${hdzeroReplay.bundle}/hdzero-decode`));
   assert.ok(!bench.entries.some(e => e.path === "hdzero-decode"));
   assert.deepEqual(bench.entries.map(e => e.id), analog.entries.map(e => e.id));
+  const { binary } = avatarConfig.avatar_n3;
+  const avatar = analog.entries.find(e => e.path === binary);
+  assert.equal(avatar?.role, "vendor");
+  assert.equal(avatar?.mode, 0o755);
+  assert.deepEqual(bench.entries.find(e => e.path === binary), avatar);
+  assert.equal(read(`${n3Analog.bundle}/${binary}`).readUInt16LE(18), 183); // EM_AARCH64
   for (const path of [n3Analog.four.radio, n3Analog.four.cp]) {
     const image = analog.entries.find(e => e.path === path);
     assert.equal(image?.role, "state");

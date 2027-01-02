@@ -1,5 +1,5 @@
 {
-  "$comment": "Open Avatar on Goggles 3. Upstream DSP and service constants retain their fpvOS names.",
+  "$comment": "Open Avatar on Goggles 3 and N3. Upstream DSP and service constants retain their fpvOS names.",
   "avatar": {
     "build_prop": "/system/build.prop",
     "build_line": "ro.build.version.incremental=38460",
@@ -23,6 +23,18 @@
     "restore_tries": 3,
     "link_grace_ms": 10000,
     "sample_age_ms": 750
+  },
+  "avatar_n3": {
+    "device": "e3t_zv300",
+    "binary": "tw-avatar",
+    "directory": "avatar",
+    "firmware_set": "za530_lite",
+    "active": "avatar-active",
+    "session_s": 3600,
+    "start_ms": 45000,
+    "stop_ms": 45000,
+    "menu_ms": 30000,
+    "decoder_frames": 20
   },
   "fpvos": {
     "log_file": "avatar.log",

@@ -205,6 +205,10 @@ int main(int argc, char **argv) {
         assert(am_input(&start, &settings, &status, TG_KEY_OK_CODE, am_now_ms(), 1) == AM_RES_NONE);
         assert(start.confirm_until && am_text_w(start.toast, 2) <= AM_SUB_W - 56);
         check(start);
+        am_status_parse("die=Stock-O4-Digital\nhdz_standalone=1\navatar_available=1\nlink=0\narmed=0\nrecording=0\n", &status);
+        start = scene("mods");
+        start.sub_row[start.cat] = row(AM_CAT_MODS, R_START_AVATAR);
+        check(start);
     }
     if (benchmark) {
         bench("move", scene("analog"));

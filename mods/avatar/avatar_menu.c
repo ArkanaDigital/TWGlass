@@ -33,7 +33,11 @@ static const cell pages[TABS][ROWS] = {
         {"Bind VTX", K_BIND, 0}, {"Channel", K_PAGE, GRID}, {"Search channels", K_SCAN, 0},
         {"Automatic channel", K_CFG, C_AUTO}, {"Video rate", K_CFG, C_QUALITY},
         {"Transmit power", K_SET, AVS_POWER}, {"Standby mode", K_SET, AVS_STANDBY},
-        {"Antennas", K_CFG, C_ANTENNAS}, {"FCC mode", K_CFG, C_FCC}, {"Exit Avatar", K_EXIT, 0}
+        {"Antennas", K_CFG, C_ANTENNAS},
+#ifndef TG_AVATAR_N3
+        {"FCC mode", K_CFG, C_FCC},
+#endif
+        {"Exit Avatar", K_EXIT, 0}
     },
     [CAMERA] = {
         {"Resolution", K_SET, AVS_SIZE}, {"Frame rate", K_SET, AVS_FPS},
@@ -44,12 +48,22 @@ static const cell pages[TABS][ROWS] = {
         {"2D noise reduction", K_SET, AVS_DNR2}, {"Anti-flicker", K_SET, AVS_FLICKER}
     },
     [DISPLAY] = {
-        {"Reception HUD", K_CFG, C_FEED}, {"Betaflight OSD", K_CFG, C_OSD},
+        {"Reception HUD", K_CFG, C_FEED},
+#ifndef TG_AVATAR_N3
+        {"Betaflight OSD", K_CFG, C_OSD},
+#endif
         {"VTX battery warning", K_CFG, C_LOWBAT}, {"Weak signal warning", K_CFG, C_WEAK},
-        {"Distance", K_CFG, C_RANGING}, {"Debug line", K_CFG, C_DEBUG}, {"Overlay logs", K_CFG, C_OVERLAY}
+        {"Distance", K_CFG, C_RANGING}, {"Debug line", K_CFG, C_DEBUG},
+#ifndef TG_AVATAR_N3
+        {"Overlay logs", K_CFG, C_OVERLAY},
+#endif
     },
     [RECORD] = {
+#ifdef TG_AVATAR_N3
+        {"Record on VTX", K_REC, 0},
+#else
         {"Record", K_REC, 0}, {"Recording device", K_CFG, C_RECDEV}, {"Takeoff recording", K_CFG, C_TAKEOFF},
+#endif
         {"VTX model", K_SET, AVS_TYPE}, {"VTX resolution", K_SET, AVS_RECSIZE}, {"Loop recording", K_SET, AVS_LOOP},
         {"Clip length", K_SET, AVS_RECTIME}, {"Stabilization", K_SET, AVS_EIS},
         {"Saturation", K_SET, AVS_RSAT}, {"Sharpness", K_SET, AVS_RSHARP}, {"VTX storage", K_CARD, 0}
@@ -231,7 +245,7 @@ static int menu_key(av_menu *m, const av_host *h, const av_live *l, const av_con
             m->row = m->back_row[m->page];
         } else if (m->page == GRID) {
             if (key == TG_UI_OK) {
-                if (!mlc_allowed(m->row, l->fcc)) note(m, "Requires FCC mode", AMBER, now + 2500);
+                if (!mlc_allowed(m->row, l->fcc)) note(m, "Channel unavailable", AMBER, now + 2500);
                 else if (m->row == l->channel) note(m, "Already tuned", SOFT, now + 2500);
                 else if (!flying(m, l, now)) ask(m, ASK_CHANNEL, m->row);
             } else if (key == TG_UI_LEFT || key == TG_UI_RIGHT)

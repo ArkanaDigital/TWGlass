@@ -64,6 +64,12 @@ int main(int argc, char **argv) {
     out = argv[2];
     ui.px = calloc((size_t)TG_UI_W * TG_UI_H, sizeof *ui.px);
     assert(ui.px && ui_fonts_load(&ui, argv[1]) == 0);
+#ifdef TG_AVATAR_N3
+    C.osd = C.takeoff = 0;
+    C.recdev = MLV_VTX;
+    assert(count(RECEIVER) == 9 && count(RECORD) == 9 && count(DISPLAY) == 5);
+    assert(!strcmp(pages[RECORD][0].name, "Record on VTX"));
+#endif
     av_init(&M);
     av_open(&M, 0);
     M.known[AVS_POWER] = M.known[AVS_WB] = M.known[AVS_SHUTTER] = M.known[AVS_ISO] = 1;

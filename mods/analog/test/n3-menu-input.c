@@ -365,6 +365,45 @@ static void hdzero_start(void) {
     assert(!ui.action[0] && !ui.dirty && !ui.backend_dirty && !memcmp(&settings, &saved, sizeof saved));
 }
 
+static void avatar_start(void) {
+    const char *idle = "die=Stock-O4-Digital\navatar_available=1\nlink=0\narmed=0\nrecording=0\n";
+    const char *blocked[] = {
+        "die=Stock-O4-Digital\navatar_available=10\nlink=0\narmed=0\nrecording=0\n",
+        "die=Stock-O4-Digital\navatar_available=1\nlink=0\narmed=0\n",
+        "die=Stock-O4-Digital\navatar_available=1\nlink=1\narmed=0\nrecording=0\n",
+        "die=Stock-O4-Digital\navatar_available=1\nlink=0\narmed=1\nrecording=0\n",
+        "die=Stock-O4-Digital\navatar_available=1\nlink=0\narmed=0\nrecording=1\n",
+        "die=Sparrow2-Analog-RX\navatar_available=1\nlink=0\narmed=0\nrecording=0\n",
+        "die=Sparrow2-HDZero-RX\navatar_available=1\nlink=0\narmed=0\nrecording=0\n",
+        ""
+    };
+    focus(AM_CAT_MODS, R_START_AVATAR);
+    am_status_parse(idle, &status);
+    assert(!am_can_start_avatar(&settings, &status));
+    settings.mode = 0;
+    status.dji_recording = 1;
+    assert(!am_can_start_avatar(&settings, &status));
+    int n;
+    for (size_t i = 0; i < sizeof blocked / sizeof *blocked; ++i) {
+        am_status_parse(blocked[i], &status);
+        const int *rows = am_visible_rows(AM_CAT_MODS, &settings, &status, &n);
+        assert(rows[n-1] == R_SCREENCAST && KEY(OK) == AM_RES_CLOSE);
+    }
+    for (int hdzero = 0; hdzero <= 1; hdzero++) {
+        char text[160];
+        snprintf(text, sizeof text, "%shdz_standalone=%d\n", idle, hdzero);
+        am_status_parse(text, &status);
+        const int *rows = am_visible_rows(AM_CAT_MODS, &settings, &status, &n);
+        assert(rows[n-1] == R_START_AVATAR && rows[n-2] == (hdzero ? R_START_HDZERO : R_SCREENCAST));
+        assert(!strcmp(am_row_meta(rows[n-1], &settings, &status).label, "Open Avatar"));
+        ui.sub_row[ui.cat] = n-1;
+        assert(press(settings.menu_side ? TG_KEY_LEFT_CODE : TG_KEY_RIGHT_CODE) == AM_RES_NONE);
+        assert(KEY(OK) == AM_RES_START_AVATAR && !ui.confirm_until && !ui.dirty && !ui.backend_dirty);
+    }
+    am_status_parse("die=Sparrow2-Avatar\navatar_available=1\n", &status);
+    assert(KEY(OK) == AM_RES_CLOSE);
+}
+
 static void confirmations(void) {
     focus(AM_CAT_ANALOG, R_QUICK);
     KEY(OK); KEY(LEFT); KEY(LEFT);
@@ -564,7 +603,7 @@ static void recorders(void) {
 int main(void) {
     ms = am_now_ms();
     recorders();
-    navigation(0); navigation(1); channels(); four_antennas(); spectrum_and_start(); shortcuts(); hdzero(); hdzero_start(); music_entries();
+    navigation(0); navigation(1); channels(); four_antennas(); spectrum_and_start(); shortcuts(); hdzero(); hdzero_start(); avatar_start(); music_entries();
     screencast_entry(); backgrounds(); confirmations(); snapshots(); picture();
     focus(AM_CAT_HUD, R_HUD_SIZE);
     assert(KEY(RIGHT) == AM_RES_APPLY && settings.hud_size == G3H_SIZE_LARGE);
