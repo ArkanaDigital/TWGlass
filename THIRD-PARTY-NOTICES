@@ -625,5 +625,5 @@ https://github.com/Rockthecasbahh/open-avatar/tree/234f181db17df51622f63b30d0c20
 Copyright (c) 2026 the open-avatar contributors.
 Built on tinkerglass-mod-fpvos by Benedikt Kleiner. See mods/avatar/NOTICE
 and mods/avatar/THIRD-PARTY-NOTICES for the full credits. The source archive
-in third_party/ includes the DSP and font generators. The mod includes both
-notices, the license and the font licenses.
+in third_party/ includes the DSP and font generators and original font
+licenses. The mod ships both notices and the license and uses TWGlass fonts.

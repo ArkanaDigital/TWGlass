@@ -23,7 +23,7 @@ export function prepareAvatar(local: string, tmp: string): string {
   const dir = join(tmp, "avatar");
   extractReceiver(dir, "open-avatar-234f181db17df51622f63b30d0c200c6a4f7f9df",
     "4a96fa143c100057e68c6c651ccd8aa8760cff5b158eff4584b23763fe4e0150",
-    /^((assets|dsp\/m7|include|preload|service)\/[\w./-]+|avatar_menu\.c|test\/aircraft_test\.c)$/);
+    /^((assets|dsp\/m7|include|preload|service)\/[\w./-]+|test\/aircraft_test\.c)$/);
   cpSync(local, dir, { recursive: true });
   // The upstream DSP and service still include the old fpvOS header by name.
   writeFileSync(join(dir, "gen/tg_fpvos_contract.h"), '#include "tg_avatar_contract.h"\n');

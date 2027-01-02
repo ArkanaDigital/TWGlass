@@ -1260,35 +1260,50 @@ static int wrap_lines(tg_ui *ui, int font, const char *text, int max_w, char out
     return lines;
 }
 
-int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok, const char *alt, int danger) {
+static void dialog_paint(tg_ui *ui, const char *title, const char *text, const char *ok, const char *alt, int danger, int focus, int buttons_only) {
     pb c = cbox(ui);
     int w = 720, h = 410, x = c.x + (c.w - w) / 2, y = c.y + (c.h - h) / 2;
-    scrim(ui);
-    tg_ui_rect(ui, x, y, w, h, 18, C_CARD);
-    tg_ui_outline(ui, x, y, w, h, 18, 2, danger ? 0x99ff6b6bu : C_SHEET_EDGE);
-    text_fit(ui, TG_FONT_STRONG, x + 40, y + 30, title, w - 80, C_TEXT);
-    if (text) {
-        char lines[3][160];
-        int nl = 0;
-        wrap_lines(ui, TG_FONT_BODY, text, w - 80, lines, &nl);
-        for (int i = 0; i < nl; i++) tg_ui_text(ui, TG_FONT_BODY, x + 40, y + 92 + i * 48, lines[i], C_MUTED);
+    if (!buttons_only) {
+        scrim(ui);
+        tg_ui_rect(ui, x, y, w, h, 18, C_CARD);
+        tg_ui_outline(ui, x, y, w, h, 18, 2, danger ? 0x99ff6b6bu : C_SHEET_EDGE);
+        text_fit(ui, TG_FONT_STRONG, x + 40, y + 30, title, w - 80, C_TEXT);
+        if (text) {
+            char lines[3][160];
+            int nl = 0;
+            wrap_lines(ui, TG_FONT_BODY, text, w - 80, lines, &nl);
+            for (int i = 0; i < nl; i++) tg_ui_text(ui, TG_FONT_BODY, x + 40, y + 92 + i * 48, lines[i], C_MUTED);
+        }
     }
     int bw = (w - 3 * 28) / 2, by = y + h - 40 - 84, bh = 84;
     int bxx[2] = { x + 28, x + 28 + bw + 28 };
     const char *labels[2] = { ok, alt ? alt : "Cancel" };
-    int focus = danger ? 1 : 0;
+    if (buttons_only) {
+        tg_ui_rect(ui, x + 28, by, w - 56, bh, 0, C_CARD);
+        ui->damage = (tg_popup_rect){x + 28, by, x + w - 28, by + bh};
+    }
+    for (int i = 0; i < 2; i++) {
+        int sel = i == focus;
+        uint32_t fill = i == 0 ? (danger ? C_DANGER : C_ACCENT) : 0;
+        if (sel) tg_ui_rect(ui, bxx[i], by, bw, bh, bh / 2, fill ? fill : C_ACCENT_DEEP);
+        tg_ui_outline(ui, bxx[i], by, bw, bh, bh / 2, sel ? 3 : 2, i == 0 ? (danger ? C_DANGER : C_ACCENT) : C_MUTED);
+        int lw = tg_ui_text_width(ui, TG_FONT_STRONG, labels[i]);
+        uint32_t ink = !sel ? (i == 0 ? (danger ? C_DANGER : C_ACCENT) : C_TEXT)
+                           : fill ? (danger ? 0xffffffffu : C_ACCENT_INK) : C_ACCENT;
+        tg_ui_text(ui, TG_FONT_STRONG, bxx[i] + (bw - lw) / 2, by + (bh - 48) / 2 + 2, labels[i], ink);
+    }
+    ui_state_dialog(ui, title, text, ok, alt, danger, focus);
+}
+
+void tg_ui_draw_dialog(tg_ui *ui, const char *title, const char *text, const char *ok, const char *alt, int danger, int focus) {
+    dialog_paint(ui, title, text, ok, alt, danger, focus, 0);
+}
+
+int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok, const char *alt, int danger) {
+    int focus = danger ? 1 : 0, buttons_only = 0;
     for (;;) {
-        for (int i = 0; i < 2; i++) {
-            int sel = i == focus;
-            uint32_t fill = i == 0 ? (danger ? C_DANGER : C_ACCENT) : 0;
-            if (sel) tg_ui_rect(ui, bxx[i], by, bw, bh, bh / 2, fill ? fill : C_ACCENT_DEEP);
-            tg_ui_outline(ui, bxx[i], by, bw, bh, bh / 2, sel ? 3 : 2, i == 0 ? (danger ? C_DANGER : C_ACCENT) : C_MUTED);
-            int lw = tg_ui_text_width(ui, TG_FONT_STRONG, labels[i]);
-            uint32_t ink = !sel ? (i == 0 ? (danger ? C_DANGER : C_ACCENT) : C_TEXT)
-                               : fill ? (danger ? 0xffffffffu : C_ACCENT_INK) : C_ACCENT;
-            tg_ui_text(ui, TG_FONT_STRONG, bxx[i] + (bw - lw) / 2, by + (bh - 48) / 2 + 2, labels[i], ink);
-        }
-        ui_state_dialog(ui, title, text, ok, alt, danger, focus);
+        dialog_paint(ui, title, text, ok, alt, danger, focus, buttons_only);
+        buttons_only = 1;
         tg_ui_present(ui);
         for (;;) {
             int k = tg_ui_key(ui, -1);
@@ -1299,8 +1314,6 @@ int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok,
             if ((k == TG_UI_LEFT && focus) || (k == TG_UI_RIGHT && !focus)) break;
         }
         focus = !focus;
-        tg_ui_rect(ui, x + 28, by, w - 56, bh, 0, C_CARD);
-        ui->damage = (tg_popup_rect){x + 28, by, x + w - 28, by + bh};
     }
 }
 

@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120" width="200" height="120">
+  <defs>
+    <linearGradient id="case" x2=".6" y2="1">
+      <stop stop-color="#7e8998"/><stop offset=".4" stop-color="#454f5c"/>
+      <stop offset="1" stop-color="#222833"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".65" y2="1">
+      <stop stop-color="#e4ebf5"/><stop offset=".38" stop-color="#798694"/>
+      <stop offset=".75" stop-color="#2f3640"/><stop offset="1" stop-color="#9aa5b2"/>
+    </linearGradient>
+    <linearGradient id="rib" x2="0" y2="1">
+      <stop stop-color="#b1becc"/><stop offset=".4" stop-color="#56616f"/>
+      <stop offset="1" stop-color="#262d37"/>
+    </linearGradient>
+    <radialGradient id="glass" cx=".34" cy=".22" r=".85">
+      <stop stop-color="#a8e5ff"/><stop offset=".29" stop-color="#4767ae"/>
+      <stop offset=".53" stop-color="#1d2443"/><stop offset=".78" stop-color="#36264e"/>
+      <stop offset="1" stop-color="#0a101c"/>
+    </radialGradient>
+    <g id="antenna">
+      <path d="M0 0v19" stroke="#141922" stroke-width="5"/>
+      <path d="M-1 0v19" stroke="#95a0b2" stroke-width="1.5"/>
+      <rect x="-10" y="-10" width="20" height="17" rx="6" fill="url(#case)" stroke="url(#rim)" stroke-width="1.5"/>
+      <path d="M-9 1h18" stroke="#ffc26d" stroke-width="2"/>
+    </g>
+    <g id="screw">
+      <circle r="3.2" stroke="url(#rim)" fill="#10151e"/>
+      <path d="M-1.4 1.4l2.8-2.8" stroke="#758292"/>
+    </g>
+    <rect id="fin" x="111" width="60" height="4.5" rx="2" fill="url(#rib)"/>
+  </defs>
+
+  <!-- Coax and twin antennas -->
+  <g fill="none">
+    <path d="M72 64C93 64 87 88 110 88" stroke="#131823" stroke-width="10"/>
+    <path d="M72 63C93 63 87 87 110 87" stroke="#56606d" stroke-width="6"/>
+    <path d="M72 61C93 61 87 85 110 85" stroke="#adbbcc" stroke-width="1.5"/>
+  </g>
+  <use href="#antenna" transform="translate(117 19) rotate(-18)"/>
+  <use href="#antenna" transform="translate(165 19) rotate(18)"/>
+
+  <!-- Moonlight transmitter -->
+  <rect x="102" y="38" width="79" height="72" rx="9" fill="#10151d" stroke="#090e13"/>
+  <rect x="101" y="34" width="80" height="72" rx="9" fill="url(#case)" stroke="url(#rim)" stroke-width="2"/>
+  <rect x="107" y="40" width="68" height="60" rx="5" fill="#161c26"/>
+  <use href="#fin" y="43"/><use href="#fin" y="50"/><use href="#fin" y="57"/>
+  <use href="#fin" y="64"/><use href="#fin" y="71"/><use href="#fin" y="78"/>
+  <use href="#fin" y="85"/><use href="#fin" y="92"/>
+  <use href="#screw" x="107" y="40"/><use href="#screw" x="175" y="40"/>
+  <use href="#screw" x="107" y="100"/><use href="#screw" x="175" y="100"/>
+  <circle cx="141" cy="70" r="17" fill="#212933" stroke="url(#rim)" stroke-width="2"/>
+  <path d="M143 59a11.5 11.5 0 1 0 9 14 10 10 0 0 1-9-14" fill="#ffd28a"/>
+  <circle cx="177.5" cy="85" r="2" fill="#8beaff"/>
+
+  <!-- Camera housing and coated lens -->
+  <rect x="20" y="36" width="63" height="69" rx="11" fill="#151b23" stroke="#10151d" stroke-width="2"/>
+  <rect x="15" y="32" width="63" height="68" rx="10" fill="url(#case)" stroke="url(#rim)" stroke-width="2"/>
+  <use href="#screw" x="22" y="39"/><use href="#screw" x="71" y="39"/>
+  <use href="#screw" x="22" y="93"/><use href="#screw" x="71" y="93"/>
+  <circle cx="47" cy="67" r="29" fill="#0c131c"/>
+  <circle cx="46" cy="65" r="27" fill="url(#rim)"/>
+  <circle cx="46" cy="65" r="23" fill="#101720" stroke="#ffc26d" stroke-width="2"/>
+  <circle cx="46" cy="65" r="18.5" fill="url(#glass)" stroke="#59657b"/>
+  <circle cx="46" cy="65" r="10" fill="#070b15" opacity=".8"/>
+  <ellipse cx="38" cy="56" rx="7" ry="3.8" transform="rotate(-34 38 56)" fill="#e0f4ff"/>
+  <path d="M51 79q7-2 9-10" stroke="#b29bff" stroke-linecap="round" stroke-width="2.6" fill="none"/>
+</svg>

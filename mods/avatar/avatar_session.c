@@ -3,7 +3,7 @@
  * `fpvos_view ml-link` (the receiver: it stops DJI's radio, beacons, links, decodes on the DSP and shows the picture), again if it stops,
  * reads what it prints and shows it: a log file, Home's status row, and over the picture (core.display's overlay card) the feed row, with
  * "Overlay Logs" also the log. The joystick pushed up opens the quick bar, pressed the menu (avatar_menu.c, popups): their orders go to the
- * receiver's stdin, or it starts again with other options (channel, scan, modulation). The GUI's lease, with these two keys, is held here.
+ * receiver's stdin, or it starts again with other options (channel, scan, modulation). The GUI's lease, with these keys, is held here.
  * Left by holding Back, or on run/avatar/leave (another aircraft chosen, the page's Stop). DJI's firmware is put back in every case;
  * if this process is killed, preload/guard.c does it. run/avatar/session.lock is held from the start until DJI's radio is back.
  *
@@ -51,9 +51,6 @@
 #define FAILS 3                             /* ends within a minute of a start, in a row, until the session gives up */
 #define BACK_MS 1500                        /* Back held this long leaves (as in tinkerglass's apps) */
 #define DATA_DIR TG_PATH_DATA "/avatar"     /* the bound VTX, and what each VTX was sent */
-#define HELLO_SHOW 500                      /* the start: the logotype is uncovered in that time, held, then faded: 1.5 s in all */
-#define HELLO_HOLD 1050
-#define HELLO_FADE 400
 #define IDLE_QUICK 10000                    /* the quick bar and the menu close by themselves */
 #define IDLE_MENU 30000
 #ifndef AVATAR_VERSION
@@ -213,7 +210,17 @@ static void home(void) {
     const char *tone = D.tone == TG_UI_DOT_GREEN ? "green" : D.tone == TG_UI_DOT_RED ? "red" : D.tone == TG_UI_DOT_GREY ? "grey" : "amber";
     int n = tg_status_self(text, sizeof text);
     if (n < 0 || (size_t)n >= sizeof text) return;
-    snprintf(text + n, sizeof text - (size_t)n, "tone=%s\nvalue=%s\ndetail=%s\nshort=%s\npill=picture %s -\n", tone, value, detail, D.state, tone);
+    static int64_t reported;
+    static char video[128];
+    const int live = !strcmp(L.link, "video") && L.gap >= 0 && L.gap < 500 && L.fps > 0 &&
+        (!strcmp(D.state, "Video") || !strcmp(D.state, "Linked") || !strcmp(D.state, "Beacon"));
+    if (!live) video[0] = 0;
+    else if (!video[0] || g_said - reported >= TG_AVATAR_VIDEO_REPORT_MS) {
+        reported = g_said;
+        snprintf(video, sizeof video, "video=%lld %d %d %d %d %d %d %d %d\n", (long long)reported,
+                 ml_channels[L.channel].mhz, L.size, L.cam, L.fps, L.kbps, L.ms, L.bars, L.heat);
+    }
+    snprintf(text + n, sizeof text - (size_t)n, "tone=%s\nvalue=%s\ndetail=%s\nshort=%s\npill=picture %s -\n%s", tone, value, detail, D.state, tone, video);
     if (!strcmp(text, last)) return;
     path_in(path, sizeof path, g_run, TG_HOME_STATUS);
     if (tg_status_store(path, text) == 0) snprintf(last, sizeof last, "%s", text);
@@ -304,7 +311,7 @@ static void config_load(void) {
     read_config("low_battery", v, sizeof v, "3.5 V");
     C.lowbat = (int)(atof(v) * 100 + 0.5);
     read_config("antennas", v, sizeof v, "All four");
-    C.antennas = !!strncmp(v, "All", 3) && !!strncmp(v, "Both", 4);    /* (Both: the setting's name until 0.3.1) */
+    C.antennas = !strcmp(v, "Antenna 0") ? 2 : !strcmp(v, "Antenna 1") ? 3 : !strcmp(v, "Two");
     C.fcc = L.fcc = read_bool("fcc", 0);
     C.autoch = read_bool("auto_channel", 1);
     read_config("rec_device", v, sizeof v, "Both");
@@ -420,7 +427,7 @@ static int lease_take(void) {
         if (fstat(fd, &a) || stat(g_lease_path, &b) || a.st_ino != b.st_ino || a.st_dev != b.st_dev) { close(fd); continue; }
         char line[64];
         memset(line, ' ', sizeof line);
-        const int n = snprintf(line, sizeof line, "%d alpha=255 keys=%d,%d", (int)getpid(), TG_KEY_UP_CODE, TG_KEY_OK_CODE);
+        const int n = snprintf(line, sizeof line, "%d alpha=255 keys=%d,%d,%d", (int)getpid(), TG_KEY_UP_CODE, TG_KEY_OK_CODE, TG_KEY_BACK_CODE);
         line[n] = ' ';
         line[sizeof line - 1] = '\n';
         if (ftruncate(fd, 0) < 0 || pwrite(fd, line, sizeof line, 0) < 0) { close(fd); return -1; }
@@ -447,14 +454,14 @@ static void lease_give(void) {
 #define CARD_Y 48
 #define CARD_W 820
 #define CARD_H 330
-enum { O_OFF, O_MSG, O_FEED, O_LOGS, O_LOST, O_HELLO, O_TOP, O_HEAT };  /* a message; the feed row; the log's card and the row; the warning and the row; the logotype at the start; the feed row at the top */
+enum { O_OFF, O_MSG, O_FEED, O_LOGS, O_LOST, O_TOP, O_HEAT };
 #define LOST_X 460                              /* the warning, in the middle of the picture (the log's card is above it) */
 #define LOST_Y 410
 #define LOST_W 1000
 #define LOST_H 190
 #define HEAT_Y 780                              /* the heat warning, low in the picture */
 static const struct { int x, y, w, h; } BOX[] = {
-    [O_MSG] = { 360, 600, 1200, 140 }, [O_HELLO] = { 430, 385, 1060, 310 }, [O_FEED] = { 0, AV_FEED_Y, TG_UI_W, AV_FEED_H }, [O_LOGS] = { 0, CARD_Y, TG_UI_W, TG_UI_H - CARD_Y },
+    [O_MSG] = { 360, 600, 1200, 140 }, [O_FEED] = { 0, AV_FEED_Y, TG_UI_W, AV_FEED_H }, [O_LOGS] = { 0, CARD_Y, TG_UI_W, TG_UI_H - CARD_Y },
     [O_LOST] = { 0, LOST_Y, TG_UI_W, TG_UI_H - LOST_Y }, [O_TOP] = { 0, 0, TG_UI_W, 54 }, [O_HEAT] = { 0, HEAT_Y, TG_UI_W, TG_UI_H - HEAT_Y } };
 
 static struct {
@@ -505,18 +512,6 @@ static void overlay_push(int x, int y, int w, int h) {
     tg_popup_write_region(O.map, tg_ui_pixels(O.ui) + (size_t)O.map->y * TG_UI_W + O.map->x, TG_UI_W, r, O.map->h);
 }
 
-/* the logotype `t` ms after it came: uncovered, held, faded */
-static void hello_draw(int64_t t) {
-    static int64_t was = -1;
-    const int moving = t < HELLO_SHOW || t >= HELLO_HOLD;
-    if (O.mode != O_HELLO || (was >= 0 && t >= was && !moving && was >= HELLO_SHOW)) return;
-    was = t;
-    const double k = t >= HELLO_SHOW ? 1 : (double)t / HELLO_SHOW, s = k * k * (3 - 2 * k);
-    const int shown = (int)(255 * s), alpha = t < HELLO_HOLD ? 255 : t >= HELLO_HOLD + HELLO_FADE ? 0 : (int)(255 * (HELLO_HOLD + HELLO_FADE - t) / HELLO_FADE);
-    if (!av_splash(O.ui, BOX[O_HELLO].x, BOX[O_HELLO].y, BOX[O_HELLO].w, BOX[O_HELLO].h, shown, alpha))
-        av_hello(O.ui, BOX[O_HELLO].x + 150, BOX[O_HELLO].y + 85, BOX[O_HELLO].w - 300, 140, alpha, "open-avatar");
-    overlay_push(BOX[O_HELLO].x, BOX[O_HELLO].y, BOX[O_HELLO].w, BOX[O_HELLO].h);
-}
 static void message_draw(const char *text, int alpha) {
     if (O.mode != O_MSG) return;
     const int w = tg_ui_text_width(O.ui, TG_FONT_TITLE, text) + 200 < 700 ? 700 : BOX[O_MSG].w;
@@ -538,30 +533,30 @@ static void feed_draw(void) {
 static void logs_draw(int64_t ran_ms) {
     if (O.mode != O_LOGS) return;
     av_clear(O.ui, CARD_X, CARD_Y, CARD_W, CARD_H);
-    tg_ui_rect(O.ui, CARD_X, CARD_Y, CARD_W, CARD_H, 18, 0xc0101418u);
+    tg_ui_rect(O.ui, CARD_X, CARD_Y, CARD_W, CARD_H, 18, 0xe6090e16u);
     char s[160], b[64];
     uint32_t tone = D.tone;
     const char *state = strcmp(L.link, "off") ? av_status(&L, &C, &tone, b, sizeof b) : D.state;      /* as in the feed row */
     tg_ui_rect(O.ui, CARD_X + 22, CARD_Y + 26, 18, 18, 9, tone);
     snprintf(s, sizeof s, "OPEN AVATAR   %s   %d:%02d", state, (int)(ran_ms / 60000), (int)(ran_ms / 1000 % 60));
-    tg_ui_text(O.ui, TG_FONT_STRONG, CARD_X + 54, CARD_Y + 16, s, 0xffffffffu);
+    tg_ui_text(O.ui, TG_FONT_STRONG, CARD_X + 54, CARD_Y + 16, s, 0xfff6f3ecu);
     int y = CARD_Y + 62;
     const int lh = tg_ui_line_height(O.ui, TG_FONT_SMALL) + 2;
     if (D.have_dec) {
         snprintf(s, sizeof s, "banks/s %d of %d (%d%%)   by bank %d %d %d %d", D.ok, D.banks, D.banks ? 100 * D.ok / D.banks : 0,
                  D.kb[0], D.kb[1], D.kb[2], D.kb[3]);
-        tg_ui_text(O.ui, TG_FONT_SMALL, CARD_X + 22, y, s, 0xffe8f0e8u);
+        tg_ui_text(O.ui, TG_FONT_SMALL, CARD_X + 22, y, s, 0xfff6f3ecu);
         y += lh;
         snprintf(s, sizeof s, "carrier %+.0f Hz   gain %+d / %+d dB   lag %d", D.carrier, D.gain0, D.gain1, D.lag);
-        tg_ui_text(O.ui, TG_FONT_SMALL, CARD_X + 22, y, s, 0xffc8d0c8u);
+        tg_ui_text(O.ui, TG_FONT_SMALL, CARD_X + 22, y, s, 0xffb0bac9u);
         y += lh;
     }
-    tg_ui_text(O.ui, TG_FONT_SMALL, CARD_X + 22, CARD_Y + CARD_H - lh - 8, "Hold Back to leave (back to DJI)", 0xffffb020u);
+    tg_ui_text(O.ui, TG_FONT_SMALL, CARD_X + 22, CARD_Y + CARD_H - lh - 8, "Hold Back to return to DJI", 0xffffb020u);
     y += 6;
     for (int i = D.nev > 4 ? D.nev - 4 : 0; i < D.nev && y + 2 * lh < CARD_Y + CARD_H; i++, y += lh) {
         char e[72];
         snprintf(e, sizeof e, "%.70s", D.ev[i]);
-        tg_ui_text(O.ui, TG_FONT_SMALL, CARD_X + 22, y, e, i == D.nev - 1 ? 0xffffffffu : 0xffa8b0a8u);
+        tg_ui_text(O.ui, TG_FONT_SMALL, CARD_X + 22, y, e, i == D.nev - 1 ? 0xfff6f3ecu : 0xffb0bac9u);
     }
     overlay_push(CARD_X, CARD_Y, CARD_W, CARD_H);
 }
@@ -812,7 +807,7 @@ static void rec_look(int64_t now) {
     if ((runs || V.gog) && !since) since = now; else if (!runs && !V.gog) since = 0;
     if (V.vtx != was || V.gog != wasg) logf_("recording: VTX %s, goggles %s (armed %d, the VTX says %d)", V.vtx ? "on" : "off", V.gog ? "on" : "off", n.tel ? n.armed : -1, n.rec);
     if (V.say) { logf_("recording: %s", word[V.say]); event(word[V.say]); say(word[V.say], 0xffffc23du, 5000, now); V.say = 0; }
-    else if ((was || wasg) && !V.vtx && !V.gog && L.rec_s) say("Recording stopped", 0xffffffffu, 2500, now);
+    else if ((was || wasg) && !V.vtx && !V.gog && L.rec_s) say("Recording stopped", 0xfff6f3ecu, 2500, now);
     if (L.say[0] && now > g_say_at) L.say[0] = 0;
     L.rec_vtx = runs; L.rec_gog = V.gog; L.rec_s = since ? (int)((now - since) / 1000) : 0;
 }
@@ -1005,8 +1000,8 @@ static int buttons_taken(void) {
     path_in(p, sizeof p, g_root, TG_FILE_POPUP_LOCK);
     return file_in_root(TG_FILE_UI_BUSY) || lock_held(p);
 }
-enum { G_NONE, G_LEAVE, G_QUICK, G_MENU };
-/* What is pressed while nothing of ours is open. Back held for BACK_MS leaves; a short press stays DJI's UI's */
+enum { G_NONE, G_LEAVE, G_QUICK, G_MENU, G_EXIT_TILE };
+/* Tap Back for Exit, hold Back to leave. Stock menus retain their buttons. */
 static int glance(int64_t now) {
     static int64_t since;
     struct input_event ev[16];
@@ -1019,12 +1014,9 @@ static int glance(int64_t now) {
                 if (P.ui) { since = 0; continue; }          /* the popup's */
                 if (d == 0 && ev[i].code == TG_KEY_BACK_CODE) {
                     if (ev[i].value == 1) {
-                        char p[320];
-                        path_in(p, sizeof p, g_root, TG_FILE_POPUP_LOCK);
-                        since = lock_held(p) ? 0 : now;
-                        if (!since) logf_("Back pressed: another popup has it");
+                        since = buttons_taken() ? 0 : now;
                     } else if (ev[i].value == 0) {
-                        if (since) logf_("Back let go after %d ms (leaving takes %d)", (int)(now - since), BACK_MS);
+                        if (since && !buttons_taken()) r = now - since >= BACK_MS ? G_LEAVE : G_EXIT_TILE;
                         since = 0;
                     }
                 } else if (ev[i].value == 1 && g_lease >= 0 && ((d == 0 && ev[i].code == TG_KEY_OK_CODE) || (d == 1 && ev[i].code == TG_KEY_UP_CODE)) && !buttons_taken())
@@ -1035,24 +1027,27 @@ static int glance(int64_t now) {
 }
 static void popup_draw(int64_t now, int all) {
     const int64_t t = mono_ms();
-    if (all) av_draw(&M, P.ui, &L, &C, &HOST, now); else av_feed_again(&M, P.ui, &L, &C);
+    if (all || !M.quick) av_draw(&M, P.ui, &L, &C, &HOST, now); else av_feed_again(&M, P.ui, &L, &C);
     const int64_t u = mono_ms();
     tg_ui_present(P.ui);
     P.drawn = now;
     static int64_t worst;
     if (mono_ms() - t > worst) { worst = mono_ms() - t; logf_("menu: drawn in %d ms, shown in %d", (int)(u - t), (int)(mono_ms() - u)); }
 }
-static void popup_open(int quick, int64_t now) {
+static void popup_open(int action, int64_t now) {
+    const int quick = action != G_MENU;
     const int64_t t = mono_ms();
     av_open(&M, quick);
-    P.ui = quick ? tg_ui_open_popup_at("avatar_menu", 0, AV_BAR_Y, TG_UI_W, TG_UI_H - AV_BAR_Y) : tg_ui_open_popup_at("avatar_menu", 0, 0, TG_UI_W, TG_UI_H);
+    if (action == G_EXIT_TILE) M.tile = 0;
+    P.ui = quick ? tg_ui_open_popup_at("avatar_menu", 0, AV_BAR_Y, TG_UI_W, TG_UI_H - AV_BAR_Y) : tg_ui_open_popup_at("avatar_menu", 340, 70, 1240, 940);
     const int64_t shown = mono_ms();
     signal(SIGINT, on_signal);                  /* (opening it set the toolkit's own) */
     signal(SIGTERM, on_signal);
     signal(SIGHUP, SIG_IGN);
     if (!P.ui) { logf_("the menu could not be shown"); return; }
+    overlay_off();
     tg_ui_key_sounds(P.ui);
-    tg_ui_key_sound(P.ui, quick ? TG_UI_UP : TG_UI_OK);
+    tg_ui_key_sound(P.ui, action == G_EXIT_TILE ? TG_UI_BACK : quick ? TG_UI_UP : TG_UI_OK);
     P.key_at = now;
     popup_draw(now, 1);
     logf_("menu: %s open after %d ms, %d of them until DJI's UI had it on the panel", quick ? "quick bar" : "menu", (int)(mono_ms() - t), (int)(shown - t));
@@ -1099,10 +1094,6 @@ int main(int argc, char **argv) {
     signal(SIGHUP, SIG_IGN);
     signal(SIGPIPE, SIG_IGN);
     logf_("---- Avatar session ----");
-    /* the menu's own font (Quicksand Bold) and the logo: brand/gen_brand.py. Not there: tinkerglass's font, and words */
-    if (access(ASSETS "/title.tgf", R_OK) == 0) (void)setenv("TG_UI_FONTS", ASSETS, 0);
-    av_brand_load(ASSETS);
-
     /* Hold the common radio lock before publishing a session to the UI. */
     char lock[320];
     const char *why = NULL;
@@ -1148,9 +1139,9 @@ int main(int argc, char **argv) {
 
     static char buf[8192];
     size_t have = 0;
-    int rfd = -1, st = 0, fails = 0, asked = 0, hello = 1;      /* hello: 1 waits for a free screen, 2 shows, 0 done */
+    int rfd = -1, st = 0, fails = 0, asked = 0;
     pid_t child = 0;
-    int64_t t_run = 0, next_draw = 0, next_logs = 0, next_cfg = 0, next_bat = 0, stop_at = 0, hello_at = 0, ask_at = 0;
+    int64_t t_run = 0, next_draw = 0, next_logs = 0, next_cfg = 0, next_bat = 0, stop_at = 0, ask_at = 0;
     const int64_t end = dry_secs > 0 ? g_t0 + (int64_t)dry_secs * 1000 : INT64_MAX;   /* (tests) */
     int taken = 0;                                              /* fpvOS has the radio now */
     int64_t next_other = 0;
@@ -1178,7 +1169,7 @@ int main(int argc, char **argv) {
             if (child < 0) { logf_("cannot start the receiver: %s", strerror(errno)); child = 0; snprintf(D.why, sizeof D.why, "The receiver did not start"); break; }
         }
         struct pollfd pf[3] = { { rfd, POLLIN, 0 }, { g_kfd[0], POLLIN, 0 }, { g_kfd[1], POLLIN, 0 } };   /* (a negative fd is left out) */
-        poll(pf, 3, P.ui ? 0 : hello ? 30 : 100);
+        poll(pf, 3, P.ui ? 0 : 100);
         if (rfd >= 0 && (pf[0].revents & (POLLIN | POLLHUP))) {
             const ssize_t r = read(rfd, buf + have, sizeof buf - 1 - have);
             if (r <= 0) { close(rfd); rfd = -1; }
@@ -1198,16 +1189,16 @@ int main(int argc, char **argv) {
         int leave = 0;
         const int g = glance(now);
         if (g == G_LEAVE) leave = 1;
-        else if (g != G_NONE && !stop_at && !hello) popup_open(g == G_QUICK, now);
+        else if (g != G_NONE && !stop_at) popup_open(g, now);
         if (P.ui) {
             const int key = tg_ui_key(P.ui, 60), busy = L.scanning || L.hunt || (L.bind >= AV_BIND_WAIT && L.bind < AV_BIND_OK);
             now = mono_ms();
             if (key != TG_UI_NONE || busy) P.key_at = now;
             const int seen = av_bound(&M, &L, now);
-            if (key == TG_UI_EXIT) { popup_close(); leave = !g_quit; }
-            else if (!seen) { popup_close(); logf_("bound: the menu has faded to the picture"); }
-            else if ((key != TG_UI_NONE && av_key(&M, &HOST, &L, &C, key, now)) || now - P.key_at > (M.quick ? IDLE_QUICK : IDLE_MENU)) popup_close();
-            else if (key != TG_UI_NONE || track || (seen > 0 && seen < 255) || (seen == 255 && now - P.drawn >= 200) || (busy && now - P.drawn >= 400)) popup_draw(now, 1);
+            const int action = key == TG_UI_NONE || key == TG_UI_EXIT || !seen ? AV_STAY : av_key(&M, &HOST, &L, &C, key, now);
+            if (key == TG_UI_EXIT || action == AV_EXIT) { popup_close(); leave = !g_quit; }
+            else if (!seen || action == AV_CLOSE || now - P.key_at > (M.quick ? IDLE_QUICK : IDLE_MENU)) popup_close();
+            else if (key != TG_UI_NONE || track || (busy && now - P.drawn >= 400)) popup_draw(now, 1);
             else if (now - P.drawn >= 500) popup_draw(now, 0);
             if (!P.ui) next_draw = next_logs = 0;
         }
@@ -1215,7 +1206,7 @@ int main(int argc, char **argv) {
         /* the end, or another start */
         static const char *by; static int64_t by_at;
         if (!stop_at && !by && (g_quit || leave || now >= end || leave_asked())) {
-            by = g_quit ? "a signal" : leave ? "Back held" : now >= end ? "the test's length" : "another aircraft, or Stop"; by_at = now;
+            by = g_quit ? "a signal" : leave ? "Exit requested" : now >= end ? "the test's length" : "another aircraft, or Stop"; by_at = now;
             rec_leave(now);
         }
         if (!stop_at && by && (!(V.due || V.out) || strcmp(L.link, "video") || now - by_at > 1200)) {      /* (a VTX that records hears first that it is to stop) */
@@ -1277,14 +1268,7 @@ int main(int argc, char **argv) {
             if (child && !asked && C.autoch != g_with.autoch && do_order(C.autoch ? "auto 1" : "auto 0")) g_with.autoch = C.autoch;
             if (child && !asked && (L.channel != g_with.channel || C.antennas != g_with.antennas || C.fcc != g_with.fcc)) g_restart = 1;
         }
-        if (hello == 1 && (!file_in_root(TG_FILE_UI_BUSY) || now - g_t0 > 8000) && overlay_open(O_HELLO) == 0) { hello_draw(0); hello = 2; hello_at = now; }
-        else if (hello == 1 && now - g_t0 > 9000) hello = 0;
-        else if (hello == 2) {
-            const int64_t t = now - hello_at;
-            hello_draw(t);
-            if (t >= HELLO_HOLD + HELLO_FADE) { hello = 0; overlay_off(); logf_("logotype shown for %d ms", (int)t); }
-        }
-        if (!hello && (!P.ui || L.lost || O.mode == O_LOST || g_heat_box || O.mode == O_HEAT)) {
+        if (!P.ui || L.lost || O.mode == O_LOST || g_heat_box || O.mode == O_HEAT) {
             static int64_t next_lost, next_heat;
             const int want = C.overlay ? O_LOGS : L.lost ? O_LOST : g_heat_box ? O_HEAT : !C.feed ? O_OFF : av_feed_where(&L, &C) == AV_FEED_TOP ? O_TOP : O_FEED;
             if (want != O.mode && now >= next_draw) { if (overlay_open(want) != 0) next_draw = now + 1000; else next_draw = next_logs = 0; }
@@ -1294,7 +1278,7 @@ int main(int argc, char **argv) {
             else if (now >= next_heat) { next_heat = now + 250; heat_draw(now); }
             else if (now >= next_logs) { next_logs = now + 500; logs_draw(now - g_t0); }     /* never both at once: a frame names one changed part */
         }
-        feed_flag(C.feed && !hello && L.battery >= 0 && (O.map || P.ui));
+        feed_flag(C.feed && L.battery >= 0 && (P.ui ? M.quick : !!O.map));
         if (child && !asked) osd_order();
         { static int64_t next_home; if (now >= next_home) { next_home = now + 500; home(); } }
     }
@@ -1308,7 +1292,7 @@ int main(int argc, char **argv) {
     feed_flag(0);
     overlay_off();
     if (back) message_for("DJI's radio is NOT back: restart the goggles", 8000);
-    else if (!stop_at && !taken) { char t[128]; snprintf(t, sizeof t, "open-avatar ended: %.90s", D.why[0] ? D.why : "the receiver stopped"); message_for(t, 5000); }
+    else if (!stop_at && !taken) { char t[128]; snprintf(t, sizeof t, "Open Avatar ended: %.90s", D.why[0] ? D.why : "the receiver stopped"); message_for(t, 5000); }
     if (O.ui) tg_ui_close(O.ui);
     lease_give();
     save_all();

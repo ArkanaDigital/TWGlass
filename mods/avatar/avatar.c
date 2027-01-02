@@ -1,7 +1,5 @@
 /*
- * avatar.c — the Walksnail Avatar page: what the menu opens. Start (the session takes the radio: avatar_session, in
- * place of this program once the page closes), Stop, and the session's log. The state comes from the session's Home
- * status; the settings (log on screen, antennas, session length) are on the mod's settings page.
+ * avatar.c — Open Avatar receiver page. Select Aircraft starts the same session directly.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -33,47 +31,30 @@ static int lock_held(const char *path) {
     return held;
 }
 
-/* 1 while a session runs. The status is kept between looks: tg_status_load() leaves it as it is when the file has not changed (a
- * cleared one read as alive, so Start asked for a stop, 2026-12-28) */
-static int running(tg_status *s) {
-    static struct stat last;
-    static tg_status kept;
-    if (tg_status_load(g_status, &last, &kept) < 0) memset(&kept, 0, sizeof kept);
-    *s = kept;
-    return lock_held(g_lock);
-}
-
-/* The log's last lines, for the detail view */
+/* Skip the first partial line when a session log exceeds the detail view. */
 static void log_tail(char *out, size_t cap) {
-    FILE *f = fopen(g_log, "re");
-    out[0] = 0;
-    if (!f) { snprintf(out, cap, "No log yet: start a session."); return; }
-    static char buf[16384];
-    fseek(f, 0, SEEK_END);
-    const long n = ftell(f), take = n > (long)sizeof buf - 1 ? (long)sizeof buf - 1 : n;
-    fseek(f, n - take, SEEK_SET);
-    const size_t got = fread(buf, 1, (size_t)take, f);
-    fclose(f);
-    buf[got] = 0;
-    const char *s = buf;
-    if (take < n && (s = strchr(buf, '\n'))) s++;
-    if (!s) s = buf;
-    /* the newest at the end; keep what fits */
-    const size_t len = strlen(s);
-    snprintf(out, cap, "%s", len >= cap ? s + len - (cap - 1) : s);
+    const int fd = tg_status_open(g_log);
+    if (fd < 0) { snprintf(out, cap, "Start a session to see its log."); return; }
+    const off_t n = lseek(fd, 0, SEEK_END);
+    const off_t start = n >= (off_t)cap ? n - (off_t)cap + 1 : 0;
+    const ssize_t got = pread(fd, out, cap - 1, start);
+    close(fd);
+    if (got <= 0) { snprintf(out, cap, "No session events yet."); return; }
+    out[got] = 0;
+    char *next = start ? strchr(out, '\n') : NULL;
+    if (next && next[1]) memmove(out, next + 1, strlen(next + 1) + 1);
 }
 
 static int stop_session(tg_ui *ui) {
-    tg_status s;
-    if (running(&s) != 1) return 0;
+    if (!lock_held(g_lock)) return 0;
     FILE *f = fopen(g_leave, "we");
     if (!f) return -1;
     fputs("1\n", f);
     fclose(f);
-    tg_ui_message(ui, "Stopping Open Avatar", "The radio goes back to DJI's firmware");
+    tg_ui_message(ui, "Stopping Open Avatar", "Restoring DJI O4");
     tg_ui_present(ui);
     for (int i = 0; i < STOP_WAIT_S * 10; i++) {
-        if (running(&s) != 1) return 0;
+        if (!lock_held(g_lock)) return 0;
         if (tg_ui_key(ui, 100) == TG_UI_EXIT) return -1;
     }
     return -1;
@@ -82,47 +63,55 @@ static int stop_session(tg_ui *ui) {
 enum { DO_NOTHING, DO_START };
 
 static int page(tg_ui *ui) {
-    int sel = 1;
-    char note[96] = "";
+    static const uint32_t dots[] = { TG_UI_DOT_GREY, TG_UI_DOT_GREEN, TG_UI_DOT_AMBER, TG_UI_DOT_RED, TG_UI_DOT_BLUE };
+    int sel = 0, failed = 0;
+    struct stat last = {0};
+    tg_status s = {0};
     for (;;) {
-        tg_status s;
-        memset(&s, 0, sizeof s);
-        const int r = running(&s);
-        tg_ui_item it[8];
-        int n = 0;
-        memset(it, 0, sizeof it);
-        it[n++] = (tg_ui_item){ .label = "Session", .kind = TG_ITEM_HEADER };
-        const int i_start = n;
-        it[n++] = (tg_ui_item){ .label = r == 1 ? "Stop" : "Start", .kind = TG_ITEM_ACTION,
-                                .detail = r == 1 ? "DJI's radio firmware comes back" : "Bench only. Stops O4 and transmits on 5.8 GHz",
-                                .danger = r == 1 };
-        const int i_log = n;
-        it[n++] = (tg_ui_item){ .label = "Session log", .kind = TG_ITEM_ACTION, .detail = "The last lines of avatar.log" };
-        it[n++] = (tg_ui_item){ .label = "Settings: Mods, Open Avatar, Settings", .kind = TG_ITEM_NOTE };
-        it[n++] = (tg_ui_item){ .label = "Plug the VTX in once the state says Beacon", .kind = TG_ITEM_NOTE };
-        const uint32_t dot = r == 1 ? TG_UI_DOT_GREEN : TG_UI_DOT_GREY;
-        const tg_ui_tab tab = { .label = "Open Avatar", .icon = TG_ICON_PICTURE, .dot = r == 1 ? TG_UI_DOT_GREEN : 0 };
-        const tg_ui_line live[2] = { { .label = "Mode", .value = r == 1 ? "Avatar" : "O4", .dot = dot },
-                                     { .label = "State", .value = r == 1 && s.value[0] ? s.value : "Off", .dot = dot } };
-        const tg_ui_screen sc = { .tabs = &tab, .ntabs = 1, .focus = 1,
-                                  .head = { .title = "Open Avatar", .status = r == 1 ? s.detail : NULL, .note = note[0] ? note : NULL },
-                                  .live = live, .nlive = 2, .items = it, .n = n, .sel = sel, .hint = "BACK  close" };
+        const int active = lock_held(g_lock);
+        const int live = active && tg_status_load(g_status, &last, &s) >= 0 && tg_status_writer_alive(&s) && s.value[0];
+        const uint32_t dot = live ? dots[s.tone] : active ? TG_UI_DOT_AMBER : TG_UI_DOT_GREY;
+        const char *state = live ? (s.shortv[0] ? s.shortv : s.value) : active ? "Starting" : "Off";
+        if (!active) failed = 0;
+        const tg_ui_tab tab = { .label = "Open Avatar", .icon = TG_ICON_PICTURE, .dot = active ? dot : 0 };
+        const tg_ui_line lines[] = {
+            { .label = "Band", .value = "5.8 GHz", .dot = TG_UI_DOT_GREY },
+            { .label = "State", .value = state, .dot = dot },
+        };
+        const tg_ui_item items[] = {
+            { .kind = TG_ITEM_ACTION, .label = active ? "Stop" : "Start", .danger = active,
+              .detail = active ? "Return the radio to DJI O4" : "Bench only. Stops O4 and transmits on 5.8 GHz" },
+            { .kind = TG_ITEM_SUBMENU, .label = "Session log" },
+            { .kind = TG_ITEM_HEADER, .label = "BINDING" },
+            { .kind = TG_ITEM_NOTE, .label = "Power only the VTX you want to bind." },
+            { .kind = TG_ITEM_NOTE, .label = "Press OK in the viewer and choose Bind VTX." },
+        };
+        tg_ui_screen sc = { .tabs = &tab, .ntabs = 1, .focus = 1,
+            .head = { .title = "Open Avatar", .status = failed ? NULL : live ? s.value : "Walksnail",
+                      .note = failed ? "Could not stop" : NULL, .note_failed = failed },
+            .live = lines, .nlive = 2, .items = items, .n = sizeof items / sizeof items[0], .sel = sel, .hint = "BACK  close" };
         tg_ui_pane(ui, &sc);
         tg_ui_present(ui);
-        const int k = tg_ui_key(ui, 1000);
-        if (k == TG_UI_BACK || k == TG_UI_EXIT) return DO_NOTHING;
-        if (k == TG_UI_UP) sel = tg_ui_move(it, n, sel, -1);
-        if (k == TG_UI_DOWN) sel = tg_ui_move(it, n, sel, 1);
-        if (k != TG_UI_OK) continue;
-        note[0] = 0;
-        if (sel == i_start) {
-            if (r == 1) { if (stop_session(ui) != 0) snprintf(note, sizeof note, "Did not stop"); continue; }
-            return DO_START;
+        int k;
+        for (;;) {
+            k = tg_ui_key(ui, 1000);
+            if (k == TG_UI_NONE && !active && !lock_held(g_lock)) continue;
+            if (k != TG_UI_UP && k != TG_UI_DOWN) break;
+            sel = tg_ui_move(items, sc.n, sel, k == TG_UI_UP ? -1 : 1);
+            const int prev = sc.sel;
+            sc.sel = sel;
+            tg_ui_reselect(ui, &sc, prev);
+            tg_ui_present(ui);
         }
-        if (sel == i_log) {
+        if (k == TG_UI_BACK || k == TG_UI_EXIT) return DO_NOTHING;
+        if (k != TG_UI_OK) continue;
+        if (!sel) {
+            if (!active) return DO_START;
+            failed = stop_session(ui) != 0;
+        } else {
             static char text[12000];
             log_tail(text, sizeof text);
-            if (tg_ui_detail(ui, "Open Avatar session log", text, 0) < 0) return DO_NOTHING;
+            if (tg_ui_detail(ui, "Session log", text, 0) < 0) return DO_NOTHING;
         }
     }
 }
@@ -134,7 +123,7 @@ int main(int argc, char **argv) {
     snprintf(g_leave, sizeof g_leave, "%s/" TG_FPVOS_LEAVE_FILE, g_run);
     snprintf(g_log, sizeof g_log, "%s/" TG_FPVOS_LOG_FILE, g_run);
     snprintf(g_lock, sizeof g_lock, "%s/" TG_AVATAR_SESSION_LOCK, g_run);
-    if (argc > 1 && !strcmp(argv[1], "--start")) {   /* the AVATAR row in Select Aircraft: at once, no page */
+    if (argc > 1 && !strcmp(argv[1], "--start")) {   /* OPEN AVATAR in Select Aircraft skips this page. */
         if (lock_held(g_lock)) return 0;
     } else {
         tg_ui *ui = tg_ui_open_popup("avatar");

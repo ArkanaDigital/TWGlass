@@ -8,7 +8,7 @@
   "name": "Open Avatar",
   "version": "0.9.4",
   "summary": "Walksnail Avatar (Moonlight) on Goggles 3, firmware 01.00.1600. Bench only. Stops O4 and transmits on 5.8 GHz during a session.",
-  "description": "Keep the aircraft disarmed. Choose OPEN AVATAR in Select Aircraft to use the built-in radio. Push up for the quick bar or press the joystick to bind, scan, change VTX settings and record. Hold Back to return to DJI. Experimental, untested on TWGlass hardware.",
+  "description": "Keep the aircraft disarmed. Choose OPEN AVATAR in Select Aircraft. Press OK to bind a VTX, tune or change camera settings. Push up for the quick bar. Hold Back to return to DJI. Experimental, untested on TWGlass hardware.",
   "authors": [
     {
       "name": "Rockthecasbahh",
@@ -53,16 +53,8 @@
     "assets/ml_desc.bin",
     "assets/ml_cells_qpsk.bin",
     "assets/ml_cells_qam16.bin",
-    "assets/logo_tile.rgba",
-    "assets/logo_type.rgba",
-    "assets/logo_type_small.rgba",
-    "assets/body.tgf",
-    "assets/strong.tgf",
-    "assets/small.tgf",
-    "assets/title.tgf",
-    "assets/mono.tgf",
-    "assets/Quicksand-OFL.txt",
-    "assets/Atkinson-OFL.txt",
+    "assets/tile.rgba",
+    "assets/icon.rgba",
     "THIRD-PARTY-NOTICES",
     "NOTICE",
     "LICENSE"
@@ -289,10 +281,14 @@
       "label": "Open Avatar",
       "subtitle": "Bench only. Stops O4 and transmits on 5.8 GHz",
       "run": "avatar",
-      "page_label": "Open Avatar",
-      "priority": 205
+      "page_label": "Receiver",
+      "priority": 205,
+      "icon": "assets/icon.rgba"
     }
   ],
+  "page": {
+    "status": true
+  },
   "home": {
     "order": 27,
     "glyph": "picture",

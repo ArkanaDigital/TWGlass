@@ -17,6 +17,8 @@
     "log_max_bytes": 2097152,
     "logs_kept": 4,
     "guard_ms": 250,
+    "video_report_ms": 2000,
+    "confirm_ms": 5000,
     "restore_rounds": 120,
     "restore_tries": 3,
     "link_grace_ms": 10000,

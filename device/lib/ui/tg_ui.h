@@ -181,6 +181,9 @@ int tg_ui_dropdown(tg_ui *ui, const char *title, const char *const *options, int
 /* A modal with all of `text`, wrapped, under `title`; Up and Down scroll, OK or Back closes it. `level` colours the
  * title like a log row (0 plain, 1 warning, 2 error). 0 when closed, -1 on exit. */
 int tg_ui_detail(tg_ui *ui, const char *title, const char *text, int level);
+/* Draw over a freshly painted pane without waiting for input. A live receiver
+ * must continue to drain telemetry while a confirmation is open. Focus 0 is OK. */
+void tg_ui_draw_dialog(tg_ui *ui, const char *title, const char *text, const char *ok, const char *alt, int danger, int focus);
 /* A modal over the last screen: 1 for `ok`, 0 for `alt` (or Back), -1 on exit. */
 int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok, const char *alt, int danger);
 

@@ -13,7 +13,7 @@
  * During a session the row has the tick. DJI's menu drops a press on the ticked row, so the getter answers "none" while a
  * press is looked at: OPEN AVATAR can open the list, and the aircraft DJI's UI still has can end the session.
  *
- * What was there is called through, whatever it is. Put in after the rows of the Analog mod (at once), OpenOFDM (3 s)
+ * What was there is called through, whatever it is. Put in after the rows of the Analog mod (at once), HDZero (3 s)
  * and fpvOS (6 s), so theirs come before this one and their presses pass through here. That matters: fpvOS does not know
  * us, and would take the radio from a running session. And two mods must not change the same table at the same time.
  *
@@ -94,43 +94,42 @@ static int launch(const char *line)
     return tg_request_put(g_launch, "avatar", line, strlen(line), path, sizeof path);
 }
 
-/* The session looks for this file (service/fpvos_session.c) */
-static void leave(void)
+/* avatar_session.c checks for this file before restoring O4. */
+static int leave(void)
 {
     const int fd = open(g_leave, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
-    if (fd >= 0) close(fd);
-    else NOTE(TG_WARN, "another aircraft was chosen, but the session cannot be told");
+    if (fd < 0) {
+        NOTE(TG_WARN, "cannot stop Open Avatar to switch aircraft");
+        return 0;
+    }
+    close(fd);
+    return 1;
 }
 
-/* The logo as the row's picture. After stock_ui_icon() of tinkerglass's Analog mod (AGPL-3.0-or-later), which found out what the tile takes */
+/* Same canvas as the Analog and HDZero rows. EW takes premultiplied BGRA. */
 #define ICON_W 200      /* of DuStatusMenuUavSwitchIndexedImageMenuItem's image */
 #define ICON_H 120
-static unsigned char g_icon[ICON_W * ICON_H * 4];       /* the UI's premultiplied BGRA */
+static unsigned char g_icon[ICON_W * ICON_H * 4];
 static int g_icon_ok;
 static uint64_t xy(int x, int y) { return (uint32_t)x | (uint64_t)(uint32_t)y << 32; }
 
-static void icon_load(void)     /* assets/logo_tile.rgba (brand/gen_brand.py): "NC02", width, height, then runs: count, RGBA */
+static int icon_load(const char *path)
 {
-    char p[256];
-    unsigned char h[12];
-    if (H->path(TG_PATH_KIND_FILES, NULL, p, (int)sizeof p - 32) <= 0) return;
-    strcat(p, "/assets/logo_tile.rgba");
-    const int fd = open(p, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return;
-    static unsigned char runs[32768];
-    ssize_t n = 0;
-    if (read(fd, h, 12) == 12 && !memcmp(h, "NC02", 4) && (h[4] | h[5] << 8) == ICON_W && (h[8] | h[9] << 8) == ICON_H)
-        n = read(fd, runs, sizeof runs);
-    close(fd);
-    size_t at = 0;
-    for (ssize_t i = 0; i + 5 <= n && at + runs[i] * 4u <= sizeof g_icon; i += 5) {
-        const unsigned a = runs[i + 4];
-        for (int k = 0; k < runs[i]; k++, at += 4) {
-            for (int c = 0; c < 3; c++) g_icon[at + (size_t)c] = (unsigned char)((runs[i + 3 - c] * a + 127) / 255);
-            g_icon[at + 3] = (unsigned char)a;
-        }
+    FILE *f = fopen(path, "re");
+    if (!f) return 0;
+    struct { char tag[4]; uint32_t w, h; } head;
+    const int ok = fread(&head, sizeof head, 1, f) == 1 && !memcmp(head.tag, "NC01", 4)
+                   && head.w == ICON_W && head.h == ICON_H && fread(g_icon, sizeof g_icon, 1, f) == 1;
+    fclose(f);
+    if (!ok) return 0;
+    for (size_t i = 0; i < sizeof g_icon; i += 4) {
+        unsigned char *p = g_icon + i;
+        const unsigned r = p[0], a = p[3];
+        p[0] = (unsigned char)((p[2] * a + 127) / 255);
+        p[1] = (unsigned char)((p[1] * a + 127) / 255);
+        p[2] = (unsigned char)((r * a + 127) / 255);
     }
-    g_icon_ok = at == sizeof g_icon;
+    return 1;
 }
 
 static void *make_icon(void)
@@ -210,7 +209,7 @@ static void hook_set(void *self, int index)
         NOTE(TG_INFO, "OPEN AVATAR -> %s", on ? "runs already" : "start");
     } else {
         if (!on) { g_ew.set(self, index); return; }
-        leave();
+        if (!leave()) return;
         NOTE(TG_INFO, "row %d chosen: the session ends", index);
         /* The aircraft the UI still has: the stock setter would see nothing to do and leave the menu open */
         if (index < g_stock_rows && index != *(int32_t *)((char *)self + UAV_INDEX)) { g_ew.set(self, index); return; }
@@ -336,6 +335,7 @@ static void *worker(void *arg)
         if (!h) h = dlopen(TG_PATH_DJI_LIB_DIR "/libew_gls.so", RTLD_NOW | RTLD_NOLOAD);
         if (h) {
             usleep(SETTLE_MS * 1000);
+            g_icon_ok = icon_load(TG_PATH_CURRENT TG_AVATAR_ASSETS "/tile.rgba");
             ew_syms_t s;
             resolve(h, &s);
             aircraft_install(&s);
@@ -351,7 +351,6 @@ void aircraft_start(const tg_host *host)
 {
     H = host;
     snprintf(g_launch, sizeof g_launch, "%s/%s", TG_PATH_RUN, TG_FILE_LAUNCH);
-    icon_load();
     char run[200];
     if (H->path(TG_PATH_KIND_RUN, NULL, run, sizeof run) <= 0) return;
     snprintf(g_lock, sizeof g_lock, "%s/" TG_AVATAR_SESSION_LOCK, run);

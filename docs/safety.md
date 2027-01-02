@@ -47,7 +47,10 @@ after a crash. Hold **Back** for 1.5 seconds to exit and verify O4 video
 and control before use.
 
 Host tests cover targeting, menu dispatch, stale and armed status, lock
-inheritance and a simulated restore. **Not yet validated on TWGlass
+inheritance and a simulated restore. Simulated input covers menu navigation,
+binding confirmation and retry, an armed update during confirmation, quick
+bar timeouts and stale video reports in the web app. The menu and HUD were
+rendered on macOS with simulated data. **Not yet validated on TWGlass
 hardware** are the G3 menu, VTX binding, video, transmission, recording,
 temperature warnings, coexistence and O4 recovery.
 

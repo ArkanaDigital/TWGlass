@@ -10,6 +10,8 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 - [Open Avatar](mods/avatar) adds Walksnail Avatar video and VTX controls to
   the regular mod picker as an opt-in alpha for firmware `01.00.1600`.
   Bench only. Sessions interrupt O4 and transmit on 5.8 GHz.
+- Select Aircraft, the binding guide, receiver menu, quick bar and HUD use
+  TWGlass controls and styling. The web app shows live video status.
 
 ### Analog on Goggles N3
 

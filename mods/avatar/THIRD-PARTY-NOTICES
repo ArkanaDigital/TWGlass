@@ -16,7 +16,8 @@ Documentation used for facts about the Avatar link; no code was taken from these
 - Fire18Parrot/AVATAR-SBC-VRX (GPL-2.0-only) — https://github.com/Fire18Parrot/AVATAR-SBC-VRX
 - Fire18Parrot/Walksnail-Open — https://github.com/Fire18Parrot/Walksnail-Open
 
-Fonts in assets/ (as bitmaps, made by brand/gen_brand.py):
+The TWGlass UI uses the shared TWGlass fonts. The following bitmap fonts
+and licenses are included only in the upstream source archive:
 - body.tgf, strong.tgf, small.tgf, title.tgf: Quicksand Bold, Copyright 2011 The Quicksand Project Authors, SIL Open Font License 1.1 (assets/Quicksand-OFL.txt)
 - mono.tgf: Atkinson Hyperlegible Mono, Copyright Braille Institute of America, SIL Open Font License 1.1 (assets/Atkinson-OFL.txt), as in tinkerglass
 The OSD's glyphs are not part of this mod: DJI's own, or those chosen in tinkerglass's OSD Fonts.
