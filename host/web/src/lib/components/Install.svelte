@@ -94,7 +94,7 @@
         {@const on = chosen.includes(x.id) || !!needed}
         <li>
           <label class="mod" class:on>
-            <input type="checkbox" checked={on} disabled={!!needed} onchange={(e) => toggle(x.id, e.currentTarget.checked)} />
+            <input id="mod-choice-{x.id}" type="checkbox" checked={on} disabled={!!needed} onchange={(e) => toggle(x.id, e.currentTarget.checked)} />
             <span class="mico"><Icon name={icon(x)} size={22} /></span>
             <span class="body">
               <span class="name"><strong>{x.name}</strong>
@@ -150,7 +150,7 @@
   .mod:hover { border-color: var(--line-strong); }
   .mod.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface)); }
   .mod input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-  .mod:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .mod:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
   .mico { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; background: var(--surface-2); color: var(--muted); flex: none; }
   .on .mico { background: var(--accent-soft); color: var(--accent); }
   .body { display: grid; gap: 3px; flex: 1; min-width: 0; }

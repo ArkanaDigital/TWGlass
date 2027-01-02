@@ -2,6 +2,7 @@
   // Installed: what runs, start at power-on, the mods with their settings; logs and the rest
   // (developer, uninstall) one tab away. No pause switch: Stop plus start at power-on off does the
   // same; the kill switch (`tg boot never`) still shows here, with Resume, when it is on.
+  import { tick } from "svelte";
   import { app } from "#web/app.svelte.ts";
   import DeviceStatus from "./DeviceStatus.svelte";
   import OverviewTabs from "./OverviewTabs.svelte";
@@ -12,7 +13,8 @@
   import SystemStats from "./SystemStats.svelte";
   import ModCard from "./ModCard.svelte";
   import Working from "./Working.svelte";
-  import type { Manifest } from "#core/mod/manifest.ts";
+  import { device } from "#core/contract.ts";
+  import { isAlpha, supportsFirmware, type Manifest } from "#core/mod/manifest.ts";
   import { formatKb, sdCard, type SystemInfo } from "#core/sysinfo.ts";
   import { IS_DEV } from "#web/site.ts";
 
@@ -39,6 +41,18 @@
   let tab = $state<"mods" | "logs" | "more">(hash === "logs" || hash === "more" ? hash : "mods");
   let confirmRemove = $state(false);
   const fwOk = $derived(app.fw?.status === "supported");
+  const avatar = $derived.by(() => {
+    if (!s?.installed || app.lost || !fwOk || !app.fw?.version || installedMods.some((m) => m.id === "avatar")) return null;
+    const mod = app.bundle?.meta.mods.find((m) => m.manifest.id === "avatar")?.manifest;
+    return mod && supportsFirmware(mod, device.platform, app.fw.version) ? mod : null;
+  });
+  async function showAvatar() {
+    app.screen = "install";
+    await tick();
+    const choice = document.getElementById("mod-choice-avatar");
+    choice?.focus({ preventScroll: true });
+    choice?.closest("label")?.scrollIntoView({ block: "center" });
+  }
 
   const without = (id: string) => app.install(installedMods.map((m) => m.id).filter((x) => x !== id), { ram: false });
   const update = (ram: boolean) => app.install(app.update?.selection ?? app.selection(), { ram });
@@ -61,6 +75,18 @@
   });
   const sd = $derived(info ? sdCard(info.disks) : null);
 </script>
+
+{#snippet modActions()}
+  {#if avatar}
+    <button class="ghost" onclick={showAvatar} disabled={!!app.busy}>
+      <Icon name="sparkle" size={17} /> Add {avatar.name}
+      {#if isAlpha(avatar)}<span class="pill warn">Alpha</span>{/if}
+    </button>
+  {/if}
+  <button onclick={() => (app.screen = "install")} disabled={!!app.busy}>
+    <Icon name="puzzle" size={17} /> Add or remove mods
+  </button>
+{/snippet}
 
 <div class="stack">
   <DeviceStatus {phase} busy={!!app.busy} adb={!app.link && !!app.dev} disconnect={app.disconnect}>
@@ -191,9 +217,7 @@
               </button>
             {/each}
           </div>
-          <button class="add-mods" onclick={() => (app.screen = "install")} disabled={!!app.busy}>
-            <Icon name="puzzle" size={17} /> Add or remove mods
-          </button>
+          {@render modActions()}
         </aside>
         <div class="mods-detail">
           {#each installedMods as m (m.id)}
@@ -210,7 +234,7 @@
         <h3>No mods yet</h3>
         <p class="muted">Only the core services are installed. Add a mod to see it here.</p>
       </div>
-      <div><button onclick={() => (app.screen = "install")} disabled={!!app.busy}><Icon name="puzzle" size={18} /> Add or remove mods</button></div>
+      <div class="row">{@render modActions()}</div>
     {/if}
   {:else if tab === "logs"}
     <Logs />
@@ -261,7 +285,6 @@
   .mod-name { font-weight: 640; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mod-ver { font-size: 12px; font-weight: 500; }
   .unsaved-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
-  .add-mods { width: 100%; }
   .mods-detail { min-width: 0; }
   .mods-pane.hidden { display: none; }
   @media (max-width: 760px) {
