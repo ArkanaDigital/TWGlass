@@ -230,7 +230,7 @@ static void home(void) {
 
 /* Storing waits until the value is in the flash, which took 4 s while something else was writing there (2026-12-29); the menu and the row must not stand still for that.
  * So a thread stores, and until it is done a value is taken from here */
-static struct { pthread_mutex_t mu; pthread_cond_t cv; int runs, n; struct { char key[24], value[24]; } it[12]; char bad[120]; } g_sv = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
+static struct { pthread_mutex_t mu; pthread_cond_t cv; int runs, n; struct { char key[24], value[24]; } it[TG_LIMIT_SETTINGS_FIELDS]; char bad[120]; } g_sv = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
 static void *saver(void *u) {
     (void)u;
     pthread_mutex_lock(&g_sv.mu);
@@ -868,8 +868,6 @@ static void hunt_said(int mhz, const char *line) {
     L.hunted = found ? 1 : strstr(line, "none=1") ? 2 : 0;
     if (L.hunted == 2) event("The VTX did not answer on any channel");
 }
-static void do_bind(void) { (void)do_order("bind"); }
-static void do_bind_stop(void) { (void)do_order("cancel"); }
 static int do_log_tail(char *out, size_t n) {
     char p[320];
     path_in(p, sizeof p, g_run, TG_FPVOS_LOG_FILE);
@@ -885,7 +883,7 @@ static int do_log_tail(char *out, size_t n) {
     if (nl) { r -= (size_t)(nl + 1 - out); memmove(out, nl + 1, r + 1); }
     return (int)r;
 }
-static const av_host HOST = { do_order, do_config, do_channel, do_scan, rec_press_menu, do_bind, do_bind_stop, do_log_tail, DATA_DIR, AVATAR_VERSION };
+static const av_host HOST = { do_order, do_config, do_channel, do_scan, rec_press_menu, do_log_tail, DATA_DIR, AVATAR_VERSION };
 
 static int stock(void) {
     if (!run_file(TG_FPVOS_RADIO_FILE, -1)) return 0;
@@ -1180,7 +1178,7 @@ int main(int argc, char **argv) {
         const int track = av_track(&M, &HOST, &L, now);
         L.to_size = M.big_id ? M.big_size : 0; L.to_fps = M.big_fps;
         if (L.bound[0]) { saved_use(L.bound); L.bound[0] = 0; }
-        else if (L.vtx[0] && !strcmp(L.link, "video") && (L.bind == 0 || L.bind >= AV_BIND_OK)) saved_use(L.vtx);
+        else if (L.vtx[0] && !strcmp(L.link, "video") && (L.bind == 0 || L.bind == AV_BIND_OK)) saved_use(L.vtx);
         lost_look(now, stop_at || g_restart || asked);
         heat_look(now);
         rec_look(now);

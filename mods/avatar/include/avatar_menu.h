@@ -69,8 +69,6 @@ typedef struct {
     void (*channel)(int index);
     void (*scan)(int find);                                           /* find: call the VTX channel by channel, and stay where it answers; else how busy they are */
     void (*record)(void);                                             /* starts, or stops what runs */
-    void (*bind)(void);
-    void (*bind_stop)(void);
     int  (*log_tail)(char *out, size_t n);                            /* the end of the session's log */
     const char *data_dir;                                             /* where the values sent to each VTX are kept */
     const char *version;
@@ -81,7 +79,7 @@ enum { AVS_SCENE, AVS_EV, AVS_SAT, AVS_SHARP, AVS_WB, AVS_ROTATE, AVS_RATIO, AVS
        AVS_EIS, AVS_RECTIME, AVS_RSAT, AVS_RSHARP, AVS_FLICKER, AVS_POWER, AVS_STANDBY, AVS_SIZE, AVS_FPS, AVS_TYPE, AVS_COUNT };      /* (AVS_TYPE: which VTX it is, told by the user; not sent) */
 
 typedef struct {
-    int     bind_ran; int64_t bound_at;       /* the bind page: a binding has begun since it was opened; when the VTX was bound */
+    int     bind_id, bind_ran; int64_t bound_at;  /* distinguish a new request from the previous attempt's last report */
     int     page, row, edit, pick;       /* edit: a value is being chosen, pick: which */
     int     quick, tile;                      /* the quick bar instead of the menu; its tile */
     int     ask, ask_sel, ask_arg;            /* a question over the menu */

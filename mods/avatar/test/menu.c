@@ -21,11 +21,15 @@ static av_live L = { .link = "video", .channel = MLC_CHP, .battery = 85, .ok = 9
     .size = 1080, .cam = 60, .fps = 60, .kbps = 46700, .ms = 32, .bars = 4, .mod = 6, .wide = 1 };
 static av_config C = { .feed = 1, .osd = 1, .ranging = 1, .quality = 3, .autoch = 1, .weak = 1, .takeoff = 1 };
 static int binds, cancels, tunes, scans;
-static void bind_start(void) { binds++; }
-static void cancel(void) { cancels++; }
+static int order(const char *text) {
+    if (!strcmp(text, "bind")) return ++binds;
+    assert(!strcmp(text, "cancel"));
+    cancels++;
+    return 100;
+}
 static void tune(int i) { assert(i == 4); tunes++; }
 static void scan(int find) { assert(find); scans++; }
-static av_host H = { .bind = bind_start, .bind_stop = cancel, .channel = tune, .scan = scan, .data_dir = ".", .version = "test" };
+static av_host H = { .order = order, .channel = tune, .scan = scan, .data_dir = ".", .version = "test" };
 static int64_t now = 10000;
 static const char *out;
 
@@ -90,15 +94,30 @@ int main(int argc, char **argv) {
     key(TG_UI_OK);
     key(TG_UI_LEFT);
     key(TG_UI_OK);
+    L.cmd_id = M.bind_id;
+    L.cmd_state = AV_REFUSED;
+    L.bind = 0;
+    assert(av_bound(&M, &L, now) < 0 && bind_step(&M, &L) == AV_BIND_FAILED);
+    key(TG_UI_OK);
+    L.bind = AV_BIND_WAIT;
+    assert(binds == 3 && av_bound(&M, &L, now) < 0);
     L.bind = AV_BIND_FAILED;
     shot("failed");
     key(TG_UI_OK);
-    assert(binds == 3);
+    assert(binds == 4 && bind_step(&M, &L) == 0);
+    key(TG_UI_OK);
+    assert(binds == 4);
     L.bind = AV_BIND_OK;
     assert(av_bound(&M, &L, now) < 0);
     L.bind = AV_BIND_HEARD;
     assert(av_bound(&M, &L, now) < 0);
-    L.bind = AV_BIND_OK;
+    av_parse(&L, "ml-status bind=5 new=00000001");
+    assert(L.fresh && !L.bound[0] && av_bound(&M, &L, now) < 0);
+    L.bind = AV_BIND_AGAIN;
+    now += 1600;
+    assert(av_bound(&M, &L, now) < 0 && !M.bound_at);
+    av_parse(&L, "ml-status bind=6 new=00000001 mv=16100");
+    assert(L.bound[0]);
     assert(av_bound(&M, &L, now) > 0);
     shot("bound");
     assert(av_bound(&M, &L, now + 1600) == 0);

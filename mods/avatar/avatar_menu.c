@@ -108,13 +108,25 @@ static void go(av_menu *m, int page) {
 
 static void ask(av_menu *m, int what, int arg) { m->ask = what; m->ask_arg = arg; m->ask_sel = 0; }
 
+static void start_binding(av_menu *m, const av_host *h) {
+    m->bind_ran = 0;
+    m->bound_at = 0;
+    m->bind_id = h->order("bind");
+}
+
+static int bind_step(const av_menu *m, const av_live *l) {
+    if (!m->bind_id) return AV_BIND_FAILED;
+    if (!m->bind_ran || l->bind < AV_BIND_WAIT || l->bind > AV_BIND_FAILED) return 0;
+    return l->bind;
+}
+
 static void answer(av_menu *m, const av_host *h, const av_live *l, int64_t now) {
     const int what = m->ask, arg = m->ask_arg;
     m->ask = ASK_NONE;
     switch (what) {
     case ASK_CHANNEL: h->channel(arg); note(m, "Changing channel", AMBER, now + 6000); break;
     case ASK_SCAN: h->scan(0); note(m, "Scanning\xe2\x80\xa6", AMBER, now + 9000); break;
-    case ASK_BIND: go(m, BIND); m->bind_ran = 0; m->bound_at = 0; h->bind(); break;
+    case ASK_BIND: go(m, BIND); start_binding(m, h); break;
     case ASK_RESET:
         for (int k = 0; k < C_COUNT; k++) {
             static const int dflt[C_COUNT] = { [C_FEED] = 1, [C_RANGING] = 1, [C_WEAK] = 1, [C_LOWBAT] = 3, [C_AUTO] = 1, [C_OSD] = 1, [C_QUALITY] = 3, [C_RECDEV] = MLV_BOTH, [C_TAKEOFF] = 1 };
@@ -214,7 +226,7 @@ static int menu_key(av_menu *m, const av_host *h, const av_live *l, const av_con
     }
     if (m->page >= TABS) {
         if (key == TG_UI_BACK || (key == TG_UI_LEFT && m->page != GRID)) {
-            if (m->page == BIND && !m->bound_at && l->bind < AV_BIND_OK) h->bind_stop();
+            if (m->page == BIND && bind_step(m, l) < AV_BIND_OK) h->order("cancel");
             m->page = parent(m->page);
             m->row = m->back_row[m->page];
         } else if (m->page == GRID) {
@@ -225,9 +237,8 @@ static int menu_key(av_menu *m, const av_host *h, const av_live *l, const av_con
             } else if (key == TG_UI_LEFT || key == TG_UI_RIGHT)
                 m->row = (m->row + (key == TG_UI_RIGHT ? 1 : AV_CHANNELS - 1)) % AV_CHANNELS;
             else m->row = (m->row + 4) % AV_CHANNELS;
-        } else if (m->page == BIND && key == TG_UI_OK && l->bind == AV_BIND_FAILED && !flying(m, l, now)) {
-            m->bind_ran = 0;
-            h->bind();
+        } else if (m->page == BIND && key == TG_UI_OK && bind_step(m, l) == AV_BIND_FAILED && !flying(m, l, now)) {
+            start_binding(m, h);
         } else if (m->page == LOGS) {
             if (key == TG_UI_UP) m->scroll++;
             if (key == TG_UI_DOWN && m->scroll) m->scroll--;
@@ -284,8 +295,10 @@ int av_key(av_menu *m, const av_host *h, const av_live *l, const av_config *c, i
 int av_bound(av_menu *m, const av_live *l, int64_t now) {
     if (m->quick || m->page != BIND) return -1;
     /* Don't accept the previous attempt's success while the new request is in flight. */
-    if (l->bind >= AV_BIND_WAIT && l->bind < AV_BIND_LINK) m->bind_ran = 1;
-    if (!m->bound_at && m->bind_ran && (l->bind == AV_BIND_OK || (l->bind == AV_BIND_LINK && l->fresh))) m->bound_at = now;
+    if (l->cmd_id == m->bind_id && l->cmd_state == AV_REFUSED) m->bind_id = 0;
+    if (l->bind >= AV_BIND_WAIT && l->bind <= AV_BIND_LINK) m->bind_ran = 1;
+    if (bind_step(m, l) != AV_BIND_OK) m->bound_at = 0;
+    else if (!m->bound_at) m->bound_at = now;
     return !m->bound_at ? -1 : now - m->bound_at < 1500 ? 255 : 0;
 }
 
@@ -359,11 +372,12 @@ static int bind_rows(tg_ui_item *rows, const av_menu *m, const av_live *l) {
         "Restarting VTX", "Connecting video", "VTX bound", "Binding failed"
     };
     static const int icons[] = {TG_ICON_DEVICES, TG_ICON_SIGNAL, TG_ICON_ROUTER, TG_ICON_REBOOT, TG_ICON_PICTURE};
-    const int step = m->bound_at ? AV_BIND_OK : l->bind == AV_BIND_OK || l->bind < 0 || l->bind > AV_BIND_FAILED ? 0 : l->bind;
+    const int step = bind_step(m, l);
     const int failed = step == AV_BIND_FAILED;
     rows[0] = (tg_ui_item){ .kind = TG_ITEM_HERO, .label = "Walksnail Avatar", .value = prompt[step],
         .icon = failed ? TG_ICON_FAULT : TG_ICON_SIGNAL, .level = 4, .dot = failed ? RED : m->bound_at ? GREEN : GOLD,
         .detail = m->bound_at ? "Returning to video…" : failed ? "Check the VTX and try again." :
+            step == AV_BIND_LINK && l->fresh ? "Verifying video. Keep the VTX powered on." :
             step == AV_BIND_WAIT ? "Press once, then wait for the connection." : "Keep the VTX powered on." };
     for (int i = 0; i < 5; i++) {
         const int done = !failed && step > i + 1, current = step == i + 1;
@@ -411,15 +425,16 @@ static void receiver_pane(av_menu *m, tg_ui *ui, const av_live *l, const av_conf
     };
     if (m->page == BIND) {
         title = "Bind VTX";
+        const int failed = bind_step(m, l) == AV_BIND_FAILED;
+        live[0].value = m->bound_at ? "Bound" : failed ? "Failed" : "Binding";
         if (tone != RED) {
-            state = m->bound_at ? "Bound" : l->bind == AV_BIND_FAILED ? "Failed" : "Binding";
-            tone = m->bound_at ? GREEN : l->bind == AV_BIND_FAILED ? RED : AMBER;
+            state = live[0].value;
+            tone = m->bound_at ? GREEN : failed ? RED : AMBER;
         }
-        live[0].value = m->bound_at ? "Bound" : l->bind == AV_BIND_FAILED ? "Failed" : "Binding";
         live[0].dot = tone;
-        hint = m->bound_at || l->bind == AV_BIND_FAILED ? "BACK  receiver" : "BACK  cancel";
+        hint = m->bound_at || failed ? "BACK  receiver" : "BACK  cancel";
         n = bind_rows(rows, m, l);
-        if (l->bind == AV_BIND_FAILED) sel = n - 1;
+        if (failed) sel = n - 1;
     } else if (m->page == LOGS) {
         title = "Session log";
         hint = "UP DOWN  scroll    BACK  device";

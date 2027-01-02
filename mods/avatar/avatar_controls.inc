@@ -105,7 +105,7 @@ const char *av_status(const av_live *l, const av_config *c, uint32_t *tone, char
     *tone = AMBER;
     if (l->hunt) return "Looking for the VTX";
     if (l->scanning) return "Scanning channels";
-    if (l->bind == AV_BIND_LINK && l->fresh) { *tone = GREEN; return "Bound"; }
+    if (l->bind == AV_BIND_LINK && l->fresh) return "Verifying video";
     if (l->bind >= AV_BIND_WAIT && l->bind < AV_BIND_OK) return bind[l->bind];
     if (l->two) { *tone = RED; return "Two VTXs on: switch one off"; }
     if (l->lost) { *tone = RED; snprintf(buf, n, "SIGNAL LOST  %d s", l->lost - 1); return buf; }
@@ -453,5 +453,7 @@ void av_parse(av_live *l, const char *s) {
         else if (!strcmp(k, "new")) l->fresh = 1, snprintf(l->bound, sizeof l->bound, "%.8s", v);
         else if (!strcmp(k, "cmd")) (void)sscanf(v, "%d:%d", &l->cmd_id, &l->cmd_state);
     }
+    /* The first frames carry the new ID before the receiver confirms a stable link. */
+    if (l->bind != AV_BIND_OK) l->bound[0] = 0;
     if (l->rad) l->heat = mlh_level(l->heat, l->amp, l->chip, &l->hot);      /* (else as it was: the session forgets it after a while) */
 }
